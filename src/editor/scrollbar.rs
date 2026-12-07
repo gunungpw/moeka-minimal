@@ -65,17 +65,15 @@ pub(crate) enum PanelScrollbarKind {
     FileList,
     Info,
     Outline,
-    ChatTerminal,
 }
 
 impl PanelScrollbarKind {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Sidebar,
         Self::WorkspaceSearch,
         Self::FileList,
         Self::Info,
         Self::Outline,
-        Self::ChatTerminal,
     ];
 
     fn id(self) -> &'static str {
@@ -85,7 +83,6 @@ impl PanelScrollbarKind {
             Self::FileList => "file-list-scrollbar",
             Self::Info => "info-scrollbar",
             Self::Outline => "outline-panel-scrollbar",
-            Self::ChatTerminal => "chat-terminal-scrollbar",
         }
     }
 }
@@ -471,13 +468,6 @@ impl EditorView {
                     f32::from(self.outline_panel_scroll_handle.bounds().size.height);
                 (metrics, track_height_px, 0.0)
             }
-            PanelScrollbarKind::ChatTerminal => {
-                let (viewport_height, max_scroll, scroll_top) =
-                    self.active_chat_terminal_scrollbar_metrics()?;
-                let metrics =
-                    VerticalScrollbarMetrics::new(viewport_height, max_scroll, scroll_top)?;
-                (metrics, self.chat_terminal_scrollbar_track_height(), 0.0)
-            }
         };
 
         self.panel_scrollbar_geometry_from_metrics(metrics, track_height_px, top_px)
@@ -536,17 +526,6 @@ impl EditorView {
         f32::from(self.active_sidebar_scrollbar_handle().bounds().size.height).max(1.0)
     }
 
-    pub(crate) fn chat_terminal_scrollbar_track_height(&self) -> f32 {
-        let terminal_padding =
-            self.scaled(self.styles.utility_panel.utility_panel_terminal_padding_px);
-        self.active_terminal_tab_id()
-            .and_then(|tab_id| self.terminal_tab_state(&tab_id))
-            .and_then(|state| state.input_bounds)
-            .map(|bounds| f32::from(bounds.size.height) + terminal_padding * 2.0)
-            .unwrap_or(self.last_window_height)
-            .max(1.0)
-    }
-
     fn panel_scrollbar_handle(&self, kind: PanelScrollbarKind) -> Option<&ScrollHandle> {
         match kind {
             PanelScrollbarKind::Sidebar => Some(self.active_sidebar_scrollbar_handle()),
@@ -554,7 +533,6 @@ impl EditorView {
             PanelScrollbarKind::FileList => Some(self.active_file_list_scroll_handle()),
             PanelScrollbarKind::Info => Some(&self.info_panel_scroll_handle),
             PanelScrollbarKind::Outline => Some(&self.outline_panel_scroll_handle),
-            PanelScrollbarKind::ChatTerminal => None,
         }
     }
 
@@ -947,9 +925,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         match kind {
-            PanelScrollbarKind::ChatTerminal => {
-                self.set_active_chat_terminal_scrollbar_top(scroll_top, cx);
-            }
             PanelScrollbarKind::Sidebar
             | PanelScrollbarKind::WorkspaceSearch
             | PanelScrollbarKind::FileList

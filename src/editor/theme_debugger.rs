@@ -140,7 +140,7 @@ impl EditorView {
     }
 
     pub(crate) fn right_panel_width(&self) -> f32 {
-        if self.tabs.is_empty() || self.focused_pane_active_tab_is_terminal() {
+        if self.tabs.is_empty() {
             return 0.0;
         }
 
@@ -163,19 +163,6 @@ impl EditorView {
         }
         self.sync_theme_debugger_width_animation(cx);
         cx.notify();
-    }
-
-    pub(crate) fn hide_right_panels_for_terminal(&mut self, cx: &mut Context<Self>) {
-        if self.utility_panel.is_some() {
-            self.utility_panel_resizing = false;
-            self.set_visible_utility_panel(None, cx);
-        }
-        if self.theme_debugger_visible {
-            self.theme_debugger_visible = false;
-            self.theme_debugger_drag_target = None;
-            self.sync_theme_debugger_width_animation(cx);
-            cx.notify();
-        }
     }
 
     fn theme_debugger_text_input_styles(&self) -> crate::style::TextInputStyles {

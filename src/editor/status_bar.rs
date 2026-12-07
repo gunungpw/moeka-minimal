@@ -2,7 +2,6 @@ use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, prelude::*, px
 
 use crate::markdown::{self, BlockType};
 
-use super::chat_panel::TerminalStatusSummary;
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,11 +199,6 @@ impl EditorView {
         if self.tabs.is_empty() || self.active_tab_is_settings() {
             return bar.into_any_element();
         }
-        if let Some(summary) = self.active_terminal_status_summary() {
-            return bar
-                .child(self.render_terminal_status_bar(summary, title_color, value_color))
-                .into_any_element();
-        }
         let cursor_label = self.cursor_status_label();
         let (indent_title, indent_value) = self.indent_settings.status_parts(self.ui_language);
         let language_value = self.language_status_label();
@@ -226,65 +220,6 @@ impl EditorView {
                 Some(StatusBarAction::OpenLanguagePicker),
                 cx,
             ))
-            .into_any_element()
-    }
-
-    fn render_terminal_status_bar(
-        &self,
-        summary: TerminalStatusSummary,
-        title_color: gpui::Hsla,
-        value_color: gpui::Hsla,
-    ) -> AnyElement {
-        let agent_label = summary.agent.label();
-        let show_title = !summary.title.is_empty() && summary.title != agent_label;
-        let scrollback = summary.scrollback().map(|(offset, history_size)| {
-            crate::i18n::terminal_scrollback_label(self.ui_language, offset, history_size)
-        });
-
-        div()
-            .id("terminal-status-bar")
-            .h_full()
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .h_full()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .px(px(self.scaled(self.styles.status_bar().padding_x_px)))
-                    .flex()
-                    .items_center()
-                    .gap(px(self.scaled(self.styles.status_bar().item_gap_px)))
-                    .child(
-                        gpui::svg()
-                            .path(summary.agent.icon_path())
-                            .size(px(self.scaled(self.styles.status_bar().icon_size_px)))
-                            .flex_none()
-                            .text_color(title_color),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .text_color(title_color)
-                            .child(agent_label),
-                    )
-                    .when(show_title, |this| {
-                        this.child(div().flex_none().text_color(value_color).child("·"))
-                            .child(
-                                div()
-                                    .min_w(px(0.0))
-                                    .overflow_hidden()
-                                    .truncate()
-                                    .whitespace_nowrap()
-                                    .text_color(value_color)
-                                    .child(summary.title),
-                            )
-                    }),
-            )
-            .when_some(scrollback, |this, scrollback| {
-                this.child(self.render_status_bar_label(scrollback, value_color))
-            })
             .into_any_element()
     }
 

@@ -552,8 +552,7 @@ impl EditorView {
     ) -> AnyElement {
         let _ = &window;
         let is_focused_pane = pane_id == self.focused_pane_id;
-        let renders_document = !self.active_tab_is_terminal()
-            && !self.active_tab_is_pdf()
+        let renders_document = !self.active_tab_is_pdf()
             && !self.active_tab_is_image()
             && !self.active_tab_is_binary();
         let editor_pane_views = renders_document.then(|| {
@@ -611,7 +610,6 @@ impl EditorView {
                     .cursor(
                         if self.active_tab_is_image()
                             || self.active_tab_is_binary()
-                            || self.active_tab_is_terminal()
                             || self.hovering_checkbox
                             || self.hovering_fold_line.is_some()
                             || self.hovering_image_edit_line.is_some()
@@ -705,9 +703,7 @@ impl EditorView {
                         if this.active_tab_is_pdf() { return; }
                         this.import_external_paths_as_attachments(paths.paths(), cx);
                     }))
-                    .child(if let Some(terminal_tab_id) = self.active_terminal_tab_id() {
-                        self.render_terminal_tab_content(terminal_tab_id, window, cx)
-                    } else if self.active_tab_is_pdf() {
+                    .child(if self.active_tab_is_pdf() {
                         self.render_pdf_view(cx)
                     } else if self.active_tab_is_image() {
                         image_view::ImageViewElement {
@@ -990,9 +986,7 @@ impl EditorView {
                     )
                     .when(
                         self.search_visible
-                            && (self.active_tab_supports_text_search()
-                                || self.active_tab_is_pdf()
-                                || self.active_tab_is_terminal()),
+                            && (self.active_tab_supports_text_search() || self.active_tab_is_pdf()),
                         |this: gpui::Stateful<gpui::Div>| this.child(self.render_search_bar(cx)),
                     ),
             )

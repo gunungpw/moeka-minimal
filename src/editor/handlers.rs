@@ -3770,19 +3770,6 @@ impl EditorView {
         }
     }
 
-    pub(crate) fn on_toggle_terminal_panel(
-        &mut self,
-        _: &ToggleTerminalPanel,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let had_terminals = self.has_terminal_tabs();
-        self.toggle_terminal_panel(cx);
-        if had_terminals {
-            window.focus(&self.focus_handle(cx));
-        }
-    }
-
     pub(crate) fn on_open_settings(
         &mut self,
         _: &OpenSettings,

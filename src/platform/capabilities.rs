@@ -7,7 +7,7 @@
 
 /// Whether the app may spawn helper processes.
 ///
-/// Gates the terminal, agent CLIs and other helper processes.
+/// Gates SSH, external tools and other helper processes.
 pub(crate) const CHILD_PROCESSES: bool = !cfg!(feature = "mas");
 
 /// Whether the app ships its own updater.

@@ -1070,10 +1070,6 @@ impl EditorView {
         if switching_tabs {
             self.restore_generated_preview_cache_for_tab(&tab_id);
         }
-        if tab_kind.is_terminal() {
-            self.hide_right_panels_for_terminal(cx);
-            self.pending_terminal_focus = Some(tab_id.clone());
-        }
         if matches!(tab_kind, TabKind::Editor) {
             if tab_file_kind
                 .as_ref()
@@ -1176,9 +1172,6 @@ impl EditorView {
         self.code_block_display_overrides.remove(&removed.id);
         self.non_markdown_horizontal_scroll_states
             .remove(&removed.id);
-        if removed.kind.is_terminal() {
-            self.stop_terminal_tab(&removed.id);
-        }
         if Self::should_track_in_recently_closed(&removed) {
             if Self::closed_tab_can_reload_from_disk(&removed) {
                 // Reopening a saved file reads it back from disk anyway, so
@@ -1262,31 +1255,6 @@ impl EditorView {
         }
         self.switch_to_tab(tab_id, cx);
         if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
-            if tab.kind.is_terminal() && self.terminal_tab_has_running_command(tab_id) {
-                self.show_dialog(
-                    Dialog {
-                        title: crate::i18n::terminal_settings_label(
-                            self.ui_language,
-                            "close_running_title",
-                        )
-                        .to_string(),
-                        message: crate::i18n::terminal_settings_label(
-                            self.ui_language,
-                            "close_running_message",
-                        )
-                        .to_string(),
-                        save_label: None,
-                        confirm_label: self.t(crate::i18n::TextKey::Close).to_string(),
-                        cancel_label: self.t(crate::i18n::TextKey::Cancel).to_string(),
-                        is_danger: true,
-                        action: DialogAction::CloseRunningTerminal {
-                            tab_id: tab_id.to_string(),
-                        },
-                    },
-                    cx,
-                );
-                return;
-            }
             if tab.is_dirty {
                 self.show_dialog(
                     Dialog {
@@ -2062,36 +2030,6 @@ impl EditorView {
                     this.when(tab_kind == TabKind::Editor, |this| {
                         this.child(self.render_tab_file_indicator(tab, is_active))
                     })
-                    .when_some(tab_kind.terminal_agent(), |this, agent_cli| {
-                        this.child(
-                            crate::ui::decoration::icon(
-                                crate::style::IconStyle::new(
-                                    f32::from(px(self.scaled(ts.tab_item_icon_size_px))),
-                                    ts.tab_item_icon_color,
-                                ),
-                                agent_cli.icon_path(),
-                            )
-                            .opacity(if is_active {
-                                ts.tab_item_icon_active_opacity
-                            } else {
-                                ts.tab_item_icon_inactive_opacity
-                            }),
-                        )
-                    })
-                    .when(
-                        tab_kind.terminal_agent().is_some() && tab.remote.is_some(),
-                        |this| {
-                            this.child(
-                                crate::ui::typography::badge(
-                                    self.styles.sidebar_kind_badge(false),
-                                    self.ui_scale,
-                                )
-                                .flex_none()
-                                .debug_selector(|| "remote-terminal-badge".into())
-                                .child("REMOTE"),
-                            )
-                        },
-                    )
                     .when(tab_kind == TabKind::Settings, |this| {
                         this.child(
                             crate::ui::decoration::icon(
@@ -2681,21 +2619,6 @@ impl EditorView {
                 cx,
                 |this, cx| this.toggle_info_panel(cx),
             ))
-            .when(crate::platform::capabilities::CHILD_PROCESSES, |this| {
-                this.child(self.render_tab_bar_action_button(
-                    "tab-bar-terminal-toggle",
-                    MENU_TERMINAL_SVG_PATH,
-                    self.has_terminal_tabs(),
-                    true,
-                    None,
-                    crate::i18n::terminal_label(self.ui_language),
-                    Some(crate::editor::shortcut::hint(
-                        crate::platform::keys::TOGGLE_TERMINAL_PANEL,
-                    )),
-                    cx,
-                    |this, cx| this.toggle_terminal_panel(cx),
-                ))
-            })
             .into_any_element()
     }
 
@@ -2813,14 +2736,6 @@ impl EditorView {
                 cx.listener(|this, _, _, cx| {
                     cx.stop_propagation();
                     this.create_scratch_tab(cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.open_terminal_tab_create_context_menu(event.position, cx);
                 }),
             ),
             cx.entity().clone(),
@@ -3661,51 +3576,6 @@ mod tests {
             crate::text_input::TextInput::new(editor.read(cx).styles.text_input.clone(), "", cx)
         });
         assert_eq!(cx.window_title().as_deref(), Some("Host window"));
-    }
-
-    #[cfg(feature = "gpui-test-support")]
-    #[gpui::test]
-    fn remote_terminal_tabs_show_badge_before_title(cx: &mut gpui::TestAppContext) {
-        use gpui::{AppContext as _, Entity, Render};
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-
-        struct TabHarness(Entity<EditorView>);
-        impl Render for TabHarness {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                self.0.update(cx, |editor, cx| {
-                    editor.render_tab(editor.current_pane_id(), &editor.tabs[0], cx)
-                })
-            }
-        }
-        let editor = cx.update(|cx| {
-            cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("draft"), false);
-                let root = ResourcePath {
-                    filesystem: FilesystemId::Ssh([7; 32]),
-                    path: NativePath::unix_absolute("/workspace").unwrap(),
-                };
-                let tab = &mut editor.tabs[0];
-                tab.kind = TabKind::Terminal(ChatAgentCli::Terminal);
-                tab.title = "Terminal".into();
-                tab.remote = Some(config_store::RemoteTabState {
-                    peer_scope: None,
-                    destination: "dev-host".into(),
-                    config_file: None,
-                    root,
-                    resource: None,
-                    revision: None,
-                    save_uncertain: false,
-                    pending_resource: None,
-                    line_ending_crlf: false,
-                });
-                editor
-            })
-        });
-        let (_, cx) = cx.add_window_view(|_, _| TabHarness(editor));
-        let badge = cx.debug_bounds("remote-terminal-badge").unwrap();
-        let title = cx.debug_bounds("tab-title-label").unwrap();
-        assert!(badge.size.width > px(0.0));
-        assert!(badge.right() <= title.left());
     }
 
     #[cfg(feature = "gpui-test-support")]

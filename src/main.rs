@@ -454,31 +454,6 @@ fn open_external_paths(
     Ok(())
 }
 
-fn open_terminal_window(cx: &mut App) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        platform::capabilities::CHILD_PROCESSES,
-        crate::i18n::runtime::RuntimeText::FeatureUnavailable.to_string()
-    );
-
-    let options = editor_window_options(cx);
-    cx.open_window(options, |window, cx| {
-        configure_editor_window(window, false);
-        let view = cx.new(|cx| {
-            let mut view = EditorView::new(cx);
-            let launch_cli = view.app_settings.terminal_launch_cli();
-            view.create_terminal_tab(launch_cli, cx);
-            view.sidebar_visible = false;
-            view.sidebar_resizing = false;
-            view.set_sidebar_width_immediately(0.0);
-            view
-        });
-        window.focus(&view.focus_handle(cx));
-        view
-    })?;
-    cx.activate(true);
-    Ok(())
-}
-
 /// Records panics to a file, since a windowed process has nowhere to print
 /// them and the message would otherwise be lost with the crash.
 fn install_panic_logger() {
@@ -736,7 +711,12 @@ fn main() {
                 InsertLineAbove,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-shift-d", DuplicateLine, Some("MarkdownEditor")),
+            KeyBinding::new(
+                "secondary-shift-alt-d",
+                DuplicateLine,
+                Some("MarkdownEditor"),
+            ),
+            KeyBinding::new("secondary-shift-d", OpenDailyNote, Some("MarkdownEditor")),
             KeyBinding::new("shift-alt-up", CopyLineUp, Some("MarkdownEditor")),
             KeyBinding::new("shift-alt-down", CopyLineDown, Some("MarkdownEditor")),
             KeyBinding::new("secondary-shift-k", DeleteLine, Some("MarkdownEditor")),
@@ -763,11 +743,6 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             KeyBinding::new("f11", ToggleFullscreen, Some("MarkdownEditor")),
             KeyBinding::new(keys::TOGGLE_OUTLINE, ToggleOutline, Some("MarkdownEditor")),
-            KeyBinding::new(
-                keys::TOGGLE_TERMINAL_PANEL,
-                ToggleTerminalPanel,
-                Some("MarkdownEditor"),
-            ),
             KeyBinding::new("secondary-alt-i", ToggleInfoPanel, Some("MarkdownEditor")),
             KeyBinding::new(
                 "secondary-alt-y",
@@ -843,17 +818,6 @@ fn main() {
             ),
             KeyBinding::new("secondary-alt-w", ToggleSearchWholeWord, Some("SearchBar")),
             KeyBinding::new("secondary-alt-r", ToggleSearchRegex, Some("SearchBar")),
-        ]);
-
-        cx.bind_keys([
-            KeyBinding::new(
-                keys::TOGGLE_TERMINAL_PANEL,
-                ToggleTerminalPanel,
-                Some("ChatTerminal"),
-            ),
-            KeyBinding::new("secondary-n", NewChatTab, Some("ChatTerminal")),
-            KeyBinding::new("secondary-w", CloseActiveChatTab, Some("ChatTerminal")),
-            KeyBinding::new("secondary-k", ClearTerminal, Some("ChatTerminal")),
         ]);
 
         cx.bind_keys([
@@ -986,7 +950,7 @@ fn main() {
                     | "settings_theme"
                     | "settings_fonts"
                     | "settings_format"
-                    | "settings_terminal"
+                    | "settings_daily_notes"
                     | "settings_attachments"
             ) {
                 dispatch_menu_without_window(action, cx);
@@ -997,11 +961,6 @@ fn main() {
             async {}
         })
         .detach();
-        cx.on_action(|_: &OpenTerminalWindow, cx| {
-            if let Err(error) = open_terminal_window(cx) {
-                log_error!("failed to open terminal window: {error:#}");
-            }
-        });
 
         // User keybinding overrides from settings.yaml are registered last so
         // they take precedence over the default bindings above.

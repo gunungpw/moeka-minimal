@@ -138,7 +138,6 @@ pub(crate) enum TextKey {
     ExpandAllDirectories,
     RevealInFinder,
     OpenLink,
-    ClearTerminal,
     CopyPlainText,
     SelectAll,
     Star,
@@ -2736,23 +2735,6 @@ const COMMAND_LABELS: &[(&str, [&str; 12])] = &[
         ],
     ),
     (
-        "open_terminal_window",
-        [
-            "Open Terminal Window",
-            "打开终端窗口",
-            "開啟終端機視窗",
-            "ターミナルウィンドウを開く",
-            "터미널 창 열기",
-            "Ouvrir la fenêtre du terminal",
-            "Terminalfenster öffnen",
-            "Abrir ventana de terminal",
-            "Abrir janela do terminal",
-            "Открыть окно терминала",
-            "فتح نافذة الطرفية",
-            "टर्मिनल विंडो खोलें",
-        ],
-    ),
-    (
         "switch_workspace",
         [
             "Switch Workspace",
@@ -3100,247 +3082,6 @@ pub(crate) fn settings_label(language: UiLanguage, key: &str) -> &'static str {
     }
 }
 
-pub(crate) fn terminal_settings_label(language: UiLanguage, key: &str) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => match key {
-            "section" => "终端",
-            "launch_command" => "启动命令",
-            "command_args" => "命令参数",
-            "font" => "字体",
-            "font_size" => "字体大小",
-            "search_commands" => "搜索启动命令",
-            "close_running_title" => "终端仍在运行",
-            "close_running_message" => "此终端中仍有命令正在执行。关闭会中断该命令，是否继续？",
-            "cursor_shape" => "光标样式",
-            "copy_on_select" => "选中文本以复制",
-            "search_cursor_shapes" => "搜索光标样式",
-            "block" => "块状",
-            "underline" => "下划线",
-            "bar" => "竖线",
-            "hollow" => "空心框",
-            _ => "",
-        },
-        UiLanguage::ChineseTraditional => match key {
-            "section" => "終端",
-            "launch_command" => "啟動命令",
-            "command_args" => "命令參數",
-            "font" => "字體",
-            "font_size" => "字體大小",
-            "search_commands" => "搜尋啟動命令",
-            "close_running_title" => "終端仍在執行",
-            "close_running_message" => "此終端中仍有命令正在執行。關閉會中斷該命令，是否繼續？",
-            "cursor_shape" => "游標樣式",
-            "copy_on_select" => "選取文字時複製",
-            "search_cursor_shapes" => "搜尋游標樣式",
-            "block" => "區塊",
-            "underline" => "底線",
-            "bar" => "垂直線",
-            "hollow" => "空心框",
-            _ => "",
-        },
-        UiLanguage::Japanese => match key {
-            "section" => "ターミナル",
-            "launch_command" => "起動コマンド",
-            "command_args" => "コマンド引数",
-            "font" => "フォント",
-            "font_size" => "文字サイズ",
-            "search_commands" => "起動コマンドを検索",
-            "close_running_title" => "ターミナルは実行中です",
-            "close_running_message" => {
-                "このターミナルではコマンドが実行中です。閉じると中断されます。続行しますか？"
-            }
-            "cursor_shape" => "カーソル形状",
-            "copy_on_select" => "選択したテキストをコピー",
-            "search_cursor_shapes" => "カーソル形状を検索",
-            "block" => "ブロック",
-            "underline" => "下線",
-            "bar" => "縦線",
-            "hollow" => "中空",
-            _ => "",
-        },
-        UiLanguage::Korean => match key {
-            "section" => "터미널",
-            "launch_command" => "시작 명령",
-            "command_args" => "명령 인수",
-            "font" => "글꼴",
-            "font_size" => "글자 크기",
-            "search_commands" => "시작 명령 검색",
-            "close_running_title" => "터미널 실행 중",
-            "close_running_message" => {
-                "이 터미널에서 명령이 실행 중입니다. 닫으면 명령이 중단됩니다. 계속하시겠습니까?"
-            }
-            "cursor_shape" => "커서 모양",
-            "copy_on_select" => "선택한 텍스트 복사",
-            "search_cursor_shapes" => "커서 모양 검색",
-            "block" => "블록",
-            "underline" => "밑줄",
-            "bar" => "세로 막대",
-            "hollow" => "빈 상자",
-            _ => "",
-        },
-        UiLanguage::French => match key {
-            "section" => "Terminal",
-            "launch_command" => "Commande de démarrage",
-            "command_args" => "Arguments de commande",
-            "font" => "Police",
-            "font_size" => "Taille de police",
-            "search_commands" => "Rechercher une commande",
-            "close_running_title" => "Terminal en cours d’exécution",
-            "close_running_message" => {
-                "Une commande est toujours en cours. Fermer ce terminal l’interrompra. Continuer ?"
-            }
-            "cursor_shape" => "Forme du curseur",
-            "copy_on_select" => "Copier le texte sélectionné",
-            "search_cursor_shapes" => "Rechercher une forme de curseur",
-            "block" => "Bloc",
-            "underline" => "Souligné",
-            "bar" => "Barre",
-            "hollow" => "Contour",
-            _ => "",
-        },
-        UiLanguage::German => match key {
-            "section" => "Terminal",
-            "launch_command" => "Startbefehl",
-            "command_args" => "Befehlsargumente",
-            "font" => "Schriftart",
-            "font_size" => "Schriftgröße",
-            "search_commands" => "Startbefehl suchen",
-            "close_running_title" => "Terminal läuft noch",
-            "close_running_message" => {
-                "In diesem Terminal wird noch ein Befehl ausgeführt. Beim Schließen wird er beendet. Fortfahren?"
-            }
-            "cursor_shape" => "Cursorform",
-            "copy_on_select" => "Ausgewählten Text kopieren",
-            "search_cursor_shapes" => "Cursorform suchen",
-            "block" => "Block",
-            "underline" => "Unterstrich",
-            "bar" => "Balken",
-            "hollow" => "Hohl",
-            _ => "",
-        },
-        UiLanguage::Spanish => match key {
-            "section" => "Terminal",
-            "launch_command" => "Comando de inicio",
-            "command_args" => "Argumentos del comando",
-            "font" => "Fuente",
-            "font_size" => "Tamaño de fuente",
-            "search_commands" => "Buscar comando de inicio",
-            "close_running_title" => "Terminal en ejecución",
-            "close_running_message" => {
-                "Todavía hay un comando en ejecución. Cerrar el terminal lo interrumpirá. ¿Continuar?"
-            }
-            "cursor_shape" => "Forma del cursor",
-            "copy_on_select" => "Copiar texto seleccionado",
-            "search_cursor_shapes" => "Buscar forma del cursor",
-            "block" => "Bloque",
-            "underline" => "Subrayado",
-            "bar" => "Barra",
-            "hollow" => "Contorno",
-            _ => "",
-        },
-        UiLanguage::Portuguese => match key {
-            "section" => "Terminal",
-            "launch_command" => "Comando de inicialização",
-            "command_args" => "Argumentos do comando",
-            "font" => "Fonte",
-            "font_size" => "Tamanho da fonte",
-            "search_commands" => "Buscar comando de inicialização",
-            "close_running_title" => "Terminal em execução",
-            "close_running_message" => {
-                "Ainda há um comando em execução. Fechar o terminal irá interrompê-lo. Continuar?"
-            }
-            "cursor_shape" => "Forma do cursor",
-            "copy_on_select" => "Copiar texto selecionado",
-            "search_cursor_shapes" => "Buscar forma do cursor",
-            "block" => "Bloco",
-            "underline" => "Sublinhado",
-            "bar" => "Barra",
-            "hollow" => "Vazado",
-            _ => "",
-        },
-        UiLanguage::Russian => match key {
-            "section" => "Терминал",
-            "launch_command" => "Команда запуска",
-            "command_args" => "Аргументы команды",
-            "font" => "Шрифт",
-            "font_size" => "Размер шрифта",
-            "search_commands" => "Поиск команды запуска",
-            "close_running_title" => "Терминал всё ещё работает",
-            "close_running_message" => {
-                "В этом терминале выполняется команда. Закрытие прервёт её. Продолжить?"
-            }
-            "cursor_shape" => "Форма курсора",
-            "copy_on_select" => "Копировать выделенный текст",
-            "search_cursor_shapes" => "Поиск формы курсора",
-            "block" => "Блок",
-            "underline" => "Подчёркивание",
-            "bar" => "Вертикальная черта",
-            "hollow" => "Контур",
-            _ => "",
-        },
-        UiLanguage::Arabic => match key {
-            "section" => "الطرفية",
-            "launch_command" => "أمر التشغيل",
-            "command_args" => "وسائط الأمر",
-            "font" => "الخط",
-            "font_size" => "حجم الخط",
-            "search_commands" => "البحث عن أمر تشغيل",
-            "close_running_title" => "الطرفية لا تزال قيد التشغيل",
-            "close_running_message" => {
-                "لا يزال هناك أمر قيد التنفيذ. سيؤدي إغلاق الطرفية إلى إيقافه. هل تريد المتابعة؟"
-            }
-            "cursor_shape" => "شكل المؤشر",
-            "copy_on_select" => "نسخ النص المحدد",
-            "search_cursor_shapes" => "البحث عن شكل المؤشر",
-            "block" => "كتلة",
-            "underline" => "تسطير",
-            "bar" => "شريط عمودي",
-            "hollow" => "مجوف",
-            _ => "",
-        },
-        UiLanguage::Hindi => match key {
-            "section" => "टर्मिनल",
-            "launch_command" => "स्टार्टअप कमांड",
-            "command_args" => "कमांड आर्ग्युमेंट",
-            "font" => "फ़ॉन्ट",
-            "font_size" => "फ़ॉन्ट आकार",
-            "search_commands" => "स्टार्टअप कमांड खोजें",
-            "close_running_title" => "टर्मिनल अभी चल रहा है",
-            "close_running_message" => {
-                "इस टर्मिनल में एक कमांड चल रही है। बंद करने पर वह रुक जाएगी। जारी रखें?"
-            }
-            "cursor_shape" => "कर्सर का आकार",
-            "copy_on_select" => "चयनित टेक्स्ट कॉपी करें",
-            "search_cursor_shapes" => "कर्सर आकार खोजें",
-            "block" => "ब्लॉक",
-            "underline" => "रेखांकन",
-            "bar" => "लंबवत पट्टी",
-            "hollow" => "खोखला",
-            _ => "",
-        },
-        UiLanguage::English => match key {
-            "section" => "Terminal",
-            "launch_command" => "Launch Command",
-            "command_args" => "Command Arguments",
-            "font" => "Font",
-            "font_size" => "Font Size",
-            "search_commands" => "Search launch commands",
-            "close_running_title" => "Terminal Still Running",
-            "close_running_message" => {
-                "A command is still running in this terminal. Closing it will interrupt the command. Continue?"
-            }
-            "cursor_shape" => "Cursor Shape",
-            "copy_on_select" => "Copy Selected Text",
-            "search_cursor_shapes" => "Search cursor shapes",
-            "block" => "Block",
-            "underline" => "Underline",
-            "bar" => "Bar",
-            "hollow" => "Hollow",
-            _ => "",
-        },
-    }
-}
-
 pub(crate) fn boolean_option_label(language: UiLanguage, enabled: bool) -> &'static str {
     match (language, enabled) {
         (UiLanguage::ChineseSimplified, false) => "关闭",
@@ -3483,20 +3224,128 @@ pub(crate) fn attachment_settings_label(language: UiLanguage, key: &str) -> &'st
     }
 }
 
-pub(crate) fn install_agent_label(language: UiLanguage, agent: &str) -> String {
+pub(crate) fn daily_notes_settings_label(language: UiLanguage, key: &str) -> &'static str {
     match language {
-        UiLanguage::ChineseSimplified => format!("安装 {agent}..."),
-        UiLanguage::ChineseTraditional => format!("安裝 {agent}..."),
-        UiLanguage::Japanese => format!("{agent} をインストール..."),
-        UiLanguage::Korean => format!("{agent} 설치..."),
-        UiLanguage::French => format!("Installer {agent}..."),
-        UiLanguage::German => format!("{agent} installieren..."),
-        UiLanguage::Spanish => format!("Instalar {agent}..."),
-        UiLanguage::Portuguese => format!("Instalar {agent}..."),
-        UiLanguage::Russian => format!("Установить {agent}..."),
-        UiLanguage::Arabic => format!("تثبيت {agent}..."),
-        UiLanguage::Hindi => format!("{agent} इंस्टॉल करें..."),
-        UiLanguage::English => format!("Install {agent}..."),
+        UiLanguage::ChineseSimplified => match key {
+            "section" => "今日日记",
+            "folder" => "笔记文件夹",
+            "template" => "模板文件",
+            "date_format" => "文件名格式",
+            "hint" => {
+                "相对于工作区。文件夹留空时使用 00-NOTES；模板留空时自动使用 10-TEMPLATES 中的模板。"
+            }
+            _ => "",
+        },
+        UiLanguage::ChineseTraditional => match key {
+            "section" => "今日日記",
+            "folder" => "筆記資料夾",
+            "template" => "範本檔案",
+            "date_format" => "檔名格式",
+            "hint" => {
+                "相對於工作區。資料夾留空時使用 00-NOTES；範本留空時自動使用 10-TEMPLATES 中的範本。"
+            }
+            _ => "",
+        },
+        UiLanguage::Japanese => match key {
+            "section" => "デイリーノート",
+            "folder" => "ノートフォルダー",
+            "template" => "テンプレートファイル",
+            "date_format" => "ファイル名の形式",
+            "hint" => {
+                "ワークスペースからの相対パスです。フォルダーが空なら 00-NOTES、テンプレートが空なら 10-TEMPLATES を自動使用します。"
+            }
+            _ => "",
+        },
+        UiLanguage::Korean => match key {
+            "section" => "데일리 노트",
+            "folder" => "노트 폴더",
+            "template" => "템플릿 파일",
+            "date_format" => "파일 이름 형식",
+            "hint" => {
+                "작업 공간 기준 상대 경로입니다. 폴더가 비어 있으면 00-NOTES, 템플릿이 비어 있으면 10-TEMPLATES를 자동 사용합니다."
+            }
+            _ => "",
+        },
+        UiLanguage::French => match key {
+            "section" => "Notes quotidiennes",
+            "folder" => "Dossier des notes",
+            "template" => "Fichier modèle",
+            "date_format" => "Format du nom de fichier",
+            "hint" => {
+                "Relatif à l’espace de travail. Un dossier vide utilise 00-NOTES ; un modèle vide détecte automatiquement 10-TEMPLATES."
+            }
+            _ => "",
+        },
+        UiLanguage::German => match key {
+            "section" => "Tägliche Notizen",
+            "folder" => "Notizordner",
+            "template" => "Vorlagendatei",
+            "date_format" => "Dateinamenformat",
+            "hint" => {
+                "Relativ zum Arbeitsbereich. Leerer Ordner verwendet 00-NOTES; leere Vorlage erkennt 10-TEMPLATES automatisch."
+            }
+            _ => "",
+        },
+        UiLanguage::Spanish => match key {
+            "section" => "Notas diarias",
+            "folder" => "Carpeta de notas",
+            "template" => "Archivo de plantilla",
+            "date_format" => "Formato del nombre de archivo",
+            "hint" => {
+                "Relativo al espacio de trabajo. Una carpeta vacía usa 00-NOTES; una plantilla vacía detecta 10-TEMPLATES automáticamente."
+            }
+            _ => "",
+        },
+        UiLanguage::Portuguese => match key {
+            "section" => "Notas diárias",
+            "folder" => "Pasta de notas",
+            "template" => "Arquivo de modelo",
+            "date_format" => "Formato do nome do arquivo",
+            "hint" => {
+                "Relativo ao espaço de trabalho. Pasta vazia usa 00-NOTES; modelo vazio detecta 10-TEMPLATES automaticamente."
+            }
+            _ => "",
+        },
+        UiLanguage::Russian => match key {
+            "section" => "Ежедневные заметки",
+            "folder" => "Папка заметок",
+            "template" => "Файл шаблона",
+            "date_format" => "Формат имени файла",
+            "hint" => {
+                "Путь относительно рабочей области. Пустая папка использует 00-NOTES; пустой шаблон автоматически ищется в 10-TEMPLATES."
+            }
+            _ => "",
+        },
+        UiLanguage::Arabic => match key {
+            "section" => "الملاحظات اليومية",
+            "folder" => "مجلد الملاحظات",
+            "template" => "ملف القالب",
+            "date_format" => "تنسيق اسم الملف",
+            "hint" => {
+                "مسار نسبي إلى مساحة العمل. المجلد الفارغ يستخدم 00-NOTES، والقالب الفارغ يُكتشف تلقائيًا في 10-TEMPLATES."
+            }
+            _ => "",
+        },
+        UiLanguage::Hindi => match key {
+            "section" => "दैनिक नोट्स",
+            "folder" => "नोट्स फ़ोल्डर",
+            "template" => "टेम्पलेट फ़ाइल",
+            "date_format" => "फ़ाइल नाम प्रारूप",
+            "hint" => {
+                "कार्यक्षेत्र के सापेक्ष। खाली फ़ोल्डर 00-NOTES और खाली टेम्पलेट 10-TEMPLATES से स्वतः चुना जाता है।"
+            }
+            _ => "",
+        },
+        UiLanguage::English => match key {
+            "section" => "Daily Notes",
+            "folder" => "Notes Folder",
+            "template" => "Template File",
+            "date_format" => "File Name Format",
+            "hint" => {
+                "Relative to the workspace. Empty folder uses 00-NOTES; empty template auto-detects 10-TEMPLATES."
+            }
+            _ => "",
+        },
     }
 }
 
@@ -3551,71 +3400,20 @@ pub(crate) fn config_invalid_label(language: UiLanguage) -> &'static str {
     }
 }
 
-pub(crate) fn terminal_label(language: UiLanguage) -> &'static str {
+pub(crate) fn daily_notes_action_label(language: UiLanguage) -> &'static str {
     match language {
-        UiLanguage::ChineseSimplified => "终端",
-        UiLanguage::ChineseTraditional => "終端機",
-        UiLanguage::Japanese => "ターミナル",
-        UiLanguage::Korean => "터미널",
-        UiLanguage::French => "Terminal",
-        UiLanguage::German => "Terminal",
-        UiLanguage::Spanish => "Terminal",
-        UiLanguage::Portuguese => "Terminal",
-        UiLanguage::Russian => "Терминал",
-        UiLanguage::Arabic => "الطرفية",
-        UiLanguage::Hindi => "टर्मिनल",
-        UiLanguage::English => "Terminal",
-    }
-}
-
-pub(crate) fn add_file_to_chat_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "添加文件到聊天",
-        UiLanguage::ChineseTraditional => "加入檔案到聊天",
-        UiLanguage::Japanese => "ファイル追加",
-        UiLanguage::Korean => "파일 추가",
-        UiLanguage::French => "Ajouter fichier",
-        UiLanguage::German => "Datei hinzufügen",
-        UiLanguage::Spanish => "Añadir archivo",
-        UiLanguage::Portuguese => "Adicionar arquivo",
-        UiLanguage::Russian => "Добавить файл",
-        UiLanguage::Arabic => "إضافة ملف",
-        UiLanguage::Hindi => "फ़ाइल चैट में जोड़ें",
-        UiLanguage::English => "Add File",
-    }
-}
-
-pub(crate) fn chat_save_required_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "需要先保存文件",
-        UiLanguage::ChineseTraditional => "需要先儲存檔案",
-        UiLanguage::Japanese => "先にファイルを保存してください",
-        UiLanguage::Korean => "먼저 파일을 저장해야 합니다",
-        UiLanguage::French => "Enregistrez d’abord le fichier",
-        UiLanguage::German => "Datei zuerst speichern",
-        UiLanguage::Spanish => "Guarda primero el archivo",
-        UiLanguage::Portuguese => "Salve o arquivo primeiro",
-        UiLanguage::Russian => "Сначала сохраните файл",
-        UiLanguage::Arabic => "يجب حفظ الملف أولاً",
-        UiLanguage::Hindi => "पहले फ़ाइल सहेजें",
-        UiLanguage::English => "Save the file first",
-    }
-}
-
-pub(crate) fn add_selection_to_chat_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "添加选区到聊天",
-        UiLanguage::ChineseTraditional => "加入選取到聊天",
-        UiLanguage::Japanese => "選択を追加",
-        UiLanguage::Korean => "선택 추가",
-        UiLanguage::French => "Ajouter sélection",
-        UiLanguage::German => "Auswahl hinzufügen",
-        UiLanguage::Spanish => "Añadir selección",
-        UiLanguage::Portuguese => "Adicionar seleção",
-        UiLanguage::Russian => "Добавить выбор",
-        UiLanguage::Arabic => "إضافة تحديد",
-        UiLanguage::Hindi => "चयन चैट में जोड़ें",
-        UiLanguage::English => "Add Selection",
+        UiLanguage::ChineseSimplified => "打开今日日记",
+        UiLanguage::ChineseTraditional => "開啟今日日記",
+        UiLanguage::Japanese => "今日のデイリーノートを開く",
+        UiLanguage::Korean => "오늘의 데일리 노트 열기",
+        UiLanguage::French => "Ouvrir la note quotidienne du jour",
+        UiLanguage::German => "Heutige tägliche Notiz öffnen",
+        UiLanguage::Spanish => "Abrir la nota diaria de hoy",
+        UiLanguage::Portuguese => "Abrir a nota diária de hoje",
+        UiLanguage::Russian => "Открыть ежедневную заметку на сегодня",
+        UiLanguage::Arabic => "فتح ملاحظة اليوم",
+        UiLanguage::Hindi => "आज का दैनिक नोट खोलें",
+        UiLanguage::English => "Open Today's Daily Note",
     }
 }
 
@@ -3633,45 +3431,6 @@ pub(crate) fn move_tab_to_pane_label(language: UiLanguage, pane_number: usize) -
         UiLanguage::Arabic => format!("نقل إلى الجزء {pane_number}"),
         UiLanguage::Hindi => format!("पेन {pane_number} में ले जाएँ"),
         UiLanguage::English => format!("Move to Pane {pane_number}"),
-    }
-}
-
-pub(crate) fn terminal_scrollback_label(
-    language: UiLanguage,
-    display_offset: usize,
-    history_size: usize,
-) -> String {
-    let label = match language {
-        UiLanguage::ChineseSimplified => "回滚",
-        UiLanguage::ChineseTraditional => "回捲",
-        UiLanguage::Japanese => "スクロールバック",
-        UiLanguage::Korean => "스크롤백",
-        UiLanguage::French => "Historique",
-        UiLanguage::German => "Verlauf",
-        UiLanguage::Spanish => "Historial",
-        UiLanguage::Portuguese => "Histórico",
-        UiLanguage::Russian => "История",
-        UiLanguage::Arabic => "السجل",
-        UiLanguage::Hindi => "स्क्रॉलबैक",
-        UiLanguage::English => "Scrollback",
-    };
-    format!("{label} {display_offset}/{history_size}")
-}
-
-pub(crate) fn open_terminal_window_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "打开终端",
-        UiLanguage::ChineseTraditional => "開啟終端機",
-        UiLanguage::Japanese => "ターミナルを開く",
-        UiLanguage::Korean => "터미널 열기",
-        UiLanguage::French => "Ouvrir le terminal",
-        UiLanguage::German => "Terminal öffnen",
-        UiLanguage::Spanish => "Abrir terminal",
-        UiLanguage::Portuguese => "Abrir terminal",
-        UiLanguage::Russian => "Открыть терминал",
-        UiLanguage::Arabic => "فتح الطرفية",
-        UiLanguage::Hindi => "टर्मिनल खोलें",
-        UiLanguage::English => "Open Terminal",
     }
 }
 
@@ -4716,7 +4475,6 @@ fn translate_english(key: TextKey) -> &'static str {
             }
         }
         TextKey::OpenLink => "Open Link",
-        TextKey::ClearTerminal => "Clear",
         TextKey::CopyPlainText => "Copy Text",
         TextKey::SelectAll => "Select All",
         TextKey::Star => "Star",
@@ -4913,7 +4671,6 @@ fn translate_zh_cn(key: TextKey) -> &'static str {
             }
         }
         TextKey::OpenLink => "打开链接",
-        TextKey::ClearTerminal => "清屏",
         TextKey::CopyPlainText => "复制纯文本",
         TextKey::SelectAll => "全选",
         TextKey::Star => "星标",
@@ -5102,7 +4859,6 @@ fn translate_zh_tw(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "展開所有資料夾",
         TextKey::RevealInFinder => "在檔案管理器中顯示",
         TextKey::OpenLink => "開啟連結",
-        TextKey::ClearTerminal => "清除畫面",
         TextKey::CopyPlainText => "複製純文字",
         TextKey::SelectAll => "全選",
         TextKey::Star => "加上星標",
@@ -5294,7 +5050,6 @@ fn translate_japanese(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "すべて展開",
         TextKey::RevealInFinder => "ファイルマネージャーで表示",
         TextKey::OpenLink => "リンクを開く",
-        TextKey::ClearTerminal => "クリア",
         TextKey::CopyPlainText => "テキストコピー",
         TextKey::SelectAll => "すべて選択",
         TextKey::Star => "スターを付ける",
@@ -5486,7 +5241,6 @@ fn translate_korean(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "모두 펼치기",
         TextKey::RevealInFinder => "파일 관리자에서 보기",
         TextKey::OpenLink => "링크 열기",
-        TextKey::ClearTerminal => "지우기",
         TextKey::CopyPlainText => "텍스트 복사",
         TextKey::SelectAll => "전체 선택",
         TextKey::Star => "즐겨찾기",
@@ -5678,7 +5432,6 @@ fn translate_french(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "Tout ouvrir",
         TextKey::RevealInFinder => "Révéler",
         TextKey::OpenLink => "Ouvrir le lien",
-        TextKey::ClearTerminal => "Effacer",
         TextKey::CopyPlainText => "Copier texte",
         TextKey::SelectAll => "Tout sélectionner",
         TextKey::Star => "Favori",
@@ -5870,7 +5623,6 @@ fn translate_german(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "Alle ausklappen",
         TextKey::RevealInFinder => "Anzeigen",
         TextKey::OpenLink => "Link öffnen",
-        TextKey::ClearTerminal => "Leeren",
         TextKey::CopyPlainText => "Text kopieren",
         TextKey::SelectAll => "Alles auswählen",
         TextKey::Star => "Markieren",
@@ -6062,7 +5814,6 @@ fn translate_spanish(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "Expandir todo",
         TextKey::RevealInFinder => "Mostrar",
         TextKey::OpenLink => "Abrir enlace",
-        TextKey::ClearTerminal => "Limpiar",
         TextKey::CopyPlainText => "Copiar texto",
         TextKey::SelectAll => "Seleccionar todo",
         TextKey::Star => "Favorito",
@@ -6254,7 +6005,6 @@ fn translate_portuguese(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "Expandir tudo",
         TextKey::RevealInFinder => "Mostrar",
         TextKey::OpenLink => "Abrir link",
-        TextKey::ClearTerminal => "Limpar",
         TextKey::CopyPlainText => "Copiar texto",
         TextKey::SelectAll => "Selecionar tudo",
         TextKey::Star => "Favoritar",
@@ -6446,7 +6196,6 @@ fn translate_russian(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "Развернуть всё",
         TextKey::RevealInFinder => "Показать в файловом менеджере",
         TextKey::OpenLink => "Открыть ссылку",
-        TextKey::ClearTerminal => "Очистить",
         TextKey::CopyPlainText => "Копировать текст",
         TextKey::SelectAll => "Выделить всё",
         TextKey::Star => "В избранное",
@@ -6636,7 +6385,6 @@ fn translate_arabic(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "توسيع الكل",
         TextKey::RevealInFinder => "إظهار في مدير الملفات",
         TextKey::OpenLink => "فتح الرابط",
-        TextKey::ClearTerminal => "مسح",
         TextKey::CopyPlainText => "نسخ نص",
         TextKey::SelectAll => "تحديد الكل",
         TextKey::Star => "تمييز بنجمة",
@@ -6828,7 +6576,6 @@ fn translate_hindi(key: TextKey) -> &'static str {
         TextKey::ExpandAllDirectories => "सब फैलाएँ",
         TextKey::RevealInFinder => "फ़ाइल प्रबंधक में दिखाएँ",
         TextKey::OpenLink => "लिंक खोलें",
-        TextKey::ClearTerminal => "साफ़ करें",
         TextKey::CopyPlainText => "पाठ कॉपी करें",
         TextKey::SelectAll => "सभी चुनें",
         TextKey::Star => "स्टार करें",
@@ -6911,8 +6658,8 @@ fn translate_hindi(key: TextKey) -> &'static str {
 #[cfg(test)]
 mod action_label_tests {
     use super::{
-        UiLanguage, front_matter_type_label, open_terminal_window_label, outline_action_label,
-        sidebar_visibility_action_label, terminal_settings_label, theme_action_label,
+        UiLanguage, daily_notes_settings_label, front_matter_type_label, outline_action_label,
+        sidebar_visibility_action_label, theme_action_label,
     };
 
     #[test]
@@ -6975,77 +6722,18 @@ mod action_label_tests {
     }
 
     #[test]
-    fn terminal_settings_labels_cover_every_language() {
-        let languages = [
-            UiLanguage::English,
-            UiLanguage::ChineseSimplified,
-            UiLanguage::ChineseTraditional,
-            UiLanguage::Japanese,
-            UiLanguage::Korean,
-            UiLanguage::French,
-            UiLanguage::German,
-            UiLanguage::Spanish,
-            UiLanguage::Portuguese,
-            UiLanguage::Russian,
-            UiLanguage::Arabic,
-            UiLanguage::Hindi,
-        ];
-        let keys = [
-            "section",
-            "launch_command",
-            "command_args",
-            "font",
-            "font_size",
-            "search_commands",
-            "close_running_title",
-            "close_running_message",
-            "cursor_shape",
-            "copy_on_select",
-            "search_cursor_shapes",
-            "block",
-            "underline",
-            "bar",
-            "hollow",
-        ];
-
-        for language in languages {
-            for key in keys {
-                assert!(!terminal_settings_label(language, key).is_empty());
+    fn daily_notes_settings_labels_cover_every_language() {
+        for &language in UiLanguage::supported() {
+            for key in ["section", "folder", "template", "date_format", "hint"] {
+                assert!(
+                    !daily_notes_settings_label(language, key).is_empty(),
+                    "missing {language:?} {key}"
+                );
             }
         }
         assert_eq!(
-            terminal_settings_label(UiLanguage::ChineseSimplified, "cursor_shape"),
-            "光标样式"
-        );
-        assert_eq!(
-            terminal_settings_label(UiLanguage::ChineseSimplified, "copy_on_select"),
-            "选中文本以复制"
-        );
-    }
-
-    #[test]
-    fn open_terminal_window_labels_cover_every_language() {
-        let languages = [
-            UiLanguage::English,
-            UiLanguage::ChineseSimplified,
-            UiLanguage::ChineseTraditional,
-            UiLanguage::Japanese,
-            UiLanguage::Korean,
-            UiLanguage::French,
-            UiLanguage::German,
-            UiLanguage::Spanish,
-            UiLanguage::Portuguese,
-            UiLanguage::Russian,
-            UiLanguage::Arabic,
-            UiLanguage::Hindi,
-        ];
-
-        for language in languages {
-            assert!(!open_terminal_window_label(language).is_empty());
-        }
-        assert_eq!(
-            open_terminal_window_label(UiLanguage::ChineseSimplified),
-            "打开终端"
+            daily_notes_settings_label(UiLanguage::ChineseSimplified, "section"),
+            "今日日记"
         );
     }
 

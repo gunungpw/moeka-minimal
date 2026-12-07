@@ -193,9 +193,6 @@ pub(crate) struct TabSessionRecord {
     pub remote: Option<RemoteTabState>,
     #[serde(default)]
     pub file_kind: Option<String>,
-    /// Agent CLI identifier for terminal tabs (kind == "terminal").
-    #[serde(default)]
-    pub agent_cli: Option<String>,
     #[serde(default)]
     pub is_preview: bool,
     #[serde(default)]
@@ -549,12 +546,9 @@ mod tests {
             link_path_style: "shortest".to_string(),
             attachment_external_folder: String::new(),
             attachment_external_folder_bookmark: String::new(),
-            terminal_cursor_shape: "bar".to_string(),
-            terminal_copy_on_select: false,
-            terminal_launch_command: "github_copilot".to_string(),
-            terminal_command_args: "copilot --model gpt-5".to_string(),
-            terminal_font: String::new(),
-            terminal_font_size: 12.0,
+            daily_notes_folder: String::new(),
+            daily_notes_template: String::new(),
+            daily_notes_date_format: "%Y-%m-%d".to_string(),
             sidebar_always_dark: true,
             file_list_display_mode: "title".to_string(),
             date_time_format: "%Y-%m-%d %H:%M".to_string(),
@@ -841,11 +835,6 @@ mod tests {
             AppSettings::default().light_editor_theme_mode
         );
         assert_eq!(loaded.settings.ui_font, AppSettings::default().ui_font);
-        assert_eq!(
-            loaded.settings.terminal_cursor_shape,
-            AppSettings::default().terminal_cursor_shape
-        );
-        assert!(loaded.settings.terminal_copy_on_select);
         assert_eq!(loaded.version, CONFIG_SCHEMA_VERSION);
     }
 
@@ -898,7 +887,6 @@ mod tests {
                 is_remote: false,
                 remote: None,
                 file_kind: Some("markdown".to_string()),
-                agent_cli: None,
                 is_preview: false,
                 is_pinned: true,
                 view: TabViewState {

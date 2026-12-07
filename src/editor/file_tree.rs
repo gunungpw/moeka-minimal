@@ -9,7 +9,6 @@ pub(super) enum ResourceMenuAction {
     NewDirectory,
     Export,
     Star,
-    Chat,
     Rename,
     Delete,
     Cut,
@@ -60,7 +59,6 @@ pub(super) fn resource_menu_actions(
             CopyPath,
             CopyRelativePath,
         ]);
-        actions.extend([Separator, Chat]);
     } else {
         if !directory {
             if markdown {
@@ -68,7 +66,7 @@ pub(super) fn resource_menu_actions(
             }
             actions.extend([Star, Separator]);
         }
-        actions.extend([Chat, Separator]);
+        actions.push(Separator);
         if count == 1 {
             actions.push(Rename);
         }
@@ -253,9 +251,7 @@ mod resource_menu_tests {
             assert_eq!(remote.contains(&Paste), paste);
             assert_eq!(remote.contains(&Export), !root && !directory && markdown);
             assert_eq!(remote.contains(&CloseWorkspace), root);
-            assert!(
-                remote.contains(&Chat) && remote.contains(&Collapse) && remote.contains(&Expand)
-            );
+            assert!(remote.contains(&Collapse) && remote.contains(&Expand));
             assert!(!root || !remote.contains(&Delete));
         }
         assert_eq!(
@@ -267,7 +263,6 @@ mod resource_menu_tests {
                 NewDirectory,
                 Export,
                 Star,
-                Chat,
                 Delete,
                 Cut,
                 Copy,
@@ -1316,10 +1311,6 @@ impl EditorView {
             }
             Copy | Cut => self.set_resource_clipboard(resources.to_vec(), action == Cut),
             Delete => self.confirm_resource_trash(resources.to_vec(), cx),
-            Chat => {
-                self.activate_resource_workspace(resource, cx);
-                self.add_resources_to_chat(resources.to_vec(), cx);
-            }
             CloseWorkspace => {
                 if let Some(path) = local {
                     self.close_workspace(&path, cx);

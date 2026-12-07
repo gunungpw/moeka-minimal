@@ -18,7 +18,7 @@ pub(crate) const SEARCH_MENU_MAX_VISIBLE_ROWS: usize = 12;
 #[derive(Default)]
 pub(crate) struct SearchMenuRow {
     pub label: SharedString,
-    /// Optional leading icon (terminal command choices, semantic options).
+    /// Optional leading icon (picker choices, semantic options).
     pub icon_path: Option<&'static str>,
     /// Trailing secondary text (e.g. "Current" branch tag, option description).
     pub detail: Option<SharedString>,

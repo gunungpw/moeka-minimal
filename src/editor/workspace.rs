@@ -210,50 +210,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn terminal_toggle_and_tab_titles_are_scoped_to_the_visible_workspace(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let directory = tempfile::tempdir().unwrap();
-        let first = directory.path().join("first");
-        let second = directory.path().join("second");
-        moeka_fs::local::native::create_dir(&first).unwrap();
-        moeka_fs::local::native::create_dir(&second).unwrap();
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
-        editor.update(cx, |editor, cx| {
-            editor.workspaces = vec![first.clone(), second.clone()];
-            editor.sidebar_root = first.clone();
-            let first_terminal = editor
-                .create_terminal_tab(ChatAgentCli::Terminal, cx)
-                .unwrap();
-            assert!(editor.has_terminal_tabs());
-
-            editor.switch_workspace(second.clone(), cx);
-            assert!(!editor.has_terminal_tabs());
-            editor.toggle_terminal_panel(cx);
-            assert!(editor.has_terminal_tabs());
-            let second_terminal = editor
-                .all_tabs()
-                .find(|tab| tab.kind.is_terminal() && tab.id != first_terminal)
-                .unwrap();
-            assert_eq!(
-                second_terminal.title,
-                ChatAgentCli::Terminal.localized_label(editor.ui_language)
-            );
-            let second_terminal = second_terminal.id.clone();
-
-            editor.switch_workspace(first.clone(), cx);
-            assert!(editor.has_terminal_tabs());
-            assert!(editor.tabs.iter().any(|tab| tab.id == first_terminal));
-            editor.toggle_terminal_panel(cx);
-            assert!(!editor.has_terminal_tabs());
-            editor.switch_workspace(second, cx);
-            assert!(editor.tabs.iter().any(|tab| tab.id == second_terminal));
-            assert!(editor.has_terminal_tabs());
-        });
-    }
-
-    #[gpui::test]
     fn local_file_drop_opens_a_local_tab_in_the_remote_workspace_view(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -655,7 +611,6 @@ impl EditorView {
         self.tab_navigation_index = state.history_index;
         self.recently_closed_tabs = state.closed_tabs;
         self.pane_bounds.clear();
-        self.pending_terminal_focus = self.active_terminal_tab_id();
         session_store::schedule_visible_workspace_restores(self, cx);
     }
 
@@ -909,10 +864,7 @@ impl EditorView {
             let needs_confirmation = self
                 .all_tabs()
                 .find(|tab| &tab.id == id)
-                .is_some_and(|tab| {
-                    tab.is_dirty
-                        || tab.kind.is_terminal() && self.terminal_tab_has_running_command(id)
-                });
+                .is_some_and(|tab| tab.is_dirty);
             if needs_confirmation {
                 let text = self.workspace_close_text(id);
                 let approved = self.workspace_close.as_ref().unwrap().approved.get(id);
@@ -1071,7 +1023,6 @@ impl EditorView {
         self.pending_file_list_scroll_top
             .set(Some(-state.file_list_scroll));
         self.pane_bounds.clear();
-        self.pending_terminal_focus = self.active_terminal_tab_id();
         // Refresh in the background while the previous accepted rows stay visible.
         self.sidebar_directory_loading.clear();
         self.sidebar_directory_epoch = self.sidebar_directory_epoch.wrapping_add(1);

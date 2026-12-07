@@ -32,12 +32,9 @@ pub(crate) fn language() -> UiLanguage {
 /// presentation is localized. Unknown internal operations use the generic label.
 pub(crate) fn operation_text(operation: &str) -> RuntimeText {
     match operation {
-        "save"
-        | "save as"
-        | "save and close"
-        | "auto-save"
-        | "Save before adding to chat"
-        | "save undo history" => RuntimeText::WriteFile,
+        "save" | "save as" | "save and close" | "auto-save" | "save undo history" => {
+            RuntimeText::WriteFile
+        }
         "Save settings" => RuntimeText::SaveSettings,
         "copy"
         | "copy selected image"
@@ -76,7 +73,6 @@ pub(crate) fn operation_text(operation: &str) -> RuntimeText {
         "resolve Markdown link"
         | "resolve wiki link target"
         | "Check file"
-        | "validate terminal link"
         | "reveal referenced file" => RuntimeText::InspectPath,
         _ => RuntimeText::FileAction,
     }
@@ -178,8 +174,6 @@ catalog! {
     HelperUnavailable => ["Required system helper is unavailable; install it and try again", "所需的系统工具不可用，请安装后重试", "所需的系統工具無法使用，請安裝後重試", "必要なシステムツールがありません。インストールして再試行してください", "필요한 시스템 도구가 없습니다. 설치 후 다시 시도하세요", "Outil système requis indisponible ; installez-le puis réessayez", "Benötigtes Systemwerkzeug fehlt; installieren und erneut versuchen", "No está disponible la herramienta requerida; instálela y reintente", "Ferramenta necessária indisponível; instale e tente novamente", "Нужная системная программа недоступна; установите её и повторите", "أداة النظام المطلوبة غير متاحة؛ ثبّتها وحاول مجددًا", "आवश्यक सिस्टम टूल उपलब्ध नहीं; स्थापित कर फिर प्रयास करें"],
     UnsafeLink => ["Refused to open an unsafe link scheme", "已拒绝打开不安全的链接协议", "已拒絕開啟不安全的連結協定", "安全でないリンクスキームを拒否しました", "안전하지 않은 링크 스킴 열기를 거부했습니다", "Ouverture d'un protocole de lien non sûr refusée", "Unsicheres Linkprotokoll wurde abgelehnt", "Se rechazó abrir un esquema de enlace inseguro", "Abertura de protocolo de link inseguro recusada", "Открытие небезопасной схемы ссылки отклонено", "رُفض فتح بروتوكول رابط غير آمن", "असुरक्षित लिंक योजना खोलने से मना किया गया"],
     SystemOpenFailed => ["The system application could not open the file or link", "系统应用无法打开文件或链接", "系統應用程式無法開啟檔案或連結", "システムアプリでファイルまたはリンクを開けません", "시스템 앱이 파일 또는 링크를 열 수 없습니다", "L'application système n'a pas pu ouvrir le fichier ou le lien", "Systemanwendung konnte Datei oder Link nicht öffnen", "La aplicación del sistema no pudo abrir el archivo o enlace", "O aplicativo do sistema não pôde abrir o arquivo ou link", "Системное приложение не смогло открыть файл или ссылку", "تعذر على تطبيق النظام فتح الملف أو الرابط", "सिस्टम ऐप फ़ाइल या लिंक नहीं खोल सका"],
-    TerminalUnavailable => ["Terminal is unavailable or not running", "终端不可用或未运行", "終端機無法使用或未執行", "ターミナルを利用できないか実行されていません", "터미널을 사용할 수 없거나 실행 중이 아닙니다", "Terminal indisponible ou arrêté", "Terminal nicht verfügbar oder nicht gestartet", "Terminal no disponible o detenido", "Terminal indisponível ou parado", "Терминал недоступен или не запущен", "الطرفية غير متاحة أو لا تعمل", "टर्मिनल उपलब्ध नहीं या चल नहीं रहा"],
-    TerminalWriteFailed => ["Could not send input to the terminal", "无法向终端发送输入", "無法向終端機傳送輸入", "ターミナルに入力を送信できません", "터미널에 입력을 보낼 수 없습니다", "Impossible d'envoyer la saisie au terminal", "Eingabe konnte nicht an das Terminal gesendet werden", "No se pudo enviar entrada al terminal", "Não foi possível enviar entrada ao terminal", "Не удалось отправить ввод в терминал", "تعذر إرسال الإدخال إلى الطرفية", "टर्मिनल को इनपुट नहीं भेजा जा सका"],
     InvalidHistory => ["Undo history is invalid or incomplete", "撤销历史无效或不完整", "復原歷程無效或不完整", "取り消し履歴が無効または不完全です", "실행 취소 기록이 잘못되었거나 불완전합니다", "Historique d'annulation invalide ou incomplet", "Rückgängig-Verlauf ist ungültig oder unvollständig", "Historial de deshacer no válido o incompleto", "Histórico de desfazer inválido ou incompleto", "История отмены повреждена или неполна", "سجل التراجع غير صالح أو غير مكتمل", "पूर्ववत इतिहास अमान्य या अधूरा है"],
     FileOpenDelivery => ["Could not deliver files to the running application", "无法将文件发送到正在运行的应用", "無法將檔案傳送至執行中的應用程式", "実行中のアプリにファイルを渡せません", "실행 중인 앱에 파일을 전달할 수 없습니다", "Impossible de transmettre les fichiers à l'application ouverte", "Dateien konnten nicht an die laufende Anwendung übergeben werden", "No se pudieron enviar archivos a la aplicación abierta", "Não foi possível enviar arquivos ao aplicativo em execução", "Не удалось передать файлы запущенному приложению", "تعذر إرسال الملفات إلى التطبيق قيد التشغيل", "चल रहे ऐप को फ़ाइलें नहीं भेजी जा सकीं"],
     HeifRequired => ["HEIC/AVIF decoding requires system libheif and HEVC/AV1 decoder plugins", "解码 HEIC/AVIF 需要系统 libheif 和 HEVC/AV1 解码插件", "解碼 HEIC/AVIF 需要系統 libheif 和 HEVC/AV1 解碼外掛", "HEIC/AVIF のデコードには libheif と HEVC/AV1 プラグインが必要です", "HEIC/AVIF 디코딩에는 libheif 및 HEVC/AV1 플러그인이 필요합니다", "Le décodage HEIC/AVIF nécessite libheif et des modules HEVC/AV1", "HEIC/AVIF benötigt libheif und HEVC/AV1-Decoder", "HEIC/AVIF requiere libheif y complementos HEVC/AV1", "HEIC/AVIF requer libheif e plugins HEVC/AV1", "Для HEIC/AVIF нужны libheif и декодеры HEVC/AV1", "يتطلب فك HEIC/AVIF ‏libheif وملحقات HEVC/AV1", "HEIC/AVIF के लिए libheif और HEVC/AV1 डिकोडर चाहिए"],

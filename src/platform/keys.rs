@@ -42,7 +42,6 @@ platform_key!(DELETE_TO_LINE_END, "cmd-delete", "ctrl-shift-delete");
 // Command+Control pairs collapse onto plain Control elsewhere, which would
 // collide with the Control-only form of the same shortcut.
 platform_key!(TOGGLE_OUTLINE, "cmd-ctrl-1", "ctrl-alt-1");
-platform_key!(TOGGLE_TERMINAL_PANEL, "cmd-ctrl-t", "ctrl-alt-t");
 platform_key!(CHARACTER_PALETTE, "cmd-ctrl-space", "ctrl-alt-space");
 
 platform_key!(SIDEBAR_DELETE, "cmd-backspace", "delete");
@@ -71,7 +70,6 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn command_control_pairs_never_collapse_onto_a_plain_control_shortcut() {
-        assert_ne!(TOGGLE_TERMINAL_PANEL, "ctrl-t");
         assert_ne!(TOGGLE_OUTLINE, "ctrl-1");
         assert_ne!(CHARACTER_PALETTE, "ctrl-space");
     }

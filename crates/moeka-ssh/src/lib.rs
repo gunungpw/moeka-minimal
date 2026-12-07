@@ -65,10 +65,6 @@ impl SshOptions {
         self.command_with_tty("-T")
     }
 
-    pub fn terminal_command(&self) -> io::Result<Command> {
-        self.command_with_tty("-tt")
-    }
-
     fn command_with_tty(&self, tty: &str) -> io::Result<Command> {
         if self.destination.is_empty()
             || self.destination.starts_with('-')
@@ -556,73 +552,6 @@ mod tests {
             }
             .command()
             .is_err()
-        );
-    }
-
-    #[test]
-    fn terminal_command_reuses_ssh_options_with_forced_tty() {
-        let options = SshOptions {
-            destination: "user@host".into(),
-            port: Some(2222),
-            config_file: Some("config with spaces".into()),
-        };
-        let command = options.terminal_command().unwrap();
-        assert_eq!(command.get_program(), "ssh");
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(
-            args,
-            [
-                "-tt",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=yes",
-                "-o",
-                "ConnectTimeout=10",
-                "-o",
-                "ConnectionAttempts=1",
-                "-p",
-                "2222",
-                "-F",
-                "config with spaces",
-                "--",
-                "user@host",
-            ]
-        );
-        let bootstrap_args: Vec<_> = options
-            .command()
-            .unwrap()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(bootstrap_args[0], "-T");
-        assert_eq!(&bootstrap_args[1..], &args[1..]);
-    }
-
-    #[test]
-    fn terminal_command_rejects_invalid_destination_and_config_path() {
-        let mut options = SshOptions {
-            destination: "-oProxyCommand=bad".into(),
-            port: None,
-            config_file: None,
-        };
-        assert_eq!(
-            options.terminal_command().unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
-        options.destination = "user@host".into();
-        options.config_file = Some("".into());
-        assert_eq!(
-            options.terminal_command().unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
-        options.config_file = Some("config\0invalid".into());
-        assert_eq!(
-            options.terminal_command().unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
         );
     }
 

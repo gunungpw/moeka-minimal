@@ -71,7 +71,7 @@ LINUX_BUNDLED_LIBS := \
 	libxkbcommon-x11.so.0
 
 # Mac App Store channel. Universal, sandboxed, and built with `--features mas`,
-# which drops the terminal and self-update capabilities.
+# which drops child-process and self-update capabilities.
 MAS_TARGETS := aarch64-apple-darwin x86_64-apple-darwin
 MAS_BUILD_DIR := target/macos/mas
 MAS_APP_DIR := $(MAS_BUILD_DIR)/$(APP_DISPLAY_NAME).app

@@ -171,15 +171,7 @@ commands! {
     MoveTab => ("move_tab_to_pane", "Tab", "Move current tab to another pane"),
     Back => ("navigate_back", "Navigation", "Navigate back"),
     Forward => ("navigate_forward", "Navigation", "Navigate forward"),
-    Terminal => ("new_terminal", "Terminal", "Create a terminal tab"),
-    Copilot => ("new_copilot", "Terminal", "Create a GitHub Copilot tab"),
-    Codex => ("new_codex", "Terminal", "Create an OpenAI Codex tab"),
-    Claude => ("new_claude", "Terminal", "Create a Claude Code tab"),
-    Gemini => ("new_gemini", "Terminal", "Create a Gemini CLI tab"),
-    CloseTerminal => ("close_terminal", "Terminal", "Close active terminal"),
-    ClearTerminal => ("clear_terminal", "Terminal", "Clear active terminal"),
-    AttachFile => ("attach_file", "Terminal", "Add current file to chat"),
-    AttachSelection => ("attach_selection", "Terminal", "Add selection to chat"),
+    DailyNote => ("open_daily_note", "Navigation", "Open today's daily note (create it if missing)"),
     CopyImage => ("copy_image", "Image", "Copy current image"),
     ImageZoomIn => ("image_zoom_in", "Image", "Zoom image in"),
     ImageZoomOut => ("image_zoom_out", "Image", "Zoom image out"),
@@ -187,7 +179,7 @@ commands! {
     ThemeSettings => ("settings_theme", "Settings", "Open theme settings"),
     FontSettings => ("settings_fonts", "Settings", "Open font and language settings"),
     FormatSettings => ("settings_format", "Settings", "Open format settings"),
-    TerminalSettings => ("settings_terminal", "Settings", "Open terminal settings"),
+    DailyNotesSettings => ("settings_daily_notes", "Settings", "Open daily notes settings"),
     AttachmentSettings => ("settings_attachments", "Settings", "Open attachment settings"),
     OpenConfig => ("open_config", "Settings", "Open settings configuration file"),
     AutoSave => ("toggle_auto_save", "Settings", "Toggle automatic saving"),
@@ -223,16 +215,6 @@ impl ExtraCommand {
 
     pub(crate) fn is_available(self) -> bool {
         match self {
-            Self::Terminal
-            | Self::Copilot
-            | Self::Codex
-            | Self::Claude
-            | Self::Gemini
-            | Self::CloseTerminal
-            | Self::ClearTerminal
-            | Self::AttachFile
-            | Self::AttachSelection
-            | Self::TerminalSettings => crate::platform::capabilities::CHILD_PROCESSES,
             Self::CheckUpdates | Self::InstallUpdate => crate::platform::capabilities::SELF_UPDATE,
             Self::CharacterPalette => cfg!(target_os = "macos"),
             Self::ConnectSsh => crate::platform::capabilities::CHILD_PROCESSES,
@@ -302,15 +284,7 @@ impl ExtraCommand {
             CloseSaved => t(TextKey::CloseSaved),
             SplitLeft => t(TextKey::SplitTabLeft),
             SplitUp => t(TextKey::SplitTabUp),
-            ClearTerminal => t(TextKey::ClearTerminal),
-            AttachFile => i18n::add_file_to_chat_label(language).into(),
-            AttachSelection => i18n::add_selection_to_chat_label(language).into(),
-            Terminal | Copilot | Codex | Claude | Gemini => format!(
-                "{} · {}",
-                i18n::command_action_label(language, "new_tab"),
-                self.agent().unwrap().localized_label(language)
-            ),
-            ThemeSettings | FontSettings | FormatSettings | TerminalSettings
+            ThemeSettings | FontSettings | FormatSettings | DailyNotesSettings
             | AttachmentSettings => format!(
                 "{} · {}",
                 t(TextKey::AppSettingsMenu),
@@ -318,10 +292,13 @@ impl ExtraCommand {
                     ThemeSettings => t(TextKey::ThemeSection),
                     FontSettings => t(TextKey::FontsSection),
                     FormatSettings => t(TextKey::FormatSection),
-                    TerminalSettings => i18n::terminal_label(language).into(),
+                    DailyNotesSettings => {
+                        i18n::daily_notes_settings_label(language, "section").to_string()
+                    }
                     _ => t(TextKey::Attachments),
                 }
             ),
+            DailyNote => i18n::daily_notes_action_label(language).into(),
             OpenConfig => i18n::config_file_label(language).into(),
             AutoSave | Whitespace | HighlightLine | SimpleMode | DarkSidebar => {
                 i18n::settings_label(
@@ -362,18 +339,6 @@ impl ExtraCommand {
             Heading6 => Some(6),
             _ => None,
         }
-    }
-
-    fn agent(self) -> Option<ChatAgentCli> {
-        use ExtraCommand::*;
-        Some(match self {
-            Terminal => ChatAgentCli::Terminal,
-            Copilot => ChatAgentCli::GithubCopilot,
-            Codex => ChatAgentCli::OpenAICodex,
-            Claude => ChatAgentCli::ClaudeCode,
-            Gemini => ChatAgentCli::GeminiCli,
-            _ => return None,
-        })
     }
 
     pub(super) fn export(self) -> Option<(export::ExportFormat, export::ExportTarget)> {
@@ -491,14 +456,10 @@ impl EditorView {
     }
 
     pub(super) fn sync_command_window(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let terminal_focus = self
-            .active_terminal_tab_id()
-            .and_then(|tab| self.terminal_tab_state(&tab))
-            .map(|state| &state.focus_handle);
         self.command_focus_is_text_input = window
             .focused(cx)
             .as_ref()
-            .is_some_and(|focus| focus != &self.focus_handle && Some(focus) != terminal_focus);
+            .is_some_and(|focus| focus != &self.focus_handle);
         let entity = cx.entity();
         let pinned = self
             .active_tab_index()
@@ -599,13 +560,9 @@ impl EditorView {
             })
             .collect();
         self.command_origin = Some(CommandOrigin {
-            text_input: focus.as_ref().is_some_and(|focus| {
-                focus != &self.focus_handle
-                    && !self
-                        .active_terminal_tab_id()
-                        .and_then(|tab| self.terminal_tab_state(&tab))
-                        .is_some_and(|state| &state.focus_handle == focus)
-            }),
+            text_input: focus
+                .as_ref()
+                .is_some_and(|focus| focus != &self.focus_handle),
             focus: focus.map(|focus| focus.downgrade()),
             pane: self.current_pane_id(),
             tab: self.active_tab_id.clone(),
@@ -663,7 +620,6 @@ impl EditorView {
             text && !self.active_tab_is_read_only() && self.line_diff_selection.is_none();
         let root = !self.sidebar_root.as_os_str().is_empty();
         let remote = self.remote_session_active();
-        let terminal = self.active_tab_is_terminal();
         let pdf = self.active_tab_is_pdf();
         let pdf_match_count = self
             .active_tab_id
@@ -720,7 +676,7 @@ impl EditorView {
             }
             C::NextTab | C::PreviousTab => require(self.tabs.len() > 1, "requires_other_tab"),
             C::FocusNextPane => require(self.visible_pane_ids().len() > 1, "requires_other_pane"),
-            C::Find => require(text || terminal || pdf, "requires_text"),
+            C::Find => require(text || pdf, "requires_text"),
             C::Bold
             | C::Italic
             | C::Underline
@@ -764,7 +720,7 @@ impl EditorView {
             C::ReopenClosedTab => {
                 require(!self.recently_closed_tabs.is_empty(), "command_unavailable")
             }
-            C::SelectAll => require(input || text || terminal || pdf, "requires_text"),
+            C::SelectAll => require(input || text || pdf, "requires_text"),
             C::SelectNextOccurrence
             | C::SelectAllOccurrences
             | C::Fold
@@ -782,11 +738,9 @@ impl EditorView {
                     require(writable && !input, "requires_editable");
                 }
                 match extra {
-                    E::Copy => require(input || text || terminal || pdf, "requires_text"),
-                    E::Paste => require(input || text || terminal, "requires_text"),
-                    E::Cut | E::PastePlain => {
-                        require(input || writable || terminal, "requires_editable")
-                    }
+                    E::Copy => require(input || text || pdf, "requires_text"),
+                    E::Paste => require(input || text, "requires_text"),
+                    E::Cut | E::PastePlain => require(input || writable, "requires_editable"),
                     E::CopyPlain => require(markdown, "requires_markdown"),
                     E::WordLeft
                     | E::WordRight
@@ -851,7 +805,7 @@ impl EditorView {
                             }),
                         "requires_saved_file",
                     ),
-                    E::CopyPath | E::AttachFile => require(
+                    E::CopyPath => require(
                         self.current_file_path.is_some() || self.active_remote_resource().is_some(),
                         "requires_saved_file",
                     ),
@@ -868,12 +822,6 @@ impl EditorView {
                             }),
                         "requires_saved_file",
                     ),
-                    E::AttachSelection => require(
-                        (self.current_file_path.is_some()
-                            || self.active_remote_resource().is_some())
-                            && self.cursor.has_selection(),
-                        "requires_selection",
-                    ),
                     E::EditMode
                     | E::ReadingMode
                     | E::SourceMode
@@ -881,9 +829,7 @@ impl EditorView {
                     | E::PreviousMode => require(text, "requires_text"),
                     E::FindNext | E::FindPrevious => require(
                         self.search_visible
-                            && if let Some(tab) = self.active_terminal_tab_id() {
-                                self.terminal_search_match_count(&tab) > 0
-                            } else if pdf {
+                            && if pdf {
                                 pdf_match_count > 0
                             } else {
                                 !self.search_matches.is_empty()
@@ -941,12 +887,12 @@ impl EditorView {
                         has_tab && self.visible_pane_ids().len() > 1,
                         "requires_other_pane",
                     ),
+                    E::DailyNote => {}
                     E::Back => require(self.can_navigate_tab_history_back(), "command_unavailable"),
                     E::Forward => require(
                         self.can_navigate_tab_history_forward(),
                         "command_unavailable",
                     ),
-                    E::CloseTerminal | E::ClearTerminal => require(terminal, "requires_terminal"),
                     E::CopyImage | E::ImageZoomIn | E::ImageZoomOut | E::ImageReset => {
                         require(self.active_tab_is_image(), "requires_image")
                     }
@@ -1083,10 +1029,6 @@ impl EditorView {
         use ExtraCommand as E;
         if let Some((format, target)) = command.export() {
             self.export_current(format, target, cx);
-            return;
-        }
-        if let Some(agent) = command.agent() {
-            self.create_terminal_tab(agent, cx);
             return;
         }
         if let Some(level) = command.heading() {
@@ -1276,35 +1218,9 @@ impl EditorView {
             E::SplitLeft => dispatch!(SplitPaneLeft),
             E::SplitUp => dispatch!(SplitPaneUp),
             E::MoveTab => self.open_command_pane_picker(window, cx),
+            E::DailyNote => dispatch!(OpenDailyNote),
             E::Back => self.navigate_tab_history_back(cx),
             E::Forward => self.navigate_tab_history_forward(cx),
-            E::CloseTerminal => {
-                if let Some(tab) = self.active_terminal_tab_id() {
-                    self.request_close_tab(&tab, cx);
-                }
-            }
-            E::ClearTerminal => {
-                if let Some(tab) = self.active_terminal_tab_id() {
-                    self.clear_terminal(&tab, cx);
-                }
-            }
-            E::AttachFile | E::AttachSelection => {
-                if let Some(path) = self.current_file_path.clone() {
-                    if command == E::AttachFile {
-                        self.add_path_to_chat(&path, cx);
-                    } else {
-                        self.add_selection_to_chat(&path, self.cursor.selection_range(), cx);
-                    }
-                } else if command == E::AttachFile
-                    && let Some(resource) = self.active_remote_resource()
-                {
-                    self.add_resources_to_chat(vec![resource], cx);
-                } else if command == E::AttachSelection
-                    && let Some(resource) = self.active_remote_resource()
-                {
-                    self.add_remote_selection_to_chat(resource, self.cursor.selection_range(), cx);
-                }
-            }
             E::CopyImage => self.copy_active_image_to_clipboard(cx),
             E::ImageZoomIn => {
                 self.zoom_active_image_view(1.2, None);
@@ -1321,13 +1237,13 @@ impl EditorView {
             E::ThemeSettings
             | E::FontSettings
             | E::FormatSettings
-            | E::TerminalSettings
+            | E::DailyNotesSettings
             | E::AttachmentSettings => self.open_settings_section(
                 match command {
                     E::ThemeSettings => settings_panel::SettingsSection::Theme,
                     E::FontSettings => settings_panel::SettingsSection::Fonts,
                     E::FormatSettings => settings_panel::SettingsSection::Format,
-                    E::TerminalSettings => settings_panel::SettingsSection::Terminal,
+                    E::DailyNotesSettings => settings_panel::SettingsSection::DailyNotes,
                     _ => settings_panel::SettingsSection::Attachments,
                 },
                 cx,
@@ -1391,11 +1307,6 @@ impl EditorView {
             | E::CopyHtml
             | E::CopyPdf
             | E::CopyPng
-            | E::Terminal
-            | E::Copilot
-            | E::Codex
-            | E::Claude
-            | E::Gemini
             | E::Heading1
             | E::Heading2
             | E::Heading3
@@ -1434,7 +1345,6 @@ pub(super) fn install_menu_state(cx: &mut App) {
                     | CommandId::NewTab
                     | CommandId::OpenFile
                     | CommandId::OpenSettings
-                    | CommandId::OpenTerminalWindow
                     | CommandId::Extra(
                         ExtraCommand::Quit
                             | ExtraCommand::OpenWorkspace
@@ -1445,7 +1355,6 @@ pub(super) fn install_menu_state(cx: &mut App) {
                             | ExtraCommand::ThemeSettings
                             | ExtraCommand::FontSettings
                             | ExtraCommand::FormatSettings
-                            | ExtraCommand::TerminalSettings
                             | ExtraCommand::AttachmentSettings
                     )
             );
@@ -1566,14 +1475,7 @@ mod tests {
             "move_tab_to_pane",
             "navigate_back",
             "navigate_forward",
-            "new_terminal",
-            "new_copilot",
-            "new_codex",
-            "new_claude",
-            "new_gemini",
-            "clear_terminal",
-            "attach_file",
-            "attach_selection",
+            "open_daily_note",
             "copy_image",
             "image_zoom_in",
             "image_zoom_out",
@@ -1581,7 +1483,7 @@ mod tests {
             "settings_theme",
             "settings_fonts",
             "settings_format",
-            "settings_terminal",
+            "settings_daily_notes",
             "settings_attachments",
             "open_config",
             "toggle_auto_save",
@@ -1686,14 +1588,9 @@ mod tests {
                     editor.resource_path_text(&resource, false),
                     "/workspace/note.md"
                 );
-                for command in [ExtraCommand::CopyPath, ExtraCommand::AttachFile] {
-                    assert!(editor.command_state(CommandId::Extra(command)).enabled);
-                }
-                editor.cursor.move_to(2, &editor.buffer);
-                editor.cursor.anchor = 0;
                 assert!(
                     editor
-                        .command_state(CommandId::Extra(ExtraCommand::AttachSelection))
+                        .command_state(CommandId::Extra(ExtraCommand::CopyPath))
                         .enabled
                 );
                 for command in [
@@ -1705,11 +1602,6 @@ mod tests {
                 }
                 editor.tabs[0].remote_binding_lost = true;
                 assert!(editor.active_remote_resource().is_none());
-                assert!(
-                    !editor
-                        .command_state(CommandId::Extra(ExtraCommand::AttachFile))
-                        .enabled
-                );
                 editor.tabs[0].remote_binding_lost = false;
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
@@ -1806,14 +1698,9 @@ mod tests {
                         "SSH connection is dispatched by the connect_ssh command",
                     ),
                     (
-                        "NewChatTab",
-                        "current-terminal shortcut; creation templates are registered separately",
+                        "OpenDailyNote",
+                        "keyboard alias of the open_daily_note command",
                     ),
-                    (
-                        "CloseActiveChatTab",
-                        "focused-terminal alias of close_terminal",
-                    ),
-                    ("ClearTerminal", "focused-terminal alias of clear_terminal"),
                     (
                         "SwitchSearchInput",
                         "focused-input alias of switch_search_input",
@@ -2243,10 +2130,7 @@ mod tests {
             cx.run_until_parked();
             cx.update(|window, cx| {
                 for spec in COMMAND_SPECS.iter().filter(|spec| spec.id.is_available()) {
-                    if matches!(
-                        spec.id,
-                        CommandId::OpenTerminalWindow | CommandId::Extra(ExtraCommand::Quit)
-                    ) {
+                    if matches!(spec.id, CommandId::Extra(ExtraCommand::Quit)) {
                         continue; // Application listeners are registered in main, not this harness.
                     }
                     assert!(

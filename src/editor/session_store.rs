@@ -548,11 +548,21 @@ fn restore_session_config(
         for pane in &mut parked {
             pane.id += offset;
         }
-        editor.next_pane_id += parked.len();
         let focused = session
             .focused_pane_leaf
             .and_then(|index| layout.leaf_ids().get(index).copied())
             .unwrap_or_else(|| layout.first_leaf());
+        if !prune_empty_panes(&mut layout, &mut parked) {
+            continue;
+        }
+        let focused = if layout.contains(focused) {
+            focused
+        } else {
+            layout.first_leaf()
+        };
+        editor.next_pane_id = editor
+            .next_pane_id
+            .max(parked.iter().map(|pane| pane.id + 1).max().unwrap_or(0));
         let mut state = workspace::WorkspaceState::new(&root, layout.clone(), focused);
         state.needs_hydration = true;
         editor.workspace_states.insert(root.clone(), state);
@@ -1017,19 +1027,28 @@ fn restore_pane_layout(
     next_tab_id: Option<usize>,
 ) -> bool {
     let mut panes: Vec<Pane> = Vec::new();
-    let Some(layout) = build_pane_layout(editor.ui_language, record, &mut panes) else {
+    let Some(mut layout) = build_pane_layout(editor.ui_language, record, &mut panes) else {
         return false;
     };
     if panes.is_empty() {
         return false;
     }
 
+    let next_pane_id = panes.iter().map(|pane| pane.id).max().unwrap_or(0) + 1;
     let leaf_ids = layout.leaf_ids();
     let focused_id = focused_pane_leaf
         .and_then(|index| leaf_ids.get(index).copied())
         .unwrap_or_else(|| layout.first_leaf());
+    if !prune_empty_panes(&mut layout, &mut panes) {
+        return false;
+    }
+    let focused_id = if layout.contains(focused_id) {
+        focused_id
+    } else {
+        layout.first_leaf()
+    };
 
-    editor.next_pane_id = panes.iter().map(|pane| pane.id).max().unwrap_or(0) + 1;
+    editor.next_pane_id = next_pane_id;
     editor.pane_layout = layout;
     editor.panes = panes;
     editor.pane_bounds.clear();
@@ -1128,6 +1147,58 @@ fn build_pane_layout(
             }
         }
     }
+}
+
+/// Removes leaves that restored no tabs, collapsing their splits so a
+/// terminal-only pane from an older session cannot leave a blank pane behind.
+/// Returns false when no tabbed pane remains.
+fn prune_empty_panes(layout: &mut PaneLayout, panes: &mut Vec<Pane>) -> bool {
+    let empty: Vec<PaneId> = panes
+        .iter()
+        .filter(|pane| pane.state.tabs.is_empty())
+        .map(|pane| pane.id)
+        .collect();
+    if empty.is_empty() {
+        return true;
+    }
+
+    fn prune(node: &mut PaneLayout, empty: &[PaneId]) -> bool {
+        match node {
+            PaneLayout::Leaf(id) => !empty.contains(id),
+            PaneLayout::Split {
+                children, flexes, ..
+            } => {
+                let old_children = std::mem::take(children);
+                let old_flexes = std::mem::take(flexes);
+                let mut kept = Vec::new();
+                let mut kept_flexes = Vec::new();
+                for (index, mut child) in old_children.into_iter().enumerate() {
+                    if prune(&mut child, empty) {
+                        kept.push(child);
+                        kept_flexes.push(old_flexes.get(index).copied().unwrap_or(1.0));
+                    }
+                }
+                match kept.len() {
+                    0 => false,
+                    1 => {
+                        *node = kept.pop().expect("one surviving child");
+                        true
+                    }
+                    _ => {
+                        *children = kept;
+                        *flexes = kept_flexes;
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    if !prune(layout, &empty) {
+        return false;
+    }
+    panes.retain(|pane| !empty.contains(&pane.id));
+    true
 }
 
 /// Loads the (root-swapped-in) pane's active tab snapshot into the live
@@ -1246,7 +1317,6 @@ fn tab_to_record(tab: &OpenTab) -> TabSessionRecord {
         is_remote: tab.is_remote || tab.remote.is_some(),
         remote: tab.remote.clone(),
         file_kind: tab.file_kind.as_ref().map(serialize_file_kind),
-        agent_cli: tab.kind.terminal_agent().map(serialize_agent_cli),
         is_preview: tab.is_preview,
         is_pinned: tab.is_pinned,
         view: TabViewState {
@@ -1271,17 +1341,6 @@ fn tab_to_record(tab: &OpenTab) -> TabSessionRecord {
 }
 
 fn restore_tab_metadata(record: &TabSessionRecord, ui_language: UiLanguage) -> Option<OpenTab> {
-    if record.kind == "terminal" {
-        let agent_cli = record
-            .agent_cli
-            .as_deref()
-            .and_then(deserialize_agent_cli)
-            .unwrap_or(ChatAgentCli::Terminal);
-        if agent_cli != ChatAgentCli::Terminal {
-            return None;
-        }
-        return Some(terminal_tab(record, agent_cli));
-    }
     let kind = deserialize_tab_kind(&record.kind)?;
     if kind == TabKind::Settings {
         return Some(settings_tab(record.id.clone(), ui_language));
@@ -1632,7 +1691,6 @@ fn serialize_tab_kind(kind: TabKind) -> String {
     match kind {
         TabKind::Editor => "editor",
         TabKind::Settings => "settings",
-        TabKind::Terminal(_) => "terminal",
     }
     .to_string()
 }
@@ -1651,63 +1709,6 @@ fn legacy_diff_tabs_do_not_restore_as_editable_documents() {
     assert_eq!(deserialize_tab_kind("diff"), None);
     assert_eq!(deserialize_tab_kind("editor"), Some(TabKind::Editor));
     assert_eq!(deserialize_tab_kind("settings"), Some(TabKind::Settings));
-}
-
-fn serialize_agent_cli(agent_cli: ChatAgentCli) -> String {
-    match agent_cli {
-        ChatAgentCli::Terminal => "terminal",
-        ChatAgentCli::GithubCopilot => "github_copilot",
-        ChatAgentCli::OpenAICodex => "openai_codex",
-        ChatAgentCli::ClaudeCode => "claude_code",
-        ChatAgentCli::GeminiCli => "gemini_cli",
-    }
-    .to_string()
-}
-
-fn deserialize_agent_cli(value: &str) -> Option<ChatAgentCli> {
-    match value {
-        "terminal" => Some(ChatAgentCli::Terminal),
-        "github_copilot" => Some(ChatAgentCli::GithubCopilot),
-        "openai_codex" => Some(ChatAgentCli::OpenAICodex),
-        "claude_code" => Some(ChatAgentCli::ClaudeCode),
-        "gemini_cli" => Some(ChatAgentCli::GeminiCli),
-        _ => None,
-    }
-}
-
-/// Rebuilds a terminal tab from its session record. The PTY session itself is
-/// respawned lazily when the tab first renders.
-fn terminal_tab(record: &TabSessionRecord, agent_cli: ChatAgentCli) -> OpenTab {
-    OpenTab {
-        id: record.id.clone(),
-        title: record.title.clone(),
-        heading_title_cache: Default::default(),
-        kind: TabKind::Terminal(agent_cli),
-        path: None,
-        is_remote: record.is_remote || record.remote.is_some(),
-        remote_binding_lost: record.is_remote || record.remote.is_some(),
-        remote: record.remote.clone(),
-        file_kind: None,
-        editor_left_aligned: false,
-        reading_mode: false,
-        source_mode: false,
-        source_word_wrap: true,
-        snapshot: EditorSnapshot {
-            text: String::new(),
-            cursor_offset: 0,
-            cursor_anchor: 0,
-            scroll_offset: 0.0,
-            extra_cursors: Vec::new(),
-        },
-        image_view: ImageViewState::default(),
-        pdf_view: record.view.pdf,
-        is_preview: false,
-        is_dirty: false,
-        is_deleted: false,
-        is_pinned: record.is_pinned,
-        recovery: TabRecoveryState::default(),
-        history: history_store::TabHistory::default(),
-    }
 }
 
 fn serialize_file_kind(kind: &FileKind) -> String {
@@ -2498,7 +2499,6 @@ mod tests {
             is_remote: false,
             remote: None,
             file_kind: Some("markdown".to_string()),
-            agent_cli: None,
             is_preview: false,
             is_pinned: false,
             view: TabViewState {
@@ -2533,98 +2533,66 @@ mod tests {
     }
 
     #[test]
-    fn terminal_tab_roundtrip_preserves_shell_and_pin_state() {
+    fn terminal_tabs_are_not_restored() {
         let record = TabSessionRecord {
             id: "tab-1".to_string(),
             kind: "terminal".to_string(),
-            title: ChatAgentCli::Terminal.label().to_string(),
+            title: "Terminal".to_string(),
             path: None,
             is_remote: false,
             remote: None,
             file_kind: None,
-            agent_cli: Some(serialize_agent_cli(ChatAgentCli::Terminal)),
             is_preview: false,
             is_pinned: true,
             view: TabViewState::default(),
             recovery: TabRecoveryState::default(),
             history: TabHistoryIndex::default(),
         };
-
-        let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
-        assert_eq!(restored.kind, TabKind::Terminal(ChatAgentCli::Terminal));
-        assert!(restored.is_pinned);
-        let encoded = tab_to_record(&restored);
-        assert_eq!(encoded.kind, "terminal");
-        assert_eq!(encoded.agent_cli, record.agent_cli);
+        assert!(restore_tab_from_record(&record, UiLanguage::English).is_none());
     }
 
     #[test]
-    fn remote_terminal_roundtrip_preserves_host_binding() {
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-        let root = ResourcePath {
-            filesystem: FilesystemId::Ssh([7; 32]),
-            path: NativePath::unix_absolute("/workspace").unwrap(),
+    fn terminal_only_panes_are_pruned_from_restored_layouts() {
+        let terminal = TabSessionRecord {
+            id: "terminal-1".to_string(),
+            kind: "terminal".to_string(),
+            title: "Terminal".to_string(),
+            ..TabSessionRecord::default()
         };
-        let state = super::config_store::RemoteTabState {
-            peer_scope: Some([3; 32]),
-            destination: "dev-host".into(),
-            config_file: None,
-            root,
-            resource: None,
-            revision: None,
-            save_uncertain: false,
-            pending_resource: None,
-            line_ending_crlf: false,
+        let record = PaneLayoutRecord::Split {
+            axis: "horizontal".to_string(),
+            flexes: vec![3.0, 1.0],
+            children: vec![
+                PaneLayoutRecord::Leaf {
+                    tabs: vec![text_tab_record(None, Some("draft"))],
+                    active_tab_id: Some("tab-1".to_string()),
+                },
+                PaneLayoutRecord::Leaf {
+                    tabs: vec![terminal],
+                    active_tab_id: Some("terminal-1".to_string()),
+                },
+            ],
         };
-        let record = TabSessionRecord {
-            id: "remote-terminal".into(),
-            kind: "terminal".into(),
-            title: "Terminal".into(),
-            path: None,
-            is_remote: true,
-            remote: Some(state.clone()),
-            file_kind: None,
-            agent_cli: Some(serialize_agent_cli(ChatAgentCli::Terminal)),
-            is_preview: false,
-            is_pinned: false,
-            view: TabViewState::default(),
-            recovery: TabRecoveryState::default(),
-            history: TabHistoryIndex::default(),
-        };
-        let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
-        assert!(restored.is_remote && restored.remote_binding_lost);
-        assert_eq!(
-            restored.remote.as_ref().unwrap().destination,
-            state.destination
-        );
-        assert_eq!(tab_to_record(&restored).remote, record.remote);
-    }
+        let mut panes = Vec::new();
+        let mut layout = build_pane_layout(UiLanguage::English, &record, &mut panes).unwrap();
+        assert_eq!(panes.len(), 2);
+        assert!(prune_empty_panes(&mut layout, &mut panes));
+        assert_eq!(panes.len(), 1);
+        assert!(matches!(layout, PaneLayout::Leaf(_)));
+        assert_eq!(panes[0].state.tabs.len(), 1);
 
-    #[test]
-    fn legacy_agent_terminal_tabs_are_not_restored() {
-        for agent in [
-            ChatAgentCli::GithubCopilot,
-            ChatAgentCli::OpenAICodex,
-            ChatAgentCli::ClaudeCode,
-            ChatAgentCli::GeminiCli,
-        ] {
-            let record = TabSessionRecord {
-                id: "legacy-agent".to_string(),
+        let terminal_only = PaneLayoutRecord::Leaf {
+            tabs: vec![TabSessionRecord {
+                id: "terminal-2".to_string(),
                 kind: "terminal".to_string(),
-                title: agent.label().to_string(),
-                path: None,
-                is_remote: false,
-                remote: None,
-                file_kind: None,
-                agent_cli: Some(serialize_agent_cli(agent)),
-                is_preview: false,
-                is_pinned: false,
-                view: TabViewState::default(),
-                recovery: TabRecoveryState::default(),
-                history: TabHistoryIndex::default(),
-            };
-            assert!(restore_tab_from_record(&record, UiLanguage::English).is_none());
-        }
+                ..TabSessionRecord::default()
+            }],
+            active_tab_id: Some("terminal-2".to_string()),
+        };
+        let mut panes = Vec::new();
+        let mut layout =
+            build_pane_layout(UiLanguage::English, &terminal_only, &mut panes).unwrap();
+        assert!(!prune_empty_panes(&mut layout, &mut panes));
     }
 
     #[test]
@@ -2690,7 +2658,6 @@ mod tests {
             is_remote: false,
             remote: None,
             file_kind: Some("markdown".to_string()),
-            agent_cli: None,
             is_preview: false,
             is_pinned: false,
             view: TabViewState {

@@ -3,12 +3,12 @@ mod assets;
 mod attachments;
 mod auto_save;
 mod caret;
-mod chat_panel;
 mod code_commands;
 mod command_palette;
 mod commands;
 pub(crate) mod config_paths;
 mod config_store;
+mod daily_notes;
 mod element;
 pub(crate) mod export;
 mod file_list;
@@ -433,10 +433,6 @@ pub(crate) enum ContextMenuKind {
         is_column: bool,
         index: usize,
     },
-    Terminal {
-        tab_id: String,
-    },
-    TerminalTabCreate,
 }
 
 fn front_matter_type_icon(ty: front_matter::FrontMatterType) -> &'static str {
@@ -772,9 +768,6 @@ impl Render for DraggedTabView {
 #[allow(dead_code)]
 pub(crate) enum DialogAction {
     CloseTabUnsaved {
-        tab_id: String,
-    },
-    CloseRunningTerminal {
         tab_id: String,
     },
     SaveAndCloseTab {
@@ -1172,14 +1165,6 @@ pub(crate) fn parse_lazy_markdown_range(
 
 fn should_use_lazy_markdown_reparse(line_count: usize, force_full_reparse: bool) -> bool {
     line_count >= LARGE_MARKDOWN_MIN_LINES && !force_full_reparse
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WordCharClass {
-    Word,
-    Cjk,
-    Whitespace,
-    Other,
 }
 
 #[derive(Clone, Copy)]
@@ -2367,11 +2352,7 @@ pub struct EditorView {
     pub(crate) last_viewport_height: f32,
     pub(crate) last_viewport_width: f32,
     // Cursor blink state
-    pub(crate) cursor_opacity: f32,
     pub(crate) blink_epoch: usize,
-    /// Mirrors the conditions under which the caret is actually painted; the
-    /// blink loop repaints the whole view tree, so it must idle otherwise.
-    pub(crate) cursor_blink_allowed: bool,
     // IME preedit state
     pub(crate) marked_range: Option<Range<usize>>,
     pub(crate) extra_marked_ranges: Vec<Range<usize>>,
@@ -2512,7 +2493,7 @@ pub struct EditorView {
     /// While a tab drag hovers a pane's content area: the hovered pane and the
     /// split direction (None = merge into that pane).
     pub(crate) tab_drag_split_target: Option<(PaneId, Option<SplitDirection>)>,
-    /// Pane previewed by a split/move item in a tab or terminal context menu.
+    /// Pane previewed by a split/move item in a tab context menu.
     pub(crate) context_menu_pane_target: Option<(PaneId, Option<SplitDirection>)>,
     /// An in-progress drag on a divider between two split children.
     pub(crate) pane_resize_drag: Option<PaneResizeDrag>,
@@ -2570,7 +2551,6 @@ pub struct EditorView {
     pub(crate) sidebar_edit_blur_sub: Option<gpui::Subscription>,
     pub(crate) file_clipboard: Option<FileClipboard>,
     pub(crate) resource_clipboard: Option<ResourceClipboard>,
-    pub(crate) chat_resource_snapshots: Vec<tempfile::TempDir>,
     pub(crate) multi_cursor_clipboard: Option<MultiCursorClipboard>,
     pub(crate) ui_scale: f32,
     #[cfg(target_os = "macos")]
@@ -2960,18 +2940,6 @@ pub struct EditorView {
     pub(crate) language_picker_scroll_handle: ScrollHandle,
     pub(crate) language_picker_editor: Option<gpui::Entity<crate::text_input::TextInput>>,
 
-    // ── Terminal tab state ─────────────────────────────────────────
-    /// Per-terminal-tab runtime state keyed by `OpenTab::id`. Root-level (not
-    /// part of the per-pane swap state) so terminal tabs can move between
-    /// panes while their PTY sessions stay alive.
-    pub(crate) terminal_tab_states: HashMap<String, chat_panel::TerminalTabState>,
-    /// Terminal tab ids ordered from least to most recently focused.
-    pub(crate) terminal_focus_history: Vec<String>,
-    /// Terminal tab that should grab keyboard focus on the next render.
-    pub(crate) pending_terminal_focus: Option<String>,
-    pub(crate) pending_terminal_inputs: HashMap<String, Vec<u8>>,
-    pub(crate) chat_terminal_cell_width_px: f32,
-    pub(crate) chat_terminal_cell_height_px: f32,
     pub(crate) code_block_display_overrides:
         HashMap<String, HashMap<usize, CodeBlockDisplayOverride>>,
     pub(crate) non_markdown_horizontal_scroll_states: HashMap<String, EditorHorizontalScrollState>,
@@ -2991,9 +2959,11 @@ pub struct EditorView {
     pub(crate) settings_stepper_blur_subscriptions: Vec<gpui::Subscription>,
     pub(crate) settings_attachment_folder_editor:
         Option<gpui::Entity<crate::text_input::TextInput>>,
-    pub(crate) settings_terminal_command_args_editor:
+    pub(crate) settings_daily_notes_folder_editor:
         Option<gpui::Entity<crate::text_input::TextInput>>,
-    pub(crate) settings_terminal_font_size_editor:
+    pub(crate) settings_daily_notes_template_editor:
+        Option<gpui::Entity<crate::text_input::TextInput>>,
+    pub(crate) settings_daily_notes_date_format_editor:
         Option<gpui::Entity<crate::text_input::TextInput>>,
     pub(crate) font_picker_trigger_position: Option<gpui::Point<gpui::Pixels>>,
     pub(crate) font_picker_button_bounds: std::collections::HashMap<
@@ -3031,7 +3001,6 @@ impl Drop for EditorView {
             self.flush_recovery_files();
             session_store::flush_session_writes();
         }
-        self.stop_all_terminal_sessions();
         let diagnostics = self.runtime_profile_diagnostics();
         if let Some(profiler) = self.runtime_profiler.take()
             && let Err(error) = profiler.stop_with_diagnostics("drop", Some(diagnostics))
@@ -3074,9 +3043,6 @@ impl EditorView {
         };
         if !embedded_editor {
             settings_panel::apply_app_icon_to_dock();
-            // Resolve the login-shell PATH early so terminal CLI detection
-            // works even when the app was launched from Finder.
-            chat_panel::prefetch_login_shell_path(cx);
         }
         let ui_language = app_settings.ui_language();
         let mut welcome_tab = builtin_welcome_tab(ui_language);
@@ -3164,7 +3130,6 @@ impl EditorView {
         let init_max_width = styles.editor.editor_max_width_px;
         let init_padding_left = styles.editor.editor_padding_left_px;
         let init_padding_right = styles.editor.editor_padding_right_px;
-        let init_cursor_opacity = styles.cursor.cursor_opacity_max;
         let init_scrollbar_opacity = styles.self_drawn.scrollbar.idle_opacity;
         let init_scrollbar_width = styles.self_drawn.scrollbar.width_px;
         let minimap_motion = minimap::MinimapMotion::new(
@@ -3247,9 +3212,7 @@ impl EditorView {
             generated_preview_rerender_pending: false,
             last_viewport_height: 0.0,
             last_viewport_width: init_max_width,
-            cursor_opacity: init_cursor_opacity,
             blink_epoch: 0,
-            cursor_blink_allowed: false,
             marked_range: None,
             extra_marked_ranges: Vec::new(),
             ime_composition_snapshot: None,
@@ -3413,7 +3376,6 @@ impl EditorView {
             sidebar_edit_blur_sub: None,
             file_clipboard: None,
             resource_clipboard: None,
-            chat_resource_snapshots: Vec::new(),
             multi_cursor_clipboard: None,
             ui_scale: app_settings.ui_scale,
             #[cfg(target_os = "macos")]
@@ -3772,12 +3734,6 @@ impl EditorView {
             language_picker_selected_index: 0,
             language_picker_scroll_handle: ScrollHandle::new(),
             language_picker_editor: None,
-            terminal_tab_states: HashMap::new(),
-            terminal_focus_history: Vec::new(),
-            pending_terminal_focus: None,
-            pending_terminal_inputs: HashMap::new(),
-            chat_terminal_cell_width_px: 0.0,
-            chat_terminal_cell_height_px: 0.0,
             code_block_display_overrides: HashMap::new(),
             non_markdown_horizontal_scroll_states: HashMap::new(),
 
@@ -3794,8 +3750,9 @@ impl EditorView {
             settings_editor_content_width_editor: None,
             settings_stepper_blur_subscriptions: Vec::new(),
             settings_attachment_folder_editor: None,
-            settings_terminal_command_args_editor: None,
-            settings_terminal_font_size_editor: None,
+            settings_daily_notes_folder_editor: None,
+            settings_daily_notes_template_editor: None,
+            settings_daily_notes_date_format_editor: None,
             font_picker_trigger_position: None,
             font_picker_button_bounds: std::collections::HashMap::new(),
             cached_font_names: None,
@@ -3847,7 +3804,6 @@ impl EditorView {
             this.cursor.offset = this.buffer.len();
             this.cursor.anchor = this.buffer.len();
         }
-        this.start_blinking(cx);
         if !embedded_editor {
             this.start_watching(cx);
         }
@@ -3986,7 +3942,6 @@ impl EditorView {
         self.refresh_welcome_tab_content(cx);
         shortcut::apply_application_menus(cx, shortcut::app_menus(language), language);
         self.invalidate_generated_block_preview_render_caches();
-        cx.set_dock_menu(shortcut::dock_menu(language));
         self.finalize_settings_change(cx);
     }
 
@@ -4003,7 +3958,6 @@ impl EditorView {
             && !self.tabs.is_empty()
             && !self.active_tab_is_settings()
             && !self.active_tab_is_binary()
-            && !self.active_tab_is_terminal()
     }
 
     fn desired_toolbar_opacity(&self) -> f32 {
@@ -4095,7 +4049,6 @@ impl EditorView {
     fn editor_scrollbar_can_show(&self) -> bool {
         !self.active_tab_is_image()
             && !self.active_tab_is_binary()
-            && !self.active_tab_is_terminal()
             && self.editor_scrollbar_max_scroll() > 1.0
     }
 
@@ -5054,8 +5007,7 @@ impl EditorView {
     }
 
     pub(crate) fn should_render_theme_debugger_panel(&self) -> bool {
-        !self.focused_pane_active_tab_is_terminal()
-            && self.displayed_theme_debugger
+        self.displayed_theme_debugger
             && (self.theme_debugger_width_task.is_some() || self.theme_debugger_width() > 0.5)
     }
 
@@ -6576,9 +6528,6 @@ impl EditorView {
                     self.close_tab(&tab_id, cx);
                 }
             }
-            DialogAction::CloseRunningTerminal { tab_id } => {
-                self.close_tab(&tab_id, cx);
-            }
             DialogAction::SaveAndCloseTab { .. } => {
                 // Save action is handled separately via save_dialog
             }
@@ -6787,8 +6736,7 @@ impl EditorView {
             | DialogAction::DeleteResources { .. }
             | DialogAction::RebindRemote { .. }
             | DialogAction::InstallUpdate { .. }
-            | DialogAction::FormatWholeDocument
-            | DialogAction::CloseRunningTerminal { .. } => {
+            | DialogAction::FormatWholeDocument => {
                 // No save action for delete
             }
             DialogAction::DismissOnly => {
@@ -7715,68 +7663,14 @@ impl EditorView {
         self.blink_epoch
     }
 
-    pub(crate) fn start_blinking(&mut self, cx: &mut Context<Self>) {
-        self.cursor_opacity = self.styles.cursor.cursor_opacity_max;
-        let epoch = self.next_blink_epoch();
-        self.schedule_blink(epoch, self.styles.cursor.blink_visible_duration(), cx);
-    }
-
-    #[cfg(test)]
-    fn next_cursor_blink_opacity(current: f32, min: f32, max: f32) -> f32 {
-        if current > min { min } else { max }
-    }
-
-    pub(crate) fn schedule_blink(&self, epoch: usize, delay: Duration, cx: &mut Context<Self>) {
-        if !self.cursor_blink_allowed {
-            return;
-        }
-        let transparent_dur = self.styles.cursor.blink_transparent_duration();
-        let visible_dur = self.styles.cursor.blink_visible_duration();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            this.update(cx, |this, cx| {
-                if this.blink_epoch != epoch || !this.cursor_blink_allowed {
-                    return;
-                }
-                this.cursor_opacity = this.styles.cursor.next_opacity(this.cursor_opacity);
-                let next_delay = if this.cursor_opacity <= this.styles.cursor.cursor_opacity_min {
-                    transparent_dur
-                } else {
-                    visible_dur
-                };
-                cx.notify();
-                this.schedule_blink(epoch, next_delay, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Starts or stops the caret animation as the caret becomes (in)visible,
-    /// so an unfocused window costs nothing.
-    pub(crate) fn sync_cursor_blink_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
-        if self.cursor_blink_allowed == allowed {
-            return;
-        }
-        self.cursor_blink_allowed = allowed;
-        if allowed {
-            self.start_blinking(cx);
-        } else {
-            self.next_blink_epoch();
-            self.cursor_opacity = self.styles.cursor.cursor_opacity_max;
-        }
-    }
-
     pub(crate) fn pause_cursor_blinking(&mut self, cx: &mut Context<Self>) {
         self.sync_line_diff_comparison_cursor(cx);
         self.minimap_state.clear_snapshot();
         self.reconcile_folded_cursors();
         self.schedule_fold_ime_cancellation(cx);
         self.sync_front_matter_group_focus();
-        self.cursor_opacity = self.styles.cursor.cursor_opacity_max;
-        let epoch = self.next_blink_epoch();
+        self.next_blink_epoch();
         cx.notify();
-        self.schedule_blink(epoch, self.styles.cursor.blink_pause_delay(), cx);
     }
 
     pub(crate) fn pause_blinking(&mut self, cx: &mut Context<Self>) {
@@ -14123,26 +14017,6 @@ pub(super) fn builtin_welcome_tab(ui_language: UiLanguage) -> OpenTab {
     }
 }
 
-pub(crate) fn classify_word_char(ch: char) -> WordCharClass {
-    if ch.is_whitespace() {
-        return WordCharClass::Whitespace;
-    }
-    let code = ch as u32;
-    let is_cjk = (0x3400..=0x4DBF).contains(&code)
-        || (0x4E00..=0x9FFF).contains(&code)
-        || (0x3040..=0x309F).contains(&code)
-        || (0x30A0..=0x30FF).contains(&code)
-        || (0xAC00..=0xD7AF).contains(&code)
-        || matches!(ch, '々' | '〆' | '〇' | 'ー');
-    if is_cjk {
-        WordCharClass::Cjk
-    } else if ch.is_alphanumeric() || ch == '_' {
-        WordCharClass::Word
-    } else {
-        WordCharClass::Other
-    }
-}
-
 pub(crate) fn task_prefix_len(trimmed: &str) -> usize {
     let core_len = task_core_syntax_len(trimmed);
     if core_len > 0
@@ -14772,12 +14646,6 @@ mod tests {
             r"already\|escaped"
         );
         assert_eq!(markdown_table_cell_from_paste("A\tB\n1\t2"), "A\tB<br>1\t2");
-    }
-
-    #[test]
-    fn cursor_blink_switches_only_between_opacity_endpoints() {
-        assert_eq!(EditorView::next_cursor_blink_opacity(1.0, 0.0, 1.0), 0.0);
-        assert_eq!(EditorView::next_cursor_blink_opacity(0.0, 0.0, 1.0), 1.0);
     }
 
     #[test]

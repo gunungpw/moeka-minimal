@@ -1871,7 +1871,6 @@ pub struct OutlineStyles {
 pub struct UtilityPanelStyles {
     pub utility_panel_width_px: f32,
     pub utility_panel_bg: Hsla,
-    pub utility_panel_terminal_padding_px: f32,
     pub utility_panel_border_width_px: f32,
     pub utility_panel_border_color: Hsla,
     pub utility_panel_top_spacer_height_px: f32,
@@ -1889,7 +1888,6 @@ pub struct UtilityPanelStyles {
     pub utility_panel_item_font_size_px: f32,
     pub utility_panel_item_label_text_color: Hsla,
     pub utility_panel_item_value_text_color: Hsla,
-    pub utility_panel_terminal_inactive_opacity: f32,
     pub utility_panel_button_height_px: f32,
     pub utility_panel_button_gap_px: f32,
     pub utility_panel_button_padding_x_px: f32,
@@ -3191,7 +3189,6 @@ impl Styles {
             utility_panel: UtilityPanelStyles {
                 utility_panel_width_px: RIGHT_PANEL_MIN_WIDTH_PX,
                 utility_panel_bg: utility_panel_theme.bg_secondary,
-                utility_panel_terminal_padding_px: 10.0,
                 utility_panel_border_width_px: 1.0,
                 utility_panel_border_color: utility_panel_theme.border_primary,
                 utility_panel_top_spacer_height_px: 14.0,
@@ -3209,7 +3206,6 @@ impl Styles {
                 utility_panel_item_font_size_px: ui_font_size_sm_px,
                 utility_panel_item_label_text_color: utility_panel_theme.text_secondary,
                 utility_panel_item_value_text_color: utility_panel_theme.text_primary,
-                utility_panel_terminal_inactive_opacity: 1.0,
                 utility_panel_button_height_px: 28.0,
                 utility_panel_button_gap_px: 8.0,
                 utility_panel_button_padding_x_px: 10.0,

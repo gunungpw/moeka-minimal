@@ -3,9 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::i18n::{UiLanguage, default_language_code};
 use crate::theme::{EditorThemeMode, Theme, ThemeKind};
 
-use super::{
-    ChatAgentCli, FileListDisplayMode, SidebarSortMode, TerminalCursorShape, config_store,
-};
+use super::{FileListDisplayMode, SidebarSortMode, config_store};
 
 /// How the light/dark appearance is chosen. `Manual` keeps whatever theme the
 /// user last picked; `Auto` mirrors the OS appearance.
@@ -202,19 +200,16 @@ pub(crate) struct AppSettings {
     pub attachment_external_folder: String,
     #[serde(default)]
     pub attachment_external_folder_bookmark: String,
-    #[serde(default = "default_terminal_cursor_shape")]
-    pub terminal_cursor_shape: String,
-    #[serde(default = "default_terminal_copy_on_select")]
-    pub terminal_copy_on_select: bool,
-    #[serde(default = "default_terminal_launch_command")]
-    pub terminal_launch_command: String,
-    #[serde(default = "default_terminal_command_args")]
-    pub terminal_command_args: String,
-    /// Terminal font family; empty means "follow the editor code font".
+    /// Workspace-relative folder for daily notes; empty auto-detects `00-NOTES`.
     #[serde(default)]
-    pub terminal_font: String,
-    #[serde(default = "default_terminal_font_size")]
-    pub terminal_font_size: f32,
+    pub daily_notes_folder: String,
+    /// Workspace-relative Markdown template for daily notes; empty auto-detects
+    /// a template under `10-TEMPLATES`.
+    #[serde(default)]
+    pub daily_notes_template: String,
+    /// chrono format for the daily note file name; default `%Y-%m-%d`.
+    #[serde(default = "default_daily_notes_date_format")]
+    pub daily_notes_date_format: String,
     #[serde(default = "default_sidebar_always_dark")]
     pub sidebar_always_dark: bool,
     /// User keybinding overrides: command id (see `CommandId::config_key`) to
@@ -352,24 +347,8 @@ fn default_link_path_style() -> String {
     "relative".to_string()
 }
 
-fn default_terminal_cursor_shape() -> String {
-    TerminalCursorShape::default().as_str().to_string()
-}
-
-fn default_terminal_copy_on_select() -> bool {
-    true
-}
-
-fn default_terminal_launch_command() -> String {
-    ChatAgentCli::Terminal.settings_value().to_string()
-}
-
-fn default_terminal_command_args() -> String {
-    ChatAgentCli::Terminal.command_name().to_string()
-}
-
-fn default_terminal_font_size() -> f32 {
-    12.0
+fn default_daily_notes_date_format() -> String {
+    "%Y-%m-%d".to_string()
 }
 
 fn default_sidebar_always_dark() -> bool {
@@ -426,12 +405,9 @@ impl Default for AppSettings {
             link_path_style: default_link_path_style(),
             attachment_external_folder: String::new(),
             attachment_external_folder_bookmark: String::new(),
-            terminal_cursor_shape: default_terminal_cursor_shape(),
-            terminal_copy_on_select: default_terminal_copy_on_select(),
-            terminal_launch_command: default_terminal_launch_command(),
-            terminal_command_args: default_terminal_command_args(),
-            terminal_font: String::new(),
-            terminal_font_size: default_terminal_font_size(),
+            daily_notes_folder: String::new(),
+            daily_notes_template: String::new(),
+            daily_notes_date_format: default_daily_notes_date_format(),
             sidebar_always_dark: default_sidebar_always_dark(),
             keybindings: std::collections::BTreeMap::new(),
         }
@@ -452,21 +428,8 @@ impl AppSettings {
         (self.font_size - 1.0).clamp(9.0, 29.0)
     }
 
-    pub(crate) fn effective_terminal_font_size(&self) -> f32 {
-        self.terminal_font_size.clamp(8.0, 32.0)
-    }
-
     pub(crate) fn effective_editor_content_width(&self) -> f32 {
         self.editor_content_width.round().clamp(320.0, 1600.0)
-    }
-
-    pub(crate) fn terminal_cursor_shape(&self) -> TerminalCursorShape {
-        TerminalCursorShape::from_str(&self.terminal_cursor_shape).unwrap_or_default()
-    }
-
-    pub(crate) fn terminal_launch_cli(&self) -> ChatAgentCli {
-        ChatAgentCli::from_settings_value(&self.terminal_launch_command)
-            .unwrap_or(ChatAgentCli::Terminal)
     }
 
     pub(crate) fn attachment_policy(&self) -> super::AttachmentPolicy {
@@ -856,7 +819,6 @@ mod tests {
         assert!(restored.starred_files.is_empty());
     }
     use crate::editor::attachments::{AttachmentLinkSyntax, AttachmentPathStyle};
-    use crate::editor::{ChatAgentCli, TerminalCursorShape};
     use crate::theme::{EditorThemeMode, ThemeKind};
 
     #[test]
@@ -1133,51 +1095,18 @@ mod tests {
     }
 
     #[test]
-    fn terminal_cursor_shape_defaults_to_block_and_rejects_unknown_values() {
-        let default_settings = AppSettings::default();
-        assert_eq!(
-            default_settings.terminal_cursor_shape(),
-            TerminalCursorShape::Block
+    fn legacy_terminal_settings_are_ignored_and_not_written_back() {
+        let mut yaml = serde_yaml::to_string(&AppSettings::default()).unwrap();
+        yaml.push_str(
+            "terminal_cursor_shape: bar\nterminal_copy_on_select: false\nterminal_launch_command: claude_code\nterminal_command_args: claude\nterminal_font: Menlo\nterminal_font_size: 20\n",
         );
-        assert!(default_settings.terminal_copy_on_select);
-
-        for shape in TerminalCursorShape::ALL {
-            let settings = AppSettings {
-                terminal_cursor_shape: shape.as_str().to_string(),
-                ..AppSettings::default()
-            };
-            assert_eq!(settings.terminal_cursor_shape(), shape);
-        }
-
-        let invalid = AppSettings {
-            terminal_cursor_shape: "unexpected".to_string(),
-            ..AppSettings::default()
-        };
-        assert_eq!(invalid.terminal_cursor_shape(), TerminalCursorShape::Block);
-    }
-
-    #[test]
-    fn terminal_launch_command_defaults_and_rejects_unknown_values() {
-        let default_settings = AppSettings::default();
-        assert_eq!(
-            default_settings.terminal_launch_cli(),
-            ChatAgentCli::Terminal
+        let settings: AppSettings = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(settings, AppSettings::default());
+        assert!(
+            !serde_yaml::to_string(&settings)
+                .unwrap()
+                .contains("terminal_")
         );
-        assert!(!default_settings.terminal_command_args.is_empty());
-
-        for agent_cli in ChatAgentCli::all() {
-            let settings = AppSettings {
-                terminal_launch_command: agent_cli.settings_value().to_string(),
-                ..AppSettings::default()
-            };
-            assert_eq!(settings.terminal_launch_cli(), agent_cli);
-        }
-
-        let invalid = AppSettings {
-            terminal_launch_command: "unknown".to_string(),
-            ..AppSettings::default()
-        };
-        assert_eq!(invalid.terminal_launch_cli(), ChatAgentCli::Terminal);
     }
 
     #[test]

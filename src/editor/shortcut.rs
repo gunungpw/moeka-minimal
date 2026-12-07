@@ -20,7 +20,6 @@ pub(crate) enum CommandId {
     FindInFiles,
     ToggleSidebar,
     ToggleOutline,
-    ToggleTerminal,
     ToggleInfo,
     ToggleTheme,
     Bold,
@@ -66,7 +65,6 @@ pub(crate) enum CommandId {
     NextTab,
     PreviousTab,
     PinTab,
-    OpenTerminalWindow,
     HorizontalRule,
 }
 
@@ -94,7 +92,6 @@ impl CommandSpec {
             "Export" => crate::i18n::translate(language, TextKey::Export),
             "Image" => crate::i18n::translate(language, TextKey::Image),
             "Settings" => crate::i18n::translate(language, TextKey::SettingsTitle),
-            "Terminal" => crate::i18n::terminal_label(language),
             category => crate::i18n::menu_command_label(language, category),
         }
     }
@@ -115,15 +112,9 @@ impl CommandSpec {
 
 impl CommandId {
     /// Whether this build can run the command at all.
-    ///
-    /// The terminal commands need child processes, which the App Store
-    /// sandbox denies; hide them rather than offer a button that always fails.
     pub(crate) fn is_available(self) -> bool {
         match self {
             Self::Extra(command) => command.is_available(),
-            Self::ToggleTerminal | Self::OpenTerminalWindow => {
-                crate::platform::capabilities::CHILD_PROCESSES
-            }
             _ => true,
         }
     }
@@ -143,7 +134,6 @@ impl CommandId {
             Self::FindInFiles => Box::new(FindInFiles),
             Self::ToggleSidebar => Box::new(ToggleSidebar),
             Self::ToggleOutline => Box::new(ToggleOutline),
-            Self::ToggleTerminal => Box::new(ToggleTerminalPanel),
             Self::ToggleInfo => Box::new(ToggleInfoPanel),
             Self::ToggleTheme => Box::new(ToggleTheme),
             Self::Bold => Box::new(ToggleBold),
@@ -189,7 +179,6 @@ impl CommandId {
             Self::NextTab => Box::new(ActivateNextTab),
             Self::PreviousTab => Box::new(ActivatePreviousTab),
             Self::PinTab => Box::new(PinTab),
-            Self::OpenTerminalWindow => Box::new(OpenTerminalWindow),
             Self::HorizontalRule => Box::new(InsertHorizontalRule),
         }
     }
@@ -209,7 +198,6 @@ impl CommandId {
             Self::FindInFiles => "Search across workspace files",
             Self::ToggleSidebar => "Show or hide the sidebar",
             Self::ToggleOutline => "Show or hide the document outline",
-            Self::ToggleTerminal => "Show or hide Terminal",
             Self::ToggleInfo => "Show or hide file information",
             Self::ToggleTheme => "Switch between light and dark themes",
             Self::Bold => "Toggle bold formatting",
@@ -255,7 +243,6 @@ impl CommandId {
             Self::NextTab => "Activate the next tab",
             Self::PreviousTab => "Activate the previous tab",
             Self::PinTab => "Pin or unpin the active tab",
-            Self::OpenTerminalWindow => "Open a standalone terminal window",
             Self::HorizontalRule => "Insert a horizontal rule",
         }
     }
@@ -276,7 +263,6 @@ impl CommandId {
             Self::FindInFiles => "find_in_files",
             Self::ToggleSidebar => "toggle_sidebar",
             Self::ToggleOutline => "toggle_outline",
-            Self::ToggleTerminal => "toggle_terminal",
             Self::ToggleInfo => "toggle_info",
             Self::ToggleTheme => "toggle_theme",
             Self::Bold => "bold",
@@ -322,7 +308,6 @@ impl CommandId {
             Self::NextTab => "next_tab",
             Self::PreviousTab => "previous_tab",
             Self::PinTab => "pin_tab",
-            Self::OpenTerminalWindow => "open_terminal_window",
             Self::HorizontalRule => "horizontal_rule",
         }
     }
@@ -582,7 +567,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                             E::ThemeSettings,
                             E::FontSettings,
                             E::FormatSettings,
-                            E::TerminalSettings,
+                            E::DailyNotesSettings,
                             E::AttachmentSettings,
                         ]),
                         e(&[E::OpenConfig]),
@@ -595,6 +580,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
             name: t(TextKey::MenuFile).into(),
             items: menu_sections([
                 c(&[C::NewDocument, C::NewTab, C::OpenFile, C::QuickOpen]),
+                e(&[E::DailyNote]),
                 sub(
                     label("menu_workspaces"),
                     [e(&[
@@ -817,12 +803,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                     sub(
                         label("menu_panels"),
                         [
-                            c(&[
-                                C::ToggleSidebar,
-                                C::ToggleOutline,
-                                C::ToggleInfo,
-                                C::ToggleTerminal,
-                            ]),
+                            c(&[C::ToggleSidebar, C::ToggleOutline, C::ToggleInfo]),
                             e(&[E::FileList, E::OutlinePanel]),
                         ],
                     ),
@@ -915,15 +896,6 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                             e(&[E::SplitLeft, E::SplitUp, E::MoveTab]),
                         ],
                     ),
-                    sub(
-                        crate::i18n::terminal_label(language),
-                        [
-                            c(&[C::OpenTerminalWindow]),
-                            e(&[E::Terminal, E::Copilot, E::Codex, E::Claude, E::Gemini]),
-                            e(&[E::AttachFile, E::AttachSelection]),
-                            e(&[E::ClearTerminal, E::CloseTerminal]),
-                        ],
-                    ),
                 ]
                 .into_iter()
                 .flatten()
@@ -1012,22 +984,10 @@ pub(super) fn contextual_app_menus(
     menus
 }
 
-pub(crate) fn dock_menu(language: UiLanguage) -> Vec<gpui::MenuItem> {
-    if !CommandId::OpenTerminalWindow.is_available() {
-        return Vec::new();
-    }
-
-    vec![gpui::MenuItem::action(
-        crate::i18n::open_terminal_window_label(language),
-        crate::actions::OpenTerminalWindow,
-    )]
-}
-
 /// Install the native menu bar and Dock menu using the persisted UI language.
 pub(crate) fn set_application_menus(cx: &mut gpui::App) {
     let language = super::AppSettings::load().ui_language();
     apply_application_menus(cx, app_menus(language), language);
-    cx.set_dock_menu(dock_menu(language));
     super::commands::install_menu_state(cx);
 }
 
@@ -1141,14 +1101,6 @@ const BASE_COMMAND_SPECS: &[CommandSpec] = &[
         "View",
         crate::platform::keys::TOGGLE_OUTLINE,
         false,
-    ),
-    command_with_title(
-        CommandId::ToggleTerminal,
-        TextKey::ClearTerminal,
-        "View",
-        Some(crate::platform::keys::TOGGLE_TERMINAL_PANEL),
-        false,
-        crate::i18n::terminal_label,
     ),
     command(
         CommandId::ToggleInfo,
@@ -1354,11 +1306,6 @@ const BASE_COMMAND_SPECS: &[CommandSpec] = &[
     command_labelled(CommandId::NextTab, "Tab", "next_tab"),
     command_labelled(CommandId::PreviousTab, "Tab", "previous_tab"),
     command_without_shortcut(CommandId::PinTab, TextKey::PinTab, "Tab", false),
-    command_labelled(
-        CommandId::OpenTerminalWindow,
-        "Application",
-        "open_terminal_window",
-    ),
     command_without_shortcut(
         CommandId::HorizontalRule,
         TextKey::HorizontalRule,
@@ -1870,7 +1817,7 @@ fn is_special_key_symbol(ch: char) -> bool {
 
 #[cfg(test)]
 mod native_menu_tests {
-    use super::{app_menus, dock_menu};
+    use super::app_menus;
     use crate::i18n::UiLanguage;
 
     #[test]
@@ -2046,21 +1993,11 @@ mod native_menu_tests {
     }
 
     #[test]
-    fn native_menus_register_window_list_and_localized_terminal_action() {
+    fn native_menus_register_the_localized_window_list() {
         let menus = app_menus(UiLanguage::ChineseSimplified);
         let window_name = crate::i18n::menu_command_label(UiLanguage::ChineseSimplified, "Window");
         assert!(menus.iter().any(|menu| menu.name.as_ref() == window_name));
         assert_eq!(window_name, "窗口");
         assert!(!menus.iter().any(|menu| menu.name.as_ref() == "Window"));
-
-        let dock_items = dock_menu(UiLanguage::ChineseSimplified);
-        if crate::platform::capabilities::CHILD_PROCESSES {
-            assert!(matches!(
-                dock_items.as_slice(),
-                [gpui::MenuItem::Action { name, .. }] if name.as_ref() == "打开终端"
-            ));
-        } else {
-            assert!(dock_items.is_empty());
-        }
     }
 }

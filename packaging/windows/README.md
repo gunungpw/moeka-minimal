@@ -37,8 +37,8 @@ Run both executables on Windows; a Windows 11 ARM VM can also test x64 through e
 Taskbar previews and Alt+Tab represent real application windows, not individual
 editor tabs. Check that each window's system title follows its focused document
 (including Markdown heading and filename), dirty/saved state, tab and split-pane
-changes, workspace switches, and interface language. Settings, help and terminal
-tabs should use their tab titles; an empty window uses the application name.
+changes, workspace switches, and interface language. Settings and help tabs
+should use their tab titles; an empty window uses the application name.
 Opening more tabs in one window must not add taskbar previews.
 
 PDF/PNG export requires Microsoft Edge WebView2 Runtime. Its loader is statically linked, while rendering runs in an isolated helper with a temporary profile.

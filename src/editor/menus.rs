@@ -155,7 +155,6 @@ mod filesystem_free_menu_tests {
             });
             cx.run_until_parked();
             let labels = [
-                crate::i18n::add_file_to_chat_label(UiLanguage::English),
                 crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::RevealInFileTree),
                 crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::CopyRelativePath),
                 crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::CopyPath),
@@ -178,7 +177,7 @@ mod filesystem_free_menu_tests {
                 .into_boxed_str(),
             );
             assert_eq!(cx.debug_bounds(reveal).is_some(), !remote);
-            cx.simulate_click(bounds[3].center(), Default::default());
+            cx.simulate_click(bounds[2].center(), Default::default());
             cx.update(|_, cx| {
                 assert_eq!(
                     cx.read_from_clipboard().unwrap().text().unwrap(),
@@ -1717,12 +1716,6 @@ impl EditorView {
             current if current == self.t(crate::i18n::TextKey::RevealInFileTree) => {
                 Some(MENU_LOCATE_TREE_SVG_PATH)
             }
-            current if current == crate::i18n::add_file_to_chat_label(self.ui_language) => {
-                Some(MENU_AT_SVG_PATH)
-            }
-            current if current == crate::i18n::add_selection_to_chat_label(self.ui_language) => {
-                Some(CHAT_SVG_PATH)
-            }
             _ if label == self.t(crate::i18n::TextKey::Delete)
                 || label.starts_with(&delete_prefix) =>
             {
@@ -2329,7 +2322,6 @@ impl EditorView {
                 _ => crate::i18n::TextKey::NewFile,
             };
             let label = match action {
-                Action::Chat => crate::i18n::add_file_to_chat_label(self.ui_language).to_string(),
                 Action::Search => {
                     crate::i18n::sidebar_action_label(self.ui_language, "search").to_string()
                 }
@@ -2859,50 +2851,6 @@ impl EditorView {
             ContextMenu {
                 position,
                 kind: ContextMenuKind::Tab { tab_id },
-            },
-            true,
-            cx,
-        );
-    }
-
-    pub(crate) fn open_terminal_context_menu(
-        &mut self,
-        tab_id: String,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_context_menu(
-            ContextMenu {
-                position,
-                kind: ContextMenuKind::Terminal { tab_id },
-            },
-            true,
-            cx,
-        );
-    }
-
-    pub(crate) fn open_terminal_tab_create_context_menu(
-        &mut self,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        if !crate::platform::capabilities::CHILD_PROCESSES {
-            return;
-        }
-
-        if self
-            .context_menu
-            .as_ref()
-            .is_some_and(|menu| menu.kind == ContextMenuKind::TerminalTabCreate)
-        {
-            self.close_context_menu(cx);
-            return;
-        }
-
-        self.open_context_menu(
-            ContextMenu {
-                position,
-                kind: ContextMenuKind::TerminalTabCreate,
             },
             true,
             cx,
@@ -3650,74 +3598,6 @@ impl EditorView {
                 },
             ));
         }
-    }
-
-    fn render_chat_attachment_item(
-        &self,
-        path: Option<PathBuf>,
-        selection: Option<std::ops::Range<usize>>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let label = if selection.is_some() {
-            crate::i18n::add_selection_to_chat_label(self.ui_language)
-        } else {
-            crate::i18n::add_file_to_chat_label(self.ui_language)
-        };
-        let icon = if selection.is_some() {
-            CHAT_SVG_PATH
-        } else {
-            MENU_AT_SVG_PATH
-        };
-        if let Some(path) = path {
-            let source_tab = self.active_tab_id.clone();
-            return self.render_format_context_menu_item_with_hover_behavior(
-                label,
-                Some(icon),
-                None,
-                false,
-                false,
-                FormatMenuHoverBehavior::ClearSubmenu,
-                cx,
-                move |this, _, cx| {
-                    this.close_context_menu(cx);
-                    if let Some(range) = &selection {
-                        if this.active_tab_id != source_tab {
-                            this.notify_error(
-                                this.message(crate::i18n::MessageKey::ChatSourceChanged),
-                                cx,
-                            );
-                            return;
-                        }
-                        this.add_selection_to_chat(&path, range.clone(), cx);
-                    } else {
-                        this.add_path_to_chat(&path, cx);
-                    }
-                },
-            );
-        }
-        let row = crate::ui::list::list_item(
-            self.styles.menu_item(false),
-            crate::style::ControlState {
-                disabled: true,
-                ..Default::default()
-            },
-            self.ui_scale,
-        )
-        .id(SharedString::from(format!("chat-save-required-{label}")))
-        .child(crate::ui::decoration::icon(
-            crate::style::IconStyle::new(
-                self.scaled(self.styles.context_menu.menu_format_icon_size_px),
-                self.styles.context_menu.menu_format_icon_color,
-            ),
-            icon,
-        ))
-        .child(label);
-        super::tooltip::with_tooltip(
-            row,
-            cx.entity(),
-            crate::i18n::chat_save_required_label(self.ui_language),
-            None::<SharedString>,
-        )
     }
 
     fn render_context_menu_item(
@@ -5059,12 +4939,6 @@ impl EditorView {
             }
 
             items.push(self.render_context_menu_separator());
-            items.push(self.render_chat_attachment_item(self.current_file_path.clone(), None, cx));
-            items.push(self.render_chat_attachment_item(
-                self.current_file_path.clone(),
-                Some(self.cursor.selection_range()),
-                cx,
-            ));
 
             // Markdown-specific actions below do not apply to plain text or
             // source files.
@@ -5999,11 +5873,7 @@ impl EditorView {
         let item_height = self.scaled(ms.menu_item_height_px);
         let padding = self.scaled(ms.menu_padding_y_px) * 2.0;
         let separator_height = self.context_menu_separator_block_height();
-        let chat_rows = 2.0;
-        let separator_count = 4.0;
-        padding
-            + item_height * (3.0 + chat_rows + 5.0 + 2.0 + 1.0)
-            + separator_height * separator_count
+        padding + item_height * (3.0 + 5.0 + 2.0 + 1.0) + separator_height * 3.0
     }
 
     fn format_more_menu_height(&self) -> f32 {
@@ -6061,23 +5931,6 @@ impl EditorView {
             .and_then(|remote| remote.resource.clone())
             .or_else(|| tab.path.as_deref().map(moeka_fs::path::ResourcePath::local));
         let generation = self.remote_generation;
-        if tab.kind == TabKind::Editor {
-            if let Some(resource) = resource.as_ref() {
-                let resource = resource.clone();
-                items.push(self.render_context_menu_item(
-                    crate::i18n::add_file_to_chat_label(self.ui_language),
-                    false,
-                    cx,
-                    move |this, _, cx| {
-                        if this.validate_resource_menu(&resource, generation, cx) {
-                            this.add_resources_to_chat(vec![resource.clone()], cx);
-                        }
-                    },
-                ));
-            } else {
-                items.push(self.render_chat_attachment_item(None, None, cx));
-            }
-        }
         if tab.kind == TabKind::Editor
             && tab
                 .file_kind
@@ -6459,7 +6312,7 @@ impl EditorView {
                 if crate::platform::capabilities::CHILD_PROCESSES {
                     items.push(self.render_context_menu_item_with_icon(
                         &crate::i18n::remote_text(self.ui_language, "add_ssh_directory"),
-                        "assets/icons/menu/terminal.svg",
+                        "assets/icons/menu/ssh.svg",
                         false,
                         cx,
                         |this, window, cx| {
@@ -6483,7 +6336,7 @@ impl EditorView {
                 if crate::platform::capabilities::CHILD_PROCESSES {
                     items.push(self.render_context_menu_item_with_icon(
                         &crate::i18n::remote_text(self.ui_language, "add_ssh_directory"),
-                        "assets/icons/menu/terminal.svg",
+                        "assets/icons/menu/ssh.svg",
                         false,
                         cx,
                         |this, window, cx| {
@@ -6963,93 +6816,6 @@ impl EditorView {
                 (
                     items,
                     self.scaled(self.styles.context_menu.menu_tab_width_px),
-                )
-            }
-            ContextMenuKind::Terminal { tab_id } => {
-                let mut items = Vec::new();
-                {
-                    let id = tab_id.clone();
-                    items.push(self.render_context_menu_item(
-                        self.t(crate::i18n::TextKey::Copy),
-                        false,
-                        cx,
-                        move |this, _, cx| {
-                            this.close_context_menu(cx);
-                            let _ = this.copy_chat_terminal_selection(&id, cx);
-                        },
-                    ));
-                }
-                {
-                    let id = tab_id.clone();
-                    items.push(self.render_context_menu_item(
-                        self.t(crate::i18n::TextKey::Paste),
-                        false,
-                        cx,
-                        move |this, _, cx| {
-                            this.close_context_menu(cx);
-                            this.paste_chat_terminal_from_clipboard(&id, cx);
-                        },
-                    ));
-                }
-                {
-                    let id = tab_id.clone();
-                    items.push(self.render_context_menu_item(
-                        self.t(crate::i18n::TextKey::SelectAll),
-                        false,
-                        cx,
-                        move |this, _, cx| {
-                            this.close_context_menu(cx);
-                            let _ = this.select_all_chat_terminal(&id, cx);
-                        },
-                    ));
-                }
-                {
-                    let id = tab_id.clone();
-                    items.push(self.render_context_menu_item(
-                        self.t(crate::i18n::TextKey::ClearTerminal),
-                        false,
-                        cx,
-                        move |this, _, cx| {
-                            this.close_context_menu(cx);
-                            this.clear_terminal(&id, cx);
-                        },
-                    ));
-                }
-                self.append_tab_pane_context_menu_items(&mut items, tab_id, cx);
-                (
-                    items,
-                    self.scaled(
-                        self.styles
-                            .context_menu
-                            .menu_sidebar_width_px
-                            .max(self.styles.context_menu.menu_tab_width_px),
-                    ),
-                )
-            }
-            ContextMenuKind::TerminalTabCreate => {
-                let mut items = Vec::new();
-                let mut agent_clis = ChatAgentCli::all();
-                agent_clis.sort_by_key(|agent_cli| !matches!(agent_cli, ChatAgentCli::Terminal));
-                for agent_cli in agent_clis {
-                    items.push(self.render_context_menu_item_with_icon(
-                        agent_cli.localized_label(self.ui_language),
-                        agent_cli.icon_path(),
-                        false,
-                        cx,
-                        move |this, _, cx| {
-                            this.close_context_menu(cx);
-                            this.create_terminal_tab(agent_cli, cx);
-                        },
-                    ));
-                }
-                (
-                    items,
-                    self.scaled(
-                        self.styles
-                            .context_menu
-                            .menu_sidebar_width_px
-                            .max(self.styles.context_menu.menu_tab_width_px),
-                    ),
                 )
             }
             ContextMenuKind::TableBorder {

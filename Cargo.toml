@@ -33,7 +33,6 @@ moeka-fs = { path = "crates/moeka-fs" }
 moeka-ssh = { path = "crates/moeka-ssh" }
 anyhow = "1"
 base64 = "0.22"
-alacritty_terminal = { git = "https://github.com/alacritty/alacritty", rev = "9d9640d" }
 # Moeka embeds its own Windows manifest; keep GPUI's other default features.
 gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "wayland", "x11"] }
 pulldown-cmark = { version = "0.13.0", default-features = false, features = [
@@ -66,7 +65,6 @@ pinyin = "0.10"
 trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 emojis = "0.6"
-portable-pty = "0.9.0"
 mathjax-svg-rs = "0.4"
 ondine = { git = "https://github.com/wevm/ondine", rev = "6a1586e5af980e67c104239593ae931837157b8b", package = "compiler" }
 resvg = { version = "0.45", default-features = false, features = [

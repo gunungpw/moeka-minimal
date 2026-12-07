@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use crate::i18n::{
-    TextKey, UiLanguage, attachment_settings_label, language_picker_options,
-    terminal_settings_label,
+    TextKey, UiLanguage, attachment_settings_label, daily_notes_settings_label,
+    language_picker_options,
 };
 use crate::theme::{EditorThemeMode, ThemeKind};
 use crate::ui::switch::Switch;
@@ -19,10 +19,10 @@ use super::app_settings::{MinimapPosition, ThemeMode};
 #[cfg(not(target_os = "macos"))]
 use super::helpers;
 use super::{
-    APP_VERSION, ChatAgentCli, DOC_SVG_PATH, EditorView, FILE_INFO_SECTION_INFO_SVG_PATH,
-    FLOWER_SVG_PATH, MOUNTAIN_SVG_PATH, SITE_SVG_PATH, SYNC_SVG_PATH, SearchMenuConfig,
-    SearchMenuRow, THEME_AUTO_MINI_SVG_PATH, THEME_DARK_MINI_SVG_PATH, THEME_LIGHT_MINI_SVG_PATH,
-    TerminalCursorShape, attachments, tooltip,
+    APP_VERSION, DOC_SVG_PATH, EditorView, FILE_INFO_SECTION_INFO_SVG_PATH, FLOWER_SVG_PATH,
+    MOUNTAIN_SVG_PATH, SITE_SVG_PATH, SYNC_SVG_PATH, SearchMenuConfig, SearchMenuRow,
+    THEME_AUTO_MINI_SVG_PATH, THEME_DARK_MINI_SVG_PATH, THEME_LIGHT_MINI_SVG_PATH, attachments,
+    tooltip,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,9 +44,6 @@ pub(crate) enum FontRole {
     AttachmentLocation,
     LinkSyntax,
     LinkPathStyle,
-    TerminalCursorShape,
-    TerminalLaunchCommand,
-    TerminalFont,
 }
 
 #[derive(Clone)]
@@ -79,7 +76,6 @@ pub(super) enum SettingsOptionAction {
     AutoPairing(bool),
     SimpleMode(bool),
     SidebarAlwaysDark(bool),
-    TerminalCopyOnSelect(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -87,7 +83,7 @@ pub(super) enum SettingsSection {
     Theme,
     Fonts,
     Format,
-    Terminal,
+    DailyNotes,
     Attachments,
 }
 
@@ -97,8 +93,8 @@ impl SettingsSection {
             Self::Theme => 1,
             Self::Fonts => 2,
             Self::Format => 3,
-            Self::Terminal => 4,
-            Self::Attachments => 4 + usize::from(crate::platform::capabilities::CHILD_PROCESSES),
+            Self::DailyNotes => 4,
+            Self::Attachments => 5,
         }
     }
 }
@@ -284,9 +280,7 @@ impl EditorView {
                     .child(self.render_theme_section(cx))
                     .child(self.render_font_section(window, cx))
                     .child(self.render_format_section(cx))
-                    .when(crate::platform::capabilities::CHILD_PROCESSES, |this| {
-                        this.child(self.render_terminal_settings_section(cx))
-                    })
+                    .child(self.render_daily_notes_settings_section(cx))
                     .child(self.render_attachment_settings_section(cx))
                     .on_children_prepainted({
                         let pending = self.pending_settings_section.clone();
@@ -517,17 +511,11 @@ impl EditorView {
             .into_any_element()
     }
 
-    fn render_terminal_settings_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        self.ensure_terminal_command_args_editor(cx);
-        self.ensure_terminal_font_size_editor(cx);
-        let cursor_shape = self.app_settings.terminal_cursor_shape();
-        let current = terminal_settings_label(self.ui_language, cursor_shape.as_str());
-        let launch_cli = self.app_settings.terminal_launch_cli();
-        let terminal_font = if self.app_settings.terminal_font.is_empty() {
-            self.app_settings.code_font.clone()
-        } else {
-            self.app_settings.terminal_font.clone()
-        };
+    fn render_daily_notes_settings_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_daily_notes_folder_editor(cx);
+        self.ensure_daily_notes_template_editor(cx);
+        self.ensure_daily_notes_date_format_editor(cx);
+        let label = |key| daily_notes_settings_label(self.ui_language, key);
 
         div()
             .w_full()
@@ -537,89 +525,107 @@ impl EditorView {
             .gap(px(self.scaled(
                 self.styles.ui.space(crate::style::SpaceStep::Three),
             )))
-            .child(
-                self.render_section_heading(terminal_settings_label(self.ui_language, "section")),
-            )
-            .child(self.render_picker_row(
-                terminal_settings_label(self.ui_language, "launch_command"),
-                launch_cli.localized_label(self.ui_language),
-                FontRole::TerminalLaunchCommand,
-                0,
-                cx,
-            ))
-            .child(self.render_terminal_command_args_row())
-            .child(self.render_picker_row(
-                terminal_settings_label(self.ui_language, "font"),
-                &terminal_font,
-                FontRole::TerminalFont,
-                0,
-                cx,
-            ))
-            .child(self.render_terminal_font_size_row(cx))
-            .child(self.render_picker_row(
-                terminal_settings_label(self.ui_language, "cursor_shape"),
-                current,
-                FontRole::TerminalCursorShape,
-                0,
-                cx,
+            .child(self.render_section_heading(label("section")))
+            .child(self.render_attachment_settings_row(
+                label("folder"),
+                self.render_daily_notes_input(self.settings_daily_notes_folder_editor.clone()),
             ))
             .child(self.render_attachment_settings_row(
-                terminal_settings_label(self.ui_language, "copy_on_select"),
-                self.render_boolean_settings_checkbox(
-                    "settings-terminal-copy-on-select",
-                    self.app_settings.terminal_copy_on_select,
-                    SettingsOptionAction::TerminalCopyOnSelect(false),
-                    SettingsOptionAction::TerminalCopyOnSelect(true),
-                    cx,
-                ),
+                label("template"),
+                self.render_daily_notes_input(self.settings_daily_notes_template_editor.clone()),
             ))
+            .child(self.render_attachment_settings_row(
+                label("date_format"),
+                self.render_daily_notes_input(self.settings_daily_notes_date_format_editor.clone()),
+            ))
+            .child(
+                crate::ui::typography::label(
+                    self.styles.settings_template_help(false),
+                    self.ui_scale,
+                )
+                .w_full()
+                .child(label("hint")),
+            )
             .into_any_element()
     }
 
-    fn render_terminal_command_args_row(&self) -> AnyElement {
-        let control =
-            crate::ui::card::input_frame(self.styles.settings_input_frame(), self.ui_scale)
-                .when_some(
-                    self.settings_terminal_command_args_editor.clone(),
-                    |this, editor| this.child(editor),
-                )
-                .into_any_element();
-        self.render_attachment_settings_row(
-            terminal_settings_label(self.ui_language, "command_args"),
-            control,
-        )
+    fn render_daily_notes_input(
+        &self,
+        editor: Option<gpui::Entity<crate::text_input::TextInput>>,
+    ) -> AnyElement {
+        crate::ui::card::input_frame(self.styles.settings_input_frame(), self.ui_scale)
+            .when_some(editor, |this, editor| this.child(editor))
+            .into_any_element()
     }
 
-    fn ensure_terminal_command_args_editor(&mut self, cx: &mut Context<Self>) {
-        if self.settings_terminal_command_args_editor.is_some() {
+    fn ensure_daily_notes_folder_editor(&mut self, cx: &mut Context<Self>) {
+        if self.settings_daily_notes_folder_editor.is_some() {
             return;
         }
+        let initial = self.app_settings.daily_notes_folder.clone();
+        let editor = self.daily_notes_text_editor(initial, "00-NOTES", cx, |this, text| {
+            this.app_settings.daily_notes_folder = text;
+        });
+        self.settings_daily_notes_folder_editor = Some(editor);
+    }
+
+    fn ensure_daily_notes_template_editor(&mut self, cx: &mut Context<Self>) {
+        if self.settings_daily_notes_template_editor.is_some() {
+            return;
+        }
+        let initial = self.app_settings.daily_notes_template.clone();
+        let editor = self.daily_notes_text_editor(
+            initial,
+            "10-TEMPLATES/tp-daily-todolist.md",
+            cx,
+            |this, text| this.app_settings.daily_notes_template = text,
+        );
+        self.settings_daily_notes_template_editor = Some(editor);
+    }
+
+    fn ensure_daily_notes_date_format_editor(&mut self, cx: &mut Context<Self>) {
+        if self.settings_daily_notes_date_format_editor.is_some() {
+            return;
+        }
+        let initial = self.app_settings.daily_notes_date_format.clone();
+        let editor = self.daily_notes_text_editor(initial, "%Y-%m-%d", cx, |this, text| {
+            this.app_settings.daily_notes_date_format = text;
+        });
+        self.settings_daily_notes_date_format_editor = Some(editor);
+    }
+
+    fn daily_notes_text_editor(
+        &self,
+        initial: String,
+        placeholder: &'static str,
+        cx: &mut Context<Self>,
+        update: impl Fn(&mut Self, String) + 'static,
+    ) -> gpui::Entity<crate::text_input::TextInput> {
         let mut styles = self.settings_text_input_styles();
         styles.text_input_center = false;
         styles.text_input_padding_left_px = self.scaled(8.0);
         styles.text_input_padding_right_px = self.scaled(8.0);
-        let initial = self.app_settings.terminal_command_args.clone();
         let editor = cx.new(move |cx| {
-            let mut input = crate::text_input::TextInput::new(styles, "copilot --help", cx);
+            let mut input = crate::text_input::TextInput::new(styles, placeholder, cx);
             input.set_text(&initial, cx);
             input
         });
         cx.subscribe(
             &editor,
-            |this, editor, event: &crate::text_input::TextInputEvent, cx| {
+            move |this, editor, event: &crate::text_input::TextInputEvent, cx| {
                 if matches!(
                     event,
                     crate::text_input::TextInputEvent::Changed
                         | crate::text_input::TextInputEvent::Submit
                 ) {
-                    this.app_settings.terminal_command_args = editor.read(cx).text().to_string();
+                    update(this, editor.read(cx).text().to_string());
                     this.app_settings.save();
                     cx.notify();
                 }
             },
         )
         .detach();
-        self.settings_terminal_command_args_editor = Some(editor);
+        editor
     }
 
     fn render_attachment_settings_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1087,9 +1093,6 @@ impl EditorView {
                 self.app_settings.sidebar_always_dark = value;
                 self.refresh_theme_styles(false, cx);
             }
-            SettingsOptionAction::TerminalCopyOnSelect(value) => {
-                self.app_settings.terminal_copy_on_select = value;
-            }
         }
         self.finalize_settings_change(cx);
     }
@@ -1185,7 +1188,6 @@ impl EditorView {
             self.settings_line_height_editor.as_ref(),
             self.settings_letter_spacing_editor.as_ref(),
             self.settings_editor_content_width_editor.as_ref(),
-            self.settings_terminal_font_size_editor.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -1196,7 +1198,9 @@ impl EditorView {
 
         for editor in [
             self.settings_attachment_folder_editor.as_ref(),
-            self.settings_terminal_command_args_editor.as_ref(),
+            self.settings_daily_notes_folder_editor.as_ref(),
+            self.settings_daily_notes_template_editor.as_ref(),
+            self.settings_daily_notes_date_format_editor.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -2274,113 +2278,6 @@ impl EditorView {
             .into_any_element()
     }
 
-    // ── Terminal font size stepper ──────────────────────────────
-
-    fn render_terminal_font_size_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let text_secondary = self.styles.settings_panel.settings_secondary_text_color;
-        let border_color = self.styles.settings_panel.settings_contrast_border_color;
-
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(self.scaled(
-                self.styles.ui.space(crate::style::SpaceStep::Three),
-            )))
-            .child(
-                div()
-                    .w(px(self.scaled(120.0)))
-                    .text_size(px(self.scaled(13.0)))
-                    .text_color(text_secondary)
-                    .child(terminal_settings_label(self.ui_language, "font_size").to_string()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(0.0))
-                    .child(self.render_settings_stepper_button(
-                        "terminal-font-size-dec",
-                        "−",
-                        false,
-                        None,
-                        cx,
-                        |this, cx| {
-                            let current = this.app_settings.terminal_font_size;
-                            this.apply_terminal_font_size(current - 1.0, cx);
-                        },
-                    ))
-                    .child(
-                        div()
-                            .w(px(self.scaled(50.0)))
-                            .h(px(self.scaled(30.0)))
-                            .border_y(px(self.scaled(
-                                self.styles
-                                    .settings_panel
-                                    .settings_option_button_border_width_px,
-                            )))
-                            .border_color(border_color)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when_some(
-                                self.settings_terminal_font_size_editor.clone(),
-                                |this, editor| this.child(editor),
-                            ),
-                    )
-                    .child(self.render_settings_stepper_button(
-                        "terminal-font-size-inc",
-                        "+",
-                        true,
-                        None,
-                        cx,
-                        |this, cx| {
-                            let current = this.app_settings.terminal_font_size;
-                            this.apply_terminal_font_size(current + 1.0, cx);
-                        },
-                    )),
-            )
-            .into_any_element()
-    }
-
-    pub(crate) fn apply_terminal_font_size(&mut self, value: f32, cx: &mut Context<Self>) {
-        let value = value.round().clamp(8.0, 32.0);
-        self.app_settings.terminal_font_size = value;
-        if let Some(editor) = &self.settings_terminal_font_size_editor {
-            self.sync_inline_stepper_editor(editor, format!("{value:.0}"), cx);
-        }
-        self.finalize_settings_change(cx);
-    }
-
-    fn ensure_terminal_font_size_editor(&mut self, cx: &mut Context<Self>) {
-        if self.settings_terminal_font_size_editor.is_some() {
-            return;
-        }
-        let editor = self.build_inline_stepper_editor(
-            format!("{:.0}", self.app_settings.terminal_font_size),
-            cx,
-        );
-        cx.subscribe(
-            &editor,
-            |this, editor, event: &crate::text_input::TextInputEvent, cx| match event {
-                crate::text_input::TextInputEvent::Submit => {
-                    let text = editor.read(cx).text().to_string();
-                    if let Some(val) = text.parse::<f32>().ok().filter(|value| value.is_finite()) {
-                        this.apply_terminal_font_size(val, cx);
-                    }
-                }
-                crate::text_input::TextInputEvent::Escape => {
-                    let current = this.app_settings.terminal_font_size;
-                    this.sync_inline_stepper_editor(&editor, format!("{current:.0}"), cx);
-                }
-                _ => {}
-            },
-        )
-        .detach();
-        self.settings_terminal_font_size_editor = Some(editor);
-    }
-
     // ── Letter spacing stepper ──────────────────────────────────
 
     fn render_letter_spacing_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -2616,42 +2513,6 @@ impl EditorView {
                 self.date_time_format_options(),
                 self.t(TextKey::SearchDateTimeFormats).to_string(),
             ),
-            FontRole::TerminalCursorShape => (
-                TerminalCursorShape::ALL
-                    .into_iter()
-                    .map(|shape| {
-                        let value = shape.as_str();
-                        let label = terminal_settings_label(self.ui_language, value).to_string();
-                        PickerOption {
-                            value: value.to_string(),
-                            search_text: format!("{label} {value}").to_lowercase(),
-                            label,
-                            preview_font: None,
-                            icon_path: None,
-                        }
-                    })
-                    .collect(),
-                terminal_settings_label(self.ui_language, "search_cursor_shapes").to_string(),
-            ),
-            FontRole::TerminalLaunchCommand => (
-                ChatAgentCli::all()
-                    .into_iter()
-                    .map(|agent_cli| PickerOption {
-                        value: agent_cli.settings_value().to_string(),
-                        label: agent_cli.localized_label(self.ui_language).to_string(),
-                        search_text: format!(
-                            "{} {} {}",
-                            agent_cli.label(),
-                            agent_cli.command_name(),
-                            agent_cli.settings_value()
-                        )
-                        .to_lowercase(),
-                        preview_font: None,
-                        icon_path: Some(agent_cli.icon_path()),
-                    })
-                    .collect(),
-                terminal_settings_label(self.ui_language, "search_commands").to_string(),
-            ),
             FontRole::AttachmentLocation => (
                 ["current_file", "workspace_root", "external_folder"]
                     .into_iter()
@@ -2736,13 +2597,6 @@ impl EditorView {
             (FontRole::BodyFont, 0) => self.app_settings.body_latin_font.clone(),
             (FontRole::BodyFont, _) => self.app_settings.body_cjk_font.clone(),
             (FontRole::CodeFont, _) => self.app_settings.code_font.clone(),
-            (FontRole::TerminalFont, _) => {
-                if self.app_settings.terminal_font.is_empty() {
-                    self.app_settings.code_font.clone()
-                } else {
-                    self.app_settings.terminal_font.clone()
-                }
-            }
             (FontRole::InterfaceLanguage, _) => self.ui_language.code().to_string(),
             (FontRole::DateTimeFormat, _) => self.app_settings.date_time_format().to_string(),
             (FontRole::AttachmentLocation, _) => {
@@ -2750,14 +2604,6 @@ impl EditorView {
             }
             (FontRole::LinkSyntax, _) => self.app_settings.link_syntax.clone(),
             (FontRole::LinkPathStyle, _) => self.app_settings.link_path_style.clone(),
-            (FontRole::TerminalCursorShape, _) => self
-                .app_settings
-                .terminal_cursor_shape()
-                .as_str()
-                .to_string(),
-            (FontRole::TerminalLaunchCommand, _) => {
-                self.app_settings.terminal_launch_command.clone()
-            }
         };
         let selected_index = all_options
             .iter()
@@ -2973,9 +2819,6 @@ impl EditorView {
                         crate::platform::fonts::intern_family(&font_name);
                     self.app_settings.code_font = font_name;
                 }
-                (FontRole::TerminalFont, _) => {
-                    self.app_settings.terminal_font = font_name;
-                }
                 (FontRole::InterfaceLanguage, _) => {
                     if let Some(language) = UiLanguage::from_code(&font_name) {
                         self.apply_ui_language(language, cx);
@@ -3009,22 +2852,6 @@ impl EditorView {
                 }
                 (FontRole::LinkPathStyle, _) => {
                     self.app_settings.link_path_style = font_name;
-                }
-                (FontRole::TerminalCursorShape, _) => {
-                    if let Some(shape) = TerminalCursorShape::from_str(&font_name) {
-                        self.set_terminal_cursor_shape(shape);
-                    }
-                }
-                (FontRole::TerminalLaunchCommand, _) => {
-                    if let Some(agent_cli) = ChatAgentCli::from_settings_value(&font_name) {
-                        self.app_settings.terminal_launch_command = font_name;
-                        self.app_settings.terminal_command_args =
-                            agent_cli.command_name().to_string();
-                        if let Some(editor) = self.settings_terminal_command_args_editor.clone() {
-                            let command = self.app_settings.terminal_command_args.clone();
-                            editor.update(cx, |input, cx| input.set_text(&command, cx));
-                        }
-                    }
                 }
                 _ => {}
             }

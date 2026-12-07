@@ -276,9 +276,7 @@ impl EditorView {
     }
 
     fn search_can_replace(&self) -> bool {
-        self.active_tab_supports_text_search()
-            && self.active_tab_can_start_content_edit()
-            && !self.active_tab_is_terminal()
+        self.active_tab_supports_text_search() && self.active_tab_can_start_content_edit()
     }
 
     fn focus_search_input(&self, replacement: bool, window: &mut Window, cx: &gpui::App) {
@@ -325,10 +323,7 @@ impl EditorView {
     }
 
     pub(crate) fn on_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.active_tab_supports_text_search()
-            && !self.active_tab_is_terminal()
-            && !self.active_tab_is_pdf()
-        {
+        if !self.active_tab_supports_text_search() && !self.active_tab_is_pdf() {
             return;
         }
         self.open_search(false, window, cx);
@@ -402,8 +397,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let is_terminal = self.active_tab_is_terminal();
-        if !self.active_tab_supports_text_search() && !is_terminal && !self.active_tab_is_pdf() {
+        if !self.active_tab_supports_text_search() && !self.active_tab_is_pdf() {
             return;
         }
         self.pending_typing_scroll_guard = None;
@@ -451,24 +445,14 @@ impl EditorView {
         }
 
         if !was_visible {
-            if let Some(tab_id) = self.active_terminal_tab_id() {
-                if let Some(selected_text) = self
-                    .chat_terminal_selection_text(&tab_id)
-                    .filter(|text| !text.is_empty() && text.len() < 200 && !text.contains('\n'))
-                {
+            let selection = self.cursor.selection_range();
+            let selection =
+                self.buffer.clamp_offset(selection.start)..self.buffer.clamp_offset(selection.end);
+            if !selection.is_empty() && selection.len() < 200 {
+                let selected_text = self.buffer.text_for_range(selection).to_string();
+                if !selected_text.contains('\n') {
                     self.search_query = selected_text;
                     self.run_search(cx);
-                }
-            } else {
-                let selection = self.cursor.selection_range();
-                let selection = self.buffer.clamp_offset(selection.start)
-                    ..self.buffer.clamp_offset(selection.end);
-                if !selection.is_empty() && selection.len() < 200 {
-                    let selected_text = self.buffer.text_for_range(selection).to_string();
-                    if !selected_text.contains('\n') {
-                        self.search_query = selected_text;
-                        self.run_search(cx);
-                    }
                 }
             }
         }
@@ -608,12 +592,7 @@ impl EditorView {
         self.search_current_index = None;
         self.cancel_outline_navigation();
         self.invalidate_search_presentation();
-        if let Some(tab_id) = self.active_terminal_tab_id() {
-            self.clear_terminal_search(&tab_id);
-            self.focus_terminal_tab(&tab_id, window);
-        } else {
-            window.focus(&self.focus_handle(cx));
-        }
+        window.focus(&self.focus_handle(cx));
         cx.notify();
     }
 
@@ -629,11 +608,6 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if let Some(tab_id) = self.active_terminal_tab_id() {
-            self.run_terminal_search(&tab_id, cx);
-            return;
-        }
-
         // Any in-flight scan belongs to the previous query.
         self.cancel_search_scan();
         self.search_matches.clear();
@@ -829,10 +803,6 @@ impl EditorView {
             return;
         }
         self.pending_typing_scroll_guard = None;
-        if let Some(tab_id) = self.active_terminal_tab_id() {
-            self.terminal_search_navigate(&tab_id, forward, cx);
-            return;
-        }
         if !self.search_visible && !self.search_query.is_empty() {
             self.search_visible = true;
         }
@@ -1000,8 +970,6 @@ impl EditorView {
         let pdf = self.active_pdf_view().map(|view| view.read(cx));
         let match_count = if let Some(pdf) = pdf {
             pdf.search_matches.len()
-        } else if let Some(tab_id) = self.active_terminal_tab_id() {
-            self.terminal_search_match_count(&tab_id)
         } else {
             self.search_matches.len()
         };

@@ -237,7 +237,6 @@ impl EditorView {
             && !self.tabs.is_empty()
             && !self.active_tab_is_settings()
             && !self.active_tab_is_binary()
-            && !self.active_tab_is_terminal()
     }
 
     pub(super) fn render_global_sidebar_button(
@@ -807,37 +806,9 @@ impl Render for EditorView {
             self.cancel_table_handle_press(cx);
             self.clear_table_handle_hover(cx);
         }
-        self.refresh_chat_terminal_metrics(window, cx);
         if self.pending_editor_focus {
             window.focus(&self.focus_handle(cx));
             self.pending_editor_focus = false;
-        }
-        if let Some(tab_id) = self.pending_terminal_focus.clone() {
-            if self.active_terminal_tab_id().as_deref() != Some(tab_id.as_str()) {
-                self.pending_terminal_focus = None;
-            } else if let Some(state) = self.terminal_tab_states.get(&tab_id) {
-                window.focus(&state.focus_handle);
-                window.invalidate_character_coordinates();
-                self.pending_terminal_focus = None;
-            }
-        }
-        let focused_terminal_tab_id = self
-            .terminal_tab_states
-            .iter()
-            .find(|(_, state)| state.focus_handle.is_focused(window))
-            .map(|(tab_id, _)| tab_id.clone());
-        // The terminal caret shares the editor's blink opacity, so it has to
-        // keep the animation alive while it owns focus. Tabs without a text
-        // buffer (settings, images) paint no caret at all.
-        self.sync_cursor_blink_allowed(
-            window.is_window_active()
-                && self.focused_sidebar_path.is_none()
-                && focused_terminal_tab_id.is_some(),
-            cx,
-        );
-        if let Some(tab_id) = focused_terminal_tab_id {
-            self.record_terminal_focus(&tab_id);
-            window.invalidate_character_coordinates();
         }
         if self.focus_handle.is_focused(window) && self.active_tab_supports_text_buffer() {
             window.invalidate_character_coordinates();
@@ -1229,6 +1200,7 @@ impl Render for EditorView {
         .on_action(cx.listener(Self::on_save_as))
         .on_action(cx.listener(Self::on_connect_ssh))
         .on_action(cx.listener(Self::on_new_document))
+        .on_action(cx.listener(Self::on_open_daily_note))
         .on_action(cx.listener(Self::on_new_tab))
         .on_action(cx.listener(Self::on_close_active_tab))
         .on_action(cx.listener(Self::on_reopen_closed_tab))
@@ -1313,7 +1285,6 @@ impl Render for EditorView {
         .on_key_down(cx.listener(Self::on_preview_overlay_key_down))
         .on_action(cx.listener(Self::on_toggle_outline))
         .on_action(cx.listener(Self::on_toggle_info_panel))
-        .on_action(cx.listener(Self::on_toggle_terminal_panel))
         .on_action(cx.listener(Self::on_toggle_theme_debugger))
         .on_action(cx.listener(Self::on_add_cursor_above))
         .on_action(cx.listener(Self::on_add_cursor_below))
