@@ -169,11 +169,6 @@ pub(crate) struct OpenTab {
     pub heading_title_cache: std::cell::RefCell<Option<Option<String>>>,
     pub kind: TabKind,
     pub path: Option<PathBuf>,
-    /// Remote documents intentionally have no local `PathBuf`.
-    pub is_remote: bool,
-    /// Restored remote drafts are not bound to a live filesystem identity.
-    pub remote_binding_lost: bool,
-    pub remote: Option<config_store::RemoteTabState>,
     pub file_kind: Option<FileKind>,
     pub editor_left_aligned: bool,
     pub reading_mode: bool,
@@ -191,22 +186,6 @@ pub(crate) struct OpenTab {
 }
 
 impl OpenTab {
-    pub(super) fn remote_text_unavailable(&self) -> bool {
-        self.is_remote
-            && !self.is_dirty
-            && self.snapshot.text.is_empty()
-            && self.history.saved_text.is_none()
-            && self
-                .file_kind
-                .as_ref()
-                .is_some_and(FileKind::supports_text_buffer)
-            && self
-                .remote
-                .as_ref()
-                .and_then(|state| state.revision.as_ref())
-                .is_some_and(|rev| rev.size > 0)
-    }
-
     pub(super) fn set_snapshot(&mut self, snapshot: EditorSnapshot) {
         self.heading_title_cache.get_mut().take();
         self.snapshot = snapshot;

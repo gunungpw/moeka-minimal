@@ -3,14 +3,7 @@ use gpui::px;
 
 pub(crate) struct WorkspaceClose {
     root: PathBuf,
-    remote: Option<RemoteWorkspaceClose>,
     approved: HashMap<String, String>,
-}
-
-struct RemoteWorkspaceClose {
-    generation: Option<u64>,
-    destination: String,
-    root: moeka_fs::path::ResourcePath,
 }
 
 #[cfg(all(test, feature = "gpui-test-support"))]
@@ -18,7 +11,6 @@ mod tests {
     use super::*;
     use crate::editor::workspace_strip::WorkspaceKey;
     use gpui::AppContext as _;
-    use std::sync::Arc;
 
     #[gpui::test]
     fn starred_view_state_and_entries_follow_local_workspace_switches(
@@ -58,199 +50,6 @@ mod tests {
             assert_eq!(editor.focused_starred_path, Some(first.join("star.md")));
             editor.switch_workspace(second.clone(), cx);
             assert_eq!(editor.focused_starred_path, Some(second.join("star.md")));
-        });
-    }
-
-    #[gpui::test]
-    fn starred_view_state_isolated_between_local_and_ssh(cx: &mut gpui::TestAppContext) {
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-        let directory = tempfile::tempdir().unwrap();
-        let root = ResourcePath {
-            filesystem: FilesystemId::Ssh([7; 32]),
-            path: NativePath::unix_absolute("/work").unwrap(),
-        };
-        let remote_key = WorkspaceKey::Remote {
-            destination: "host".into(),
-            root: root.clone(),
-        };
-        let remote_view = remote_view_key("host", &root);
-        let other_root = ResourcePath {
-            filesystem: FilesystemId::Ssh([8; 32]),
-            path: NativePath::unix_absolute("/other").unwrap(),
-        };
-        let other_view = remote_view_key("other-host", &other_root);
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
-        editor.update(cx, |editor, cx| {
-            editor.sidebar_root = directory.path().to_path_buf();
-            let local_key = editor.active_starred_workspace_key();
-            editor.app_settings.stars_for_mut(&local_key).files =
-                vec![directory.path().join("star.md")];
-            editor.ssh_restore = Some(config_store::SshRestore::Connected {
-                destination: "host".into(),
-                config_file: None,
-                root: root.clone(),
-                active: true,
-            });
-            editor.ssh_restore_more = vec![config_store::SshRestore::Connected {
-                destination: "other-host".into(),
-                config_file: None,
-                root: other_root.clone(),
-                active: false,
-            }];
-            editor.show_view(Some(remote_view.clone()), cx);
-            assert_eq!(editor.active_starred_workspace_key(), remote_key);
-            assert!(editor.visible_starred_sidebar_files().is_empty());
-            editor.app_settings.stars_for_mut(&remote_key).resources = vec![root.clone()];
-            editor.focused_starred_path = Some(PathBuf::from("remote-focus"));
-            editor.show_view(Some(other_view), cx);
-            assert_eq!(
-                editor.active_starred_workspace_key(),
-                WorkspaceKey::Remote {
-                    destination: "other-host".into(),
-                    root: other_root,
-                }
-            );
-            assert!(editor.visible_starred_resources().is_empty());
-            editor.show_view(None, cx);
-            assert_eq!(
-                editor.visible_starred_sidebar_files(),
-                vec![directory.path().join("star.md")]
-            );
-            assert!(editor.focused_starred_path.is_none());
-            editor.show_view(Some(remote_view), cx);
-            assert_eq!(editor.visible_starred_resources(), vec![root]);
-            assert_eq!(
-                editor.focused_starred_path,
-                Some(PathBuf::from("remote-focus"))
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn image_tab_remains_renderable_after_switching_to_remote_view(cx: &mut gpui::TestAppContext) {
-        let directory = tempfile::tempdir().unwrap();
-        let image_path = directory.path().join("photo.png");
-        image::RgbaImage::new(8, 4).save(&image_path).unwrap();
-        let image_key = image_path.to_string_lossy().into_owned();
-        let image = Arc::new(gpui::RenderImage::new([image::Frame::new(
-            image::RgbaImage::new(8, 4),
-        )]));
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
-        editor.update(cx, |editor, cx| {
-            editor.workspaces.push(directory.path().to_path_buf());
-            editor.sidebar_root = directory.path().to_path_buf();
-            editor.tabs[0].path = Some(image_path.clone());
-            editor.tabs[0].file_kind = Some(FileKind::Image);
-            editor.current_file_path = Some(image_path);
-            editor.active_file_kind_cache = Some(FileKind::Image);
-            editor
-                .image_cache
-                .insert(image_key.clone(), Some(image.clone()));
-            let key = PathBuf::from(format!("{REMOTE_VIEW_PREFIX}host\u{0}/work"));
-            editor.show_view(Some(key), cx);
-            editor.create_remote_scratch_tab(cx);
-            editor.show_view(None, cx);
-            assert!(editor.active_tab_is_image());
-            assert!(
-                editor.image_cache.contains_key(&image_key),
-                "returning to the view should start reloading the image"
-            );
-        });
-        cx.run_until_parked();
-        editor.update(cx, |editor, _| {
-            assert!(
-                editor
-                    .image_cache
-                    .get(&image_key)
-                    .and_then(Option::as_ref)
-                    .is_some(),
-                "the image renderer needs a decoded image after returning to its workspace"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn each_workspace_view_keeps_its_own_tabs_and_tab_activation_never_switches_views(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let directory = tempfile::tempdir().unwrap();
-        let editor = cx.update(|cx| {
-            cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("# Local"), false))
-        });
-        editor.update(cx, |editor, cx| {
-            editor.workspaces.push(directory.path().to_path_buf());
-            editor.sidebar_root = directory.path().to_path_buf();
-            editor.create_remote_scratch_tab(cx);
-            let local_tab = editor.active_tab_id.clone().unwrap();
-            let key = PathBuf::from(format!("{REMOTE_VIEW_PREFIX}host\u{0}/work"));
-            editor.show_view(Some(key.clone()), cx);
-            assert!(editor.remote_workspace_active);
-            assert!(
-                editor.tabs.is_empty(),
-                "a new view starts without the other's tabs"
-            );
-            editor.create_remote_scratch_tab(cx);
-            let remote_tab = editor.active_tab_id.clone().unwrap();
-            assert_ne!(remote_tab, local_tab);
-            assert!(editor.all_tabs().any(|tab| tab.id == local_tab));
-            editor.show_view(None, cx);
-            assert!(!editor.remote_workspace_active);
-            assert_eq!(editor.active_tab_id.as_deref(), Some(local_tab.as_str()));
-            assert!(editor.tabs.iter().all(|tab| tab.id != remote_tab));
-            editor.show_view(Some(key), cx);
-            assert_eq!(editor.active_tab_id.as_deref(), Some(remote_tab.as_str()));
-            editor.activate_tab_by_index(0, cx);
-            assert!(
-                editor.remote_workspace_active,
-                "activating a tab keeps the view"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn local_file_drop_opens_a_local_tab_in_the_remote_workspace_view(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join("local.md");
-        moeka_fs::local::native::write(&file, "# Local file").unwrap();
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
-        let remote_view = PathBuf::from(format!("{REMOTE_VIEW_PREFIX}host\u{0}/work"));
-        editor.update(cx, |editor, cx| {
-            assert!(!editor.command_state(shortcut::CommandId::OpenFile).enabled);
-            editor.workspaces.push(directory.path().to_path_buf());
-            editor.sidebar_root = directory.path().to_path_buf();
-            editor.show_view(Some(remote_view.clone()), cx);
-            assert!(editor.command_state(shortcut::CommandId::OpenFile).enabled);
-            editor.create_remote_scratch_tab(cx);
-            editor.open_external_paths_in_tabs(&[file.clone()], cx);
-        });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while cx.update(|cx| editor.read(cx).tabs.len() < 2) && std::time::Instant::now() < deadline
-        {
-            cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        editor.update(cx, |editor, cx| {
-            assert!(editor.remote_workspace_active);
-            assert_eq!(editor.tabs.len(), 2);
-            assert!(editor.tabs[0].is_remote);
-            assert_eq!(editor.tabs[1].path.as_deref(), Some(file.as_path()));
-            assert!(!editor.tabs[1].is_remote);
-            assert_eq!(editor.buffer.text(), "# Local file");
-            editor.show_view(None, cx);
-            assert!(
-                editor
-                    .tabs
-                    .iter()
-                    .all(|tab| tab.path.as_deref() != Some(file.as_path()))
-            );
-            editor.show_view(Some(remote_view), cx);
-            assert_eq!(editor.tabs[1].path.as_deref(), Some(file.as_path()));
-            assert!(!editor.tabs[1].is_remote);
         });
     }
 
@@ -459,61 +258,9 @@ impl WorkspaceState {
     }
 }
 
-/// `workspace_states` also holds the tab views of SSH workspaces, under keys
-/// that cannot be local paths.
-const REMOTE_VIEW_PREFIX: &str = "\u{0}ssh:";
-
-pub(crate) fn remote_view_key(destination: &str, root: &moeka_fs::path::ResourcePath) -> PathBuf {
-    PathBuf::from(format!(
-        "{REMOTE_VIEW_PREFIX}{destination}\u{0}{}",
-        root.path
-    ))
-}
-
-pub(crate) fn is_remote_view_key(key: &Path) -> bool {
-    key.to_str()
-        .is_some_and(|key| key.starts_with(REMOTE_VIEW_PREFIX))
-}
-
 impl EditorView {
     pub(crate) fn active_starred_workspace_key(&self) -> workspace_strip::WorkspaceKey {
-        use workspace_strip::WorkspaceKey;
-        if self.remote_workspace_active {
-            if let Some(workspace) = self.remote_workspace.as_ref().filter(|workspace| {
-                self.live_view.as_ref().is_none_or(|key| {
-                    *key == remote_view_key(&workspace.destination, &workspace.root)
-                })
-            }) {
-                return WorkspaceKey::Remote {
-                    destination: workspace.destination.clone(),
-                    root: workspace.root.clone(),
-                };
-            }
-            if let Some(config_store::SshRestore::Connected {
-                destination,
-                root,
-                active: true,
-                ..
-            }) = self.ssh_restore.as_ref().filter(|restore| {
-                matches!(restore, config_store::SshRestore::Connected { destination, root, .. }
-                    if self.live_view.as_ref().is_none_or(|key| *key == remote_view_key(destination, root)))
-            })
-            {
-                return WorkspaceKey::Remote {
-                    destination: destination.clone(),
-                    root: root.clone(),
-                };
-            }
-            if let Some((destination, root, ..)) = self
-                .pending_ssh_workspace_labels()
-                .into_iter()
-                .find(|(_, _, _, _, active)| *active)
-            {
-                return WorkspaceKey::Remote { destination, root };
-            }
-            return WorkspaceKey::Local(self.live_view_key());
-        }
-        WorkspaceKey::Local(self.sidebar_root.clone())
+        workspace_strip::WorkspaceKey::Local(self.sidebar_root.clone())
     }
 
     fn restore_starred_view(&mut self, state: &mut WorkspaceState) {
@@ -537,23 +284,10 @@ impl EditorView {
         if !tab.file_kind.as_ref().is_some_and(FileKind::is_image) {
             return;
         }
-        let path = (!tab.is_remote)
-            .then(|| {
-                tab.path
-                    .as_ref()
-                    .map(|path| path.to_string_lossy().into_owned())
-            })
-            .flatten();
-        let remote = (!tab.remote_binding_lost)
-            .then(|| tab.remote.as_ref().and_then(|state| state.resource.clone()))
-            .flatten();
-        if let Some(resource) = remote
-            && !self
-                .image_cache
-                .contains_key(&remote::remote_image_cache_key(&resource))
-        {
-            self.queue_remote_tab_image(resource, cx);
-        }
+        let path = tab
+            .path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned());
         if let Some(path) = path
             && !self.image_cache.contains_key(&path)
         {
@@ -561,120 +295,14 @@ impl EditorView {
         }
     }
 
-    /// The key of the tab view currently on screen: a local root, or an SSH view key.
+    /// The key of the tab view currently on screen.
     pub(crate) fn live_view_key(&self) -> PathBuf {
-        self.live_view
-            .clone()
-            .unwrap_or_else(|| self.active_workspace_root().to_path_buf())
+        self.active_workspace_root().to_path_buf()
     }
 
-    pub(crate) fn remote_view_key_of_current(&self) -> Option<PathBuf> {
-        self.remote_workspace
-            .as_ref()
-            .map(|workspace| remote_view_key(&workspace.destination, &workspace.root))
-    }
-
-    /// Puts the live panes, history and closed-tab list aside under the live key.
-    fn stash_live_view(&mut self) {
-        debug_assert!(self.swapped_pane_id.is_none());
-        self.persist_active_tab_state();
-        let key = self
-            .live_view
-            .clone()
-            .unwrap_or_else(|| self.sidebar_root.clone());
-        let mut state = WorkspaceState::new(&key, self.pane_layout.clone(), self.focused_pane_id);
-        state.starred_scroll =
-            std::mem::replace(&mut self.sidebar_starred_scroll_handle, ScrollHandle::new());
-        state.focused_starred_path = self.focused_starred_path.take();
-        state.history = std::mem::take(&mut self.tab_navigation_history);
-        state.history_index = self.tab_navigation_index;
-        state.closed_tabs = std::mem::take(&mut self.recently_closed_tabs);
-        self.workspace_states.insert(key, state);
-    }
-
-    /// Brings the view stored under `key` (or a fresh one) onto the screen.
-    fn restore_view(&mut self, key: &Path, cx: &mut Context<Self>) {
-        let mut state = self.workspace_states.remove(key).unwrap_or_else(|| {
-            let id = self.next_pane_id;
-            self.next_pane_id += 1;
-            self.panes.push(Pane::new(id));
-            WorkspaceState::new(key, PaneLayout::Leaf(id), id)
-        });
-        self.restore_starred_view(&mut state);
-        self.pane_layout = state.layout;
-        self.focus_pane(state.focused_pane, cx);
-        if state.needs_hydration {
-            session_store::hydrate_visible_workspace(self);
-            self.invalidate_active_file_panel_caches();
-        }
-        self.tab_navigation_history = state.history;
-        self.tab_navigation_index = state.history_index;
-        self.recently_closed_tabs = state.closed_tabs;
-        self.pane_bounds.clear();
-        session_store::schedule_visible_workspace_restores(self, cx);
-    }
-
-    /// Shows a workspace's own tab view: `None` for the local workspace, or the
-    /// SSH workspace whose view key is given. Tabs never move between views.
-    pub(crate) fn show_view(&mut self, target: Option<PathBuf>, cx: &mut Context<Self>) {
-        if let Some(key) = &target {
-            // Make the connection serving this view the current one.
-            let parked = self.parked_remote_workspaces.iter().position(|workspace| {
-                remote_view_key(&workspace.destination, &workspace.root) == *key
-            });
-            if let Some(index) = parked {
-                self.switch_remote_workspace(index, cx);
-            }
-        }
-        if self.live_view == target {
-            self.remote_workspace_active = target.is_some();
-            return;
-        }
-        let adopt_unscoped = target.as_ref().is_some_and(|key| {
-            self.live_view.is_none()
-                && self.sidebar_root.as_os_str().is_empty()
-                && !self.workspace_states.contains_key(key)
-        });
-        if adopt_unscoped {
-            // Tabs opened before any workspace existed belong to the first one.
-            self.live_view = target;
-            self.remote_workspace_active = true;
-            self.sidebar_starred_collapsed = self
-                .app_settings
-                .stars_for(&self.active_starred_workspace_key())
-                .is_some_and(|stars| stars.collapsed);
-            self.sidebar_starred_scroll_handle = ScrollHandle::new();
-            self.focused_starred_path = None;
-            self.sidebar_starred_motion = None;
-        } else {
-            self.stash_live_view();
-            self.live_view = target.clone();
-            self.remote_workspace_active = target.is_some();
-            let key = target.unwrap_or_else(|| self.sidebar_root.clone());
-            self.restore_view(&key, cx);
-        }
-        self.remote_workspace_active = self.live_view.is_some();
-        self.reload_active_image_if_missing(cx);
-        session_store::persist_session(self);
-        cx.notify();
-    }
-
-    /// Drops a view that no longer has a workspace (its tabs are already closed).
-    pub(crate) fn discard_view(&mut self, key: &Path) {
-        if let Some(state) = self.workspace_states.remove(key) {
-            let removed = state.layout.leaf_ids();
-            self.panes.retain(|pane| !removed.contains(&pane.id));
-            self.pane_bounds.retain(|id, _| !removed.contains(id));
-        }
-    }
-
-    /// Activates the workspace or view a pane belongs to.
+    /// Activates the workspace a pane belongs to.
     pub(crate) fn switch_to_workspace_key(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if is_remote_view_key(&root) {
-            self.show_view(Some(root), cx);
-        } else {
-            self.switch_workspace(root, cx);
-        }
+        self.switch_workspace(root, cx);
     }
 
     pub(crate) fn workspace_for_document_path(&self, path: &Path) -> Option<PathBuf> {
@@ -713,41 +341,6 @@ impl EditorView {
         }
         self.workspace_close = Some(WorkspaceClose {
             root: root.to_path_buf(),
-            remote: None,
-            approved: HashMap::new(),
-        });
-        self.continue_workspace_close(cx);
-    }
-
-    pub(super) fn request_close_remote_workspace(&mut self, cx: &mut Context<Self>) {
-        let Some(workspace) = self.remote_workspace.as_ref() else {
-            return;
-        };
-        self.workspace_close = Some(WorkspaceClose {
-            root: PathBuf::new(),
-            remote: Some(RemoteWorkspaceClose {
-                generation: Some(self.remote_generation),
-                destination: workspace.destination.clone(),
-                root: workspace.root.clone(),
-            }),
-            approved: HashMap::new(),
-        });
-        self.continue_workspace_close(cx);
-    }
-
-    pub(super) fn request_close_pending_remote_workspace(
-        &mut self,
-        destination: String,
-        root: moeka_fs::path::ResourcePath,
-        cx: &mut Context<Self>,
-    ) {
-        self.workspace_close = Some(WorkspaceClose {
-            root: PathBuf::new(),
-            remote: Some(RemoteWorkspaceClose {
-                generation: None,
-                destination,
-                root,
-            }),
             approved: HashMap::new(),
         });
         self.continue_workspace_close(cx);
@@ -757,18 +350,7 @@ impl EditorView {
         let Some(close) = &self.workspace_close else {
             return Vec::new();
         };
-        if let Some(target) = &close.remote {
-            self.all_tabs()
-                .filter(|tab| {
-                    tab.remote.as_ref().is_some_and(|remote| {
-                        remote.root == target.root && remote.destination == target.destination
-                    })
-                })
-                .map(|tab| tab.id.clone())
-                .collect()
-        } else {
-            self.workspace_tab_ids(&close.root)
-        }
+        self.workspace_tab_ids(&close.root)
     }
 
     fn workspace_close_text(&mut self, tab: &str) -> Option<String> {
@@ -824,27 +406,6 @@ impl EditorView {
         else {
             return;
         };
-        let remote = self.workspace_close.as_ref().and_then(|close| {
-            close.remote.as_ref().map(|target| {
-                (
-                    target.generation,
-                    target.destination.clone(),
-                    target.root.clone(),
-                )
-            })
-        });
-        if remote
-            .as_ref()
-            .and_then(|(generation, ..)| *generation)
-            .is_some_and(|generation| generation != self.remote_generation)
-        {
-            self.workspace_close = None;
-            self.notify_error(
-                crate::i18n::remote_text(self.ui_language, "wrong_connection"),
-                cx,
-            );
-            return;
-        }
         let ids = self.pending_workspace_close_tabs();
         if self.all_tabs().any(|tab| {
             ids.contains(&tab.id)
@@ -879,17 +440,7 @@ impl EditorView {
         for id in ids {
             self.close_tab(&id, cx);
         }
-        if let Some((generation, destination, remote_root)) = remote {
-            let key = remote_view_key(&destination, &remote_root);
-            if generation.is_some() {
-                self.disconnect_remote(cx);
-                self.discard_view(&key);
-            } else {
-                self.forget_pending_ssh_workspace_root(&destination, &remote_root, cx);
-            }
-        } else {
-            self.finish_close_workspace(&root, cx);
-        }
+        self.finish_close_workspace(&root, cx);
     }
 
     pub(crate) fn visible_pane_ids(&self) -> Vec<PaneId> {

@@ -8,11 +8,6 @@ use pulldown_cmark::{
 };
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-type RemoteExportSource = (
-    std::sync::Arc<moeka_ssh::filesystem::SshFilesystem>,
-    moeka_fs::path::ResourcePath,
-    moeka_fs::path::ResourcePath,
-);
 mod html;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -1140,11 +1135,7 @@ impl EditorView {
             );
             return;
         }
-        let resource = tab
-            .remote
-            .as_ref()
-            .and_then(|remote| remote.resource.clone())
-            .or_else(|| tab.path.as_deref().map(moeka_fs::path::ResourcePath::local));
+        let resource = tab.path.as_deref().map(moeka_fs::path::ResourcePath::local);
         if let Some(resource) = resource {
             self.export_resource(resource, format, target, cx);
         } else {
@@ -1153,15 +1144,7 @@ impl EditorView {
             } else {
                 tab.snapshot.text.clone()
             };
-            self.export_document_source(
-                None,
-                None,
-                text,
-                format,
-                target,
-                Some(tab_id.to_string()),
-                cx,
-            );
+            self.export_document_source(None, text, format, target, Some(tab_id.to_string()), cx);
         }
     }
 
@@ -1226,59 +1209,7 @@ impl EditorView {
     ) {
         if let Ok(path) = resource.local_path() {
             self.export_path(path, format, target, cx);
-            return;
         }
-        let generation = self.remote_generation;
-        if !self.validate_resource_menu(&resource, generation, cx) {
-            return;
-        }
-        let Some(workspace) = &self.remote_workspace else {
-            return;
-        };
-        let source = (
-            workspace.filesystem.clone(),
-            resource.clone(),
-            workspace.root.clone(),
-        );
-        if let Some((_, text)) = self.resource_text_snapshot(&resource) {
-            self.export_document_source(None, Some(source), text, format, target, None, cx);
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let filesystem = source.0.clone();
-            let path = resource.path.clone();
-            let result = crate::platform::fs_task::run(
-                "read export source",
-                PathBuf::from("ssh"),
-                move || {
-                    let (bytes, _) = filesystem
-                        .read_file(&path, 128 * 1024 * 1024)
-                        .map_err(std::io::Error::other)?;
-                    String::from_utf8(bytes).map_err(|error| {
-                        std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-                    })
-                },
-            )
-            .await;
-            let _ = this.update(cx, |editor, cx| {
-                if !editor.validate_resource_menu(&resource, generation, cx) {
-                    return;
-                }
-                match result {
-                    Ok(text) => editor.export_document_source(
-                        None,
-                        Some(source),
-                        text,
-                        format,
-                        target,
-                        None,
-                        cx,
-                    ),
-                    Err(error) => editor.notify_error(format!("{}: {error}", resource.path), cx),
-                }
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn export_path(
@@ -1363,71 +1294,23 @@ impl EditorView {
         tab_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let remote_source = if source_file_path.is_none()
-            && self.active_tab_index().is_some_and(|index| {
-                self.tabs[index].is_remote
-                    && self.tabs[index]
-                        .remote
-                        .as_ref()
-                        .and_then(|remote| remote.resource.as_ref())
-                        .is_some()
-            }) {
-            let tab = &self.tabs[self.active_tab_index().expect("active remote tab")];
-            let source = self.remote_workspace.as_ref().and_then(|workspace| {
-                let resource = tab.remote.as_ref()?.resource.clone()?;
-                (!tab.remote_binding_lost
-                    && resource.filesystem == *workspace.filesystem.identity())
-                .then(|| {
-                    (
-                        workspace.filesystem.clone(),
-                        resource,
-                        workspace.root.clone(),
-                    )
-                })
-            });
-            if source.is_none() && format != ExportFormat::Markdown {
-                self.notify_error(
-                    crate::i18n::remote_text(self.ui_language, "remote_binding_lost"),
-                    cx,
-                );
-                return;
-            }
-            source
-        } else {
-            None
-        };
-        self.export_document_source(
-            source_file_path,
-            remote_source,
-            text,
-            format,
-            target,
-            tab_id,
-            cx,
-        );
+        self.export_document_source(source_file_path, text, format, target, tab_id, cx);
     }
 
     fn export_document_source(
         &mut self,
         source_file_path: Option<PathBuf>,
-        remote_source: Option<RemoteExportSource>,
         text: String,
         format: ExportFormat,
         target: ExportTarget,
         tab_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let title = remote_source
-            .as_ref()
-            .and_then(|(_, resource, _)| resource.path.file_name())
-            .map(|name| name.to_string())
-            .or_else(|| {
-                source_file_path
-                    .as_deref()
-                    .and_then(Path::file_name)
-                    .and_then(|name| name.to_str())
-                    .map(str::to_string)
-            })
+        let title = source_file_path
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
             .or_else(|| {
                 tab_id.as_ref().and_then(|id| {
                     self.all_tabs()
@@ -1436,28 +1319,17 @@ impl EditorView {
                 })
             })
             .unwrap_or_else(|| self.t(crate::i18n::TextKey::Untitled).to_string());
-        let default_name =
-            if remote_source.is_some() || (tab_id.is_some() && source_file_path.is_none()) {
-                let stem = Path::new(&title)
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                format!("{stem}.{}", format.extension())
-            } else {
-                self.export_default_name_for_path(source_file_path.as_deref(), format.extension())
-            };
+        let default_name = if tab_id.is_some() && source_file_path.is_none() {
+            let stem = Path::new(&title)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy();
+            format!("{stem}.{}", format.extension())
+        } else {
+            self.export_default_name_for_path(source_file_path.as_deref(), format.extension())
+        };
         let source_is_active = tab_id.as_ref().map_or_else(
-            || {
-                remote_source.as_ref().map_or(
-                    source_file_path.is_some() && self.current_file_path == source_file_path,
-                    |(_, resource, _)| {
-                        self.active_tab_index()
-                            .and_then(|index| self.tabs[index].remote.as_ref())
-                            .and_then(|remote| remote.resource.as_ref())
-                            == Some(resource)
-                    },
-                )
-            },
+            || source_file_path.is_some() && self.current_file_path == source_file_path,
             |id| self.active_tab_id.as_ref() == Some(id),
         );
         let feedback =
@@ -1526,7 +1398,6 @@ impl EditorView {
                     workspace_root,
                     workspace_roots,
                     typography_css,
-                    remote_source,
                 )
                 .await
                 .map(String::into_bytes),
@@ -1540,7 +1411,6 @@ impl EditorView {
                         workspace_root,
                         workspace_roots,
                         typography_css,
-                        remote_source,
                     )
                     .await;
                     #[cfg(target_os = "macos")]
@@ -1702,11 +1572,6 @@ async fn render_html_export(
     workspace_root: PathBuf,
     workspace_roots: Vec<PathBuf>,
     typography_css: String,
-    remote_source: Option<(
-        std::sync::Arc<moeka_ssh::filesystem::SshFilesystem>,
-        moeka_fs::path::ResourcePath,
-        moeka_fs::path::ResourcePath,
-    )>,
 ) -> anyhow::Result<String> {
     crate::platform::fs_task::run_anyhow(
         "render HTML export",
@@ -1720,12 +1585,11 @@ async fn render_html_export(
                 fonts,
                 &typography_css,
             );
-            html::embed_images_with_remote(
+            html::embed_images(
                 &document,
                 source_file_path.as_deref(),
                 &workspace_root,
                 &workspace_roots,
-                remote_source.as_ref(),
             )
         },
     )

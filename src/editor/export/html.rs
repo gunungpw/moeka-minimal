@@ -204,20 +204,6 @@ pub(super) fn embed_images(
     workspace_root: &Path,
     workspace_roots: &[PathBuf],
 ) -> Result<String> {
-    embed_images_with_remote(html, source, workspace_root, workspace_roots, None)
-}
-
-pub(super) fn embed_images_with_remote(
-    html: &str,
-    source: Option<&Path>,
-    workspace_root: &Path,
-    workspace_roots: &[PathBuf],
-    remote: Option<&(
-        std::sync::Arc<moeka_ssh::filesystem::SshFilesystem>,
-        moeka_fs::path::ResourcePath,
-        moeka_fs::path::ResourcePath,
-    )>,
-) -> Result<String> {
     let mut cache = HashMap::new();
     let mut total = 0;
     let mut failure = None;
@@ -239,13 +225,7 @@ pub(super) fn embed_images_with_remote(
                     let data = if let Some(data) = cache.get(&target) {
                         data
                     } else {
-                        match image_data_url(
-                            &target,
-                            source,
-                            workspace_root,
-                            workspace_roots,
-                            remote,
-                        ) {
+                        match image_data_url(&target, source, workspace_root, workspace_roots) {
                             Ok(data) => cache.entry(target.clone()).or_insert(data),
                             Err(error) => {
                                 failure = Some(
@@ -283,11 +263,6 @@ fn image_data_url(
     source: Option<&Path>,
     workspace_root: &Path,
     workspace_roots: &[PathBuf],
-    remote: Option<&(
-        std::sync::Arc<moeka_ssh::filesystem::SshFilesystem>,
-        moeka_fs::path::ResourcePath,
-        moeka_fs::path::ResourcePath,
-    )>,
 ) -> Result<String> {
     crate::platform::fs_task::check_deadline()?;
     let mut bytes = Vec::new();
@@ -330,14 +305,6 @@ fn image_data_url(
                 .into_reader()
                 .take(MAX_IMAGE_BYTES + 1)
                 .read_to_end(&mut bytes)?;
-        } else if let Some((filesystem, source, root)) = remote {
-            bytes = super::super::remote::read_remote_relative_file(
-                filesystem,
-                source,
-                root,
-                target,
-                MAX_IMAGE_BYTES as usize,
-            )?;
         } else {
             let resolved = super::super::navigation_io::resolve_document_image_path(
                 target,

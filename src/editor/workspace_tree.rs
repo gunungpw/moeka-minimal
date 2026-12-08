@@ -173,111 +173,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn resource_drag_over_local_directory_expands_it(cx: &mut gpui::TestAppContext) {
-        struct ResourceHarness(Entity<EditorView>, Subscription, PathBuf);
-        impl Render for ResourceHarness {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                let _ = &self.1;
-                let source = self.2.clone();
-                let editor = self.0.read(cx);
-                let style = editor.styles.drag_preview(false, editor.ui_scale);
-                div()
-                    .w(px(700.0))
-                    .h(px(600.0))
-                    .relative()
-                    .child(
-                        self.0
-                            .update(cx, |editor, cx| editor.render_sidebar(false, cx)),
-                    )
-                    .child(
-                        div()
-                            .id("resource-drag-source")
-                            .debug_selector(|| "resource-drag-source".into())
-                            .absolute()
-                            .left(px(400.0))
-                            .top(px(100.0))
-                            .w(px(100.0))
-                            .h(px(30.0))
-                            .on_drag(
-                                DraggedResources {
-                                    resources: vec![moeka_fs::path::ResourcePath::local(&source)],
-                                },
-                                move |_, offset, _, cx| {
-                                    cx.new(|_| DraggedSidebarItemsView {
-                                        label: "resource".into(),
-                                        count: 1,
-                                        style: style.clone(),
-                                        cursor_offset: offset,
-                                    })
-                                },
-                            ),
-                    )
-            }
-        }
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().to_path_buf();
-        let source = root.join("source.md");
-        let target = root.join("target");
-        moeka_fs::local::native::create_dir(&target).unwrap();
-        let editor = cx.update(|cx| {
-            cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = root.clone();
-                editor.workspaces.push(root.clone());
-                editor.sidebar_visible = true;
-                editor.set_sidebar_width_immediately(320.0);
-                editor.last_window_height = 600.0;
-                editor.sidebar_items_cache = Rc::new(vec![SidebarItem {
-                    name: "target".into(),
-                    path: target.clone(),
-                    depth: 1,
-                    is_dir: true,
-                    is_expanded: false,
-                }]);
-                editor.sidebar_items_dirty = false;
-                editor
-            })
-        });
-        let (_, cx) = cx.add_window_view(|_, cx| {
-            ResourceHarness(
-                editor.clone(),
-                cx.observe(&editor, |_, _, cx| cx.notify()),
-                source,
-            )
-        });
-        let start = cx.debug_bounds("resource-drag-source").unwrap().center();
-        let target_id = Box::leak(format!("sidebar-{}", target.display()).into_boxed_str());
-        let end = cx.debug_bounds(target_id).unwrap().center();
-        cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
-        cx.simulate_mouse_move(
-            start + gpui::point(px(8.0), px(0.0)),
-            MouseButton::Left,
-            Default::default(),
-        );
-        cx.simulate_mouse_move(end, MouseButton::Left, Default::default());
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(600));
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                assert!(editor.expanded_dirs.contains(&target));
-                editor.clear_sidebar_drag_state(cx);
-                assert!(!editor.expanded_dirs.contains(&target));
-            });
-        });
-    }
-
-    #[gpui::test]
-    fn local_and_offline_remote_stars_share_row_geometry_and_remove_action(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
+    fn local_star_row_renders_and_remove_action_updates_state(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let local = directory.path().join("same.md");
-        let remote = ResourcePath {
-            filesystem: FilesystemId::Ssh([9; 32]),
-            path: NativePath::unix_absolute("/workspace/same.md").unwrap(),
-        };
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
@@ -286,7 +184,6 @@ mod tests {
                 editor.last_window_height = 600.0;
                 let workspace = editor.active_starred_workspace_key();
                 editor.app_settings.stars_for_mut(&workspace).files = vec![local.clone()];
-                editor.app_settings.stars_for_mut(&workspace).resources = vec![remote.clone()];
                 editor.sidebar_starred_collapsed = false;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor
@@ -296,23 +193,15 @@ mod tests {
             TreeHarness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
         });
         let local_id = format!("sidebar-starred-{}", local.display());
-        let remote_id = format!(
-            "remote-star-{}",
-            super::super::remote::resource_key(&remote)
-        );
         for suffix in ["", "-icon", "-label", "-remove"] {
-            let local = cx
-                .debug_bounds(Box::leak(format!("{local_id}{suffix}").into_boxed_str()))
-                .unwrap();
-            let remote = cx
-                .debug_bounds(Box::leak(format!("{remote_id}{suffix}").into_boxed_str()))
-                .unwrap();
-            assert_eq!(local.origin.x, remote.origin.x, "{suffix}");
-            assert_eq!(local.size, remote.size, "{suffix}");
-            assert!(remote.origin.y > local.origin.y);
+            assert!(
+                cx.debug_bounds(Box::leak(format!("{local_id}{suffix}").into_boxed_str()))
+                    .is_some(),
+                "{suffix}"
+            );
         }
         let remove = cx
-            .debug_bounds(Box::leak(format!("{remote_id}-remove").into_boxed_str()))
+            .debug_bounds(Box::leak(format!("{local_id}-remove").into_boxed_str()))
             .unwrap();
         cx.simulate_mouse_move(remove.center(), None, Default::default());
         cx.simulate_click(remove.center(), Default::default());
@@ -324,13 +213,11 @@ mod tests {
                     .app_settings
                     .stars_for(&workspace)
                     .unwrap()
-                    .resources
-                    .contains(&remote)
+                    .files
+                    .contains(&local)
             );
-            assert!(editor.app_settings.is_starred_file(&workspace, &local));
         });
     }
-
     #[gpui::test]
     fn sidebar_footer_opens_settings_help_and_direct_workspace_actions(
         cx: &mut gpui::TestAppContext,
@@ -384,21 +271,10 @@ mod tests {
         });
         let menu_settings = cx.debug_bounds("menu-item-Settings").unwrap();
         let help = cx.debug_bounds("menu-item-Help").unwrap();
-        let add = cx.debug_bounds("menu-item-Add Local Folder...").unwrap();
+        let add = cx.debug_bounds("menu-item-Add Folder...").unwrap();
         assert!(menu_settings.bottom() <= help.top());
         assert!(help.bottom() <= add.top());
         assert!(add.bottom() < settings.top());
-        assert!(cx.debug_bounds("menu-item-Add Folder...").is_none());
-        if crate::platform::capabilities::CHILD_PROCESSES {
-            let ssh = cx
-                .debug_bounds("menu-item-Add SSH Remote Folder...")
-                .unwrap();
-            assert!(
-                add.bottom() <= ssh.top() + px(1.0),
-                "local={add:?}, ssh={ssh:?}"
-            );
-            assert!(ssh.bottom() < settings.top());
-        }
         cx.simulate_click(menu_settings.center(), Default::default());
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
@@ -418,18 +294,6 @@ mod tests {
                 assert!(!editor.active_tab_is_settings());
             })
         });
-        if crate::platform::capabilities::CHILD_PROCESSES {
-            cx.simulate_click(settings.center(), Default::default());
-            let ssh = cx
-                .debug_bounds("menu-item-Add SSH Remote Folder...")
-                .unwrap();
-            cx.simulate_click(ssh.center(), Default::default());
-            cx.update(|_, cx| {
-                let editor = editor.read(cx);
-                assert!(editor.remote_input.is_some());
-                assert!(editor.context_menu.is_none());
-            });
-        }
         for language in UiLanguage::supported() {
             for key in [
                 crate::i18n::TextKey::SettingsTitle,
@@ -1041,7 +905,7 @@ impl EditorView {
         root: PathBuf,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active = !self.remote_workspace_active && root == self.sidebar_root;
+        let active = root == self.sidebar_root;
         let ss = &self.styles.sidebar;
         let name = root
             .file_name()
@@ -1169,30 +1033,13 @@ impl EditorView {
                 .when(!*after, |this| this.border_t(px(1.0)));
         }
         // Any workspace root accepts drops, so files can move between workspaces.
-        row = row
-            .drag_over::<DraggedResources>({
-                let bg = ss.sidebar_item_selected_bg;
-                move |style, _, _, _| style.bg(bg)
+        row = row.on_drop({
+            let root = root.clone();
+            cx.listener(move |this, dragged: &DraggedSidebarItems, _, cx| {
+                this.clear_sidebar_drag_state(cx);
+                this.move_sidebar_items(dragged.paths.clone(), root.clone(), cx);
             })
-            .on_drop({
-                let root = root.clone();
-                cx.listener(move |this, dragged: &DraggedResources, window, cx| {
-                    let copy = window.modifiers().alt;
-                    this.drop_resources_into(
-                        dragged.resources.clone(),
-                        moeka_fs::path::ResourcePath::local(&root),
-                        copy,
-                        cx,
-                    );
-                })
-            })
-            .on_drop({
-                let root = root.clone();
-                cx.listener(move |this, dragged: &DraggedSidebarItems, _, cx| {
-                    this.clear_sidebar_drag_state(cx);
-                    this.move_sidebar_items(dragged.paths.clone(), root.clone(), cx);
-                })
-            });
+        });
         if active {
             row = row.on_drop({
                 let root = root.clone();
@@ -1240,7 +1087,6 @@ impl EditorView {
                     .filter(|root| self.sidebar_lists_local_workspace(root))
                     .map(|root| self.render_workspace_root(root.clone(), cx)),
             )
-            .children(self.render_remote_workspace_rows(cx))
             .into_any_element()
     }
 }

@@ -412,27 +412,6 @@ impl EditorView {
                     el.child(this.render_settings_panel(window, cx))
                 })
                 .when(has_tabs && !is_settings, |el| {
-                    if this
-                        .active_tab_index()
-                        .is_some_and(|i| this.tabs[i].remote_text_unavailable())
-                    {
-                        return el.child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_color(
-                                    this.styles
-                                        .quick_open
-                                        .quick_open_result_secondary_text_color,
-                                )
-                                .child(
-                                    crate::i18n::runtime::RuntimeText::DocumentUnavailable
-                                        .to_string(),
-                                ),
-                        );
-                    }
                     el.child(this.render_editor_pane(pane_id, window, cx))
                 })
                 .when(!has_tabs, |el| el.child(div().flex_1()))

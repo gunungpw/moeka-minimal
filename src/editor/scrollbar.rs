@@ -505,20 +505,10 @@ impl EditorView {
     }
 
     pub(super) fn active_sidebar_scrollbar_handle(&self) -> &ScrollHandle {
-        if self.remote_session_active()
-            && let Some(workspace) = &self.remote_workspace
-        {
-            return &workspace.tree_scroll;
-        }
         &self.sidebar_scroll_handle
     }
 
     fn active_file_list_scroll_handle(&self) -> &ScrollHandle {
-        if self.remote_session_active()
-            && let Some(workspace) = &self.remote_workspace
-        {
-            return &workspace.file_list_scroll;
-        }
         &self.file_list_scroll_handle
     }
 

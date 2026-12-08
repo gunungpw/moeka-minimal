@@ -71,7 +71,7 @@ LINUX_BUNDLED_LIBS := \
 	libxkbcommon-x11.so.0
 
 # Mac App Store channel. Universal, sandboxed, and built with `--features mas`,
-# which drops child-process and self-update capabilities.
+# which drops child-process capabilities.
 MAS_TARGETS := aarch64-apple-darwin x86_64-apple-darwin
 MAS_BUILD_DIR := target/macos/mas
 MAS_APP_DIR := $(MAS_BUILD_DIR)/$(APP_DISPLAY_NAME).app
@@ -232,7 +232,7 @@ publish:
 	@test "$(TAG)" = "v$(VERSION)" || { echo "TAG must match Cargo.toml: v$(VERSION)" >&2; exit 1; }
 	@GH_PAGER=cat gh workflow run publish.yml --repo MoekaProject/moeka --ref main -f version="$(VERSION)" -f prerelease=false
 
-.PHONY: publish-homebrew homebrew-check test-publish-homebrew test-loopback-ssh
+.PHONY: publish-homebrew homebrew-check test-publish-homebrew
 publish-homebrew:
 	@test "$${GITHUB_ACTIONS:-}" = true || { echo "Rerun only the Homebrew job in the official release workflow." >&2; exit 1; }
 	@bash scripts/publish-homebrew.sh "$(TAG)"
@@ -242,9 +242,6 @@ homebrew-check:
 
 test-publish-homebrew:
 	@bash scripts/test-publish-homebrew.sh
-
-test-loopback-ssh:
-	@bash scripts/test-loopback-ssh.sh
 
 publish-beta:
 	@test "$(TAG)" = "v$(VERSION)" || { echo "TAG must match Cargo.toml: v$(VERSION)" >&2; exit 1; }
@@ -256,7 +253,6 @@ publish-check:
 test-publish-release:
 	@bash scripts/test-publish-release.sh
 	@bash scripts/test-ci-macos-signing.sh
-	@ruby scripts/test-remote-artifact.rb
 	@python3 scripts/test-prepare-linux-sysroot.py
 	@python3 scripts/test-release-artifacts.py
 

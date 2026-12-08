@@ -710,14 +710,6 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_file_list_visible(&mut self, cx: &mut Context<Self>) {
-        if self.remote_session_active() {
-            self.file_list_visible = !self.file_list_visible;
-            self.app_settings.file_list_visible = self.file_list_visible;
-            self.save_settings_in_background(cx);
-            self.sync_file_list_width_animation(cx);
-            cx.notify();
-            return;
-        }
         let reveal_dir = self.file_list_effective_dir();
         self.file_list_visible = !self.file_list_visible;
         self.file_list_resizing = false;
@@ -879,8 +871,7 @@ impl EditorView {
     /// Rendered width of the FileList pane. Follows the sidebar show/hide
     /// animation proportionally.
     pub(crate) fn file_list_width(&self) -> f32 {
-        // A remote-only session has no local root but still has a file list.
-        if self.sidebar_root.as_os_str().is_empty() && !self.remote_session_active() {
+        if self.sidebar_root.as_os_str().is_empty() {
             return 0.0;
         }
         let sidebar_target = self.sidebar_target_width();
@@ -1280,13 +1271,6 @@ impl EditorView {
                         this.file_list_menu_origin = true;
                         if let Ok(path) = create_parent.local_path() {
                             this.start_create_file(path, window, cx);
-                        } else {
-                            this.start_remote_sidebar_create(
-                                create_parent.clone(),
-                                false,
-                                window,
-                                cx,
-                            );
                         }
                     },
                 )),
@@ -1707,9 +1691,6 @@ impl EditorView {
     }
 
     pub(crate) fn render_file_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if self.remote_session_active() {
-            return self.render_remote_file_list(cx);
-        }
         self.refresh_file_list_if_needed(cx);
 
         let ss = self.styles.sidebar.clone();

@@ -585,7 +585,6 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                     label("menu_workspaces"),
                     [e(&[
                         E::OpenWorkspace,
-                        E::ConnectSsh,
                         E::ChooseWorkspace,
                         E::CloseWorkspace,
                     ])],
@@ -907,7 +906,6 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
             name: label("menu_help").into(),
             items: menu_sections([
                 e(&[E::Help, E::Website]),
-                e(&[E::CheckUpdates, E::InstallUpdate]),
                 sub(
                     label("Developer"),
                     [

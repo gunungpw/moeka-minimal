@@ -20,9 +20,8 @@ use super::app_settings::{MinimapPosition, ThemeMode};
 use super::helpers;
 use super::{
     APP_VERSION, DOC_SVG_PATH, EditorView, FILE_INFO_SECTION_INFO_SVG_PATH, FLOWER_SVG_PATH,
-    MOUNTAIN_SVG_PATH, SITE_SVG_PATH, SYNC_SVG_PATH, SearchMenuConfig, SearchMenuRow,
-    THEME_AUTO_MINI_SVG_PATH, THEME_DARK_MINI_SVG_PATH, THEME_LIGHT_MINI_SVG_PATH, attachments,
-    tooltip,
+    MOUNTAIN_SVG_PATH, SITE_SVG_PATH, SearchMenuConfig, SearchMenuRow, THEME_AUTO_MINI_SVG_PATH,
+    THEME_DARK_MINI_SVG_PATH, THEME_LIGHT_MINI_SVG_PATH, attachments, tooltip,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -267,11 +266,6 @@ impl EditorView {
                                 settings_header_actions(
                                     self.scaled(sps.settings_header_actions_gap_px),
                                 )
-                                .when(crate::platform::capabilities::SELF_UPDATE, |this| {
-                                    this.child(
-                                        self.render_settings_update_button(button_max_width, cx),
-                                    )
-                                })
                                 .child(self.render_settings_config_button(button_max_width, cx))
                                 .child(self.render_settings_help_button(button_max_width, cx))
                                 .child(self.render_settings_site_button(button_max_width, cx)),
@@ -299,54 +293,6 @@ impl EditorView {
                     }),
             )
             .into_any_element()
-    }
-
-    fn render_settings_update_button(&self, max_width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let sps = &self.styles.settings_panel;
-        let checking = self.update_check_in_progress();
-        let label = if checking {
-            crate::i18n::checking_updates_label(self.ui_language)
-        } else {
-            crate::i18n::check_updates_label(self.ui_language)
-        };
-
-        let button = crate::ui::button::button(
-            "settings-update-button",
-            self.styles.settings_header_button(),
-            crate::style::ControlState {
-                loading: checking,
-                ..Default::default()
-            },
-            self.ui_scale,
-        )
-        .max_w(px(max_width))
-        .child(crate::ui::button::icon(
-            self.styles.settings_header_button(),
-            SYNC_SVG_PATH,
-            sps.settings_site_button_icon_color,
-            self.ui_scale,
-        ))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .truncate()
-                .whitespace_nowrap()
-                .child(label),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                this.start_manual_update_check(cx);
-            }),
-        )
-        .into_any_element();
-        tooltip::with_tooltip(
-            button,
-            cx.entity().clone(),
-            crate::i18n::check_updates_label(self.ui_language),
-            None::<&'static str>,
-        )
     }
 
     fn render_settings_config_button(&self, max_width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -429,22 +375,7 @@ impl EditorView {
 
     fn render_settings_site_button(&self, max_width: f32, cx: &mut Context<Self>) -> AnyElement {
         let sps = &self.styles.settings_panel;
-        let update_ready = self.prepared_update().is_some();
-        let text_color = if update_ready {
-            sps.settings_site_button_update_text_color
-        } else {
-            sps.settings_site_button_text_color
-        };
-        let icon_color = if update_ready {
-            sps.settings_site_button_update_icon_color
-        } else {
-            sps.settings_site_button_icon_color
-        };
-        let label = if let Some(update) = self.prepared_update() {
-            crate::i18n::update_available_label(self.ui_language, Some(&update.version))
-        } else {
-            self.t(TextKey::OfficialWebsite).to_string()
-        };
+        let label = self.t(TextKey::OfficialWebsite).to_string();
 
         let tooltip_label = label.clone();
         let button = crate::ui::button::button(
@@ -454,11 +385,11 @@ impl EditorView {
             self.ui_scale,
         )
         .max_w(px(max_width))
-        .text_color(text_color)
+        .text_color(sps.settings_site_button_text_color)
         .child(crate::ui::button::icon(
             self.styles.settings_header_button(),
             SITE_SVG_PATH,
-            icon_color,
+            sps.settings_site_button_icon_color,
             self.ui_scale,
         ))
         .child(
@@ -471,10 +402,8 @@ impl EditorView {
         )
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                if this.prepared_update().is_some() {
-                    this.show_prepared_update_dialog(cx);
-                } else if let Err(error) = crate::platform::shell::open_url("https://moeka.app/") {
+            cx.listener(|_this, _, _, _cx| {
+                if let Err(error) = crate::platform::shell::open_url("https://moeka.app/") {
                     log_error!("failed to open official website: {error}");
                 }
             }),
@@ -3153,7 +3082,6 @@ mod tests {
     fn settings_header_original_labels_are_localized() {
         for &language in UiLanguage::supported() {
             for label in [
-                crate::i18n::check_updates_label(language),
                 crate::i18n::config_file_label(language),
                 crate::i18n::translate(language, TextKey::HelpManual),
                 crate::i18n::translate(language, TextKey::OfficialWebsite),
@@ -3161,10 +3089,6 @@ mod tests {
                 assert!(!label.trim().is_empty(), "{language:?}");
             }
         }
-        assert_eq!(
-            crate::i18n::check_updates_label(UiLanguage::ChineseSimplified),
-            "检查更新"
-        );
         assert_eq!(
             crate::i18n::config_file_label(UiLanguage::ChineseSimplified),
             "配置文件"

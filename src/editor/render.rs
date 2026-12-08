@@ -121,13 +121,7 @@ mod tests {
                     Some(ContextMenuKind::AddWorkspace)
                 ));
             });
-            assert!(cx.debug_bounds("menu-item-Add Local Folder...").is_some());
-            if crate::platform::capabilities::CHILD_PROCESSES {
-                assert!(
-                    cx.debug_bounds("menu-item-Add SSH Remote Folder...")
-                        .is_some()
-                );
-            }
+            assert!(cx.debug_bounds("menu-item-Add Folder...").is_some());
             cx.update(|_, cx| {
                 editor.update(cx, |editor, cx| editor.close_context_menu_immediately(cx))
             });
@@ -136,7 +130,32 @@ mod tests {
 
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
-    fn empty_workspace_add_folder_button_opens_local_and_ssh_menu(cx: &mut gpui::TestAppContext) {
+    fn sidebar_renders_with_root_but_no_registered_workspace(cx: &mut gpui::TestAppContext) {
+        use super::*;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
+            editor.embedded_editor = false;
+            editor.styles.ui.spec.animations_enabled = false;
+            editor.sidebar_root = root.clone();
+            editor.sidebar_visible = true;
+            editor.set_sidebar_width_immediately(320.0);
+            editor
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let editor = editor.read(cx);
+            assert!(editor.workspaces.is_empty());
+            assert!(editor.should_render_sidebar_panel());
+        });
+        assert!(cx.debug_bounds("sidebar-tree-region").is_some());
+    }
+
+    #[cfg(feature = "gpui-test-support")]
+    #[gpui::test]
+    fn empty_workspace_add_folder_button_opens_local_menu(cx: &mut gpui::TestAppContext) {
         use super::*;
 
         let (editor, cx) = cx.add_window_view(|_, cx| {
@@ -163,18 +182,7 @@ mod tests {
                 Some(ContextMenuKind::AddWorkspace)
             ));
         });
-        assert!(cx.debug_bounds("menu-item-Add Local Folder...").is_some());
-        if crate::platform::capabilities::CHILD_PROCESSES {
-            let ssh = cx
-                .debug_bounds("menu-item-Add SSH Remote Folder...")
-                .unwrap();
-            cx.simulate_click(ssh.center(), Default::default());
-            cx.update(|_, cx| {
-                let editor = editor.read(cx);
-                assert!(editor.remote_input.is_some());
-                assert!(editor.context_menu.is_none());
-            });
-        }
+        assert!(cx.debug_bounds("menu-item-Add Folder...").is_some());
     }
 
     #[cfg(feature = "gpui-test-support")]
@@ -247,9 +255,8 @@ impl EditorView {
         let sidebar_background = self.sidebar_width()
             > self.window_controls_leading_inset() + self.tab_bar_height() * 0.5;
         let style = self.styles.sidebar_visibility_button(sidebar_background);
-        let has_workspace = !self.workspaces.is_empty()
-            || self.remote_workspace.is_some()
-            || self.remote_session_active();
+        let has_workspace =
+            !self.workspaces.is_empty() || !self.sidebar_root.as_os_str().is_empty();
         let title = if !has_workspace {
             self.t(crate::i18n::TextKey::OpenFolder)
         } else {
@@ -1076,20 +1083,10 @@ impl Render for EditorView {
         })
         .track_focus(&self.focus_handle(cx))
         .capture_action(cx.listener(|this, _: &crate::actions::Escape, _, cx| {
-            if this.remote_input.is_some() {
-                this.cancel_remote_input(cx);
-                cx.stop_propagation();
-                return;
-            }
             this.clear_search_inputs(cx);
         }))
         .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" {
-                if this.remote_input.is_some() {
-                    this.cancel_remote_input(cx);
-                    cx.stop_propagation();
-                    return;
-                }
                 this.clear_search_inputs(cx);
             }
         }))
@@ -1198,7 +1195,6 @@ impl Render for EditorView {
         .on_action(cx.listener(Self::on_move_line_down))
         .on_action(cx.listener(Self::on_save))
         .on_action(cx.listener(Self::on_save_as))
-        .on_action(cx.listener(Self::on_connect_ssh))
         .on_action(cx.listener(Self::on_new_document))
         .on_action(cx.listener(Self::on_open_daily_note))
         .on_action(cx.listener(Self::on_new_tab))
@@ -1962,12 +1958,6 @@ impl Render for EditorView {
             this.child(deferred(
                 self.render_motion_overlay(super::motion::OverlayKind::Dialog, cx),
             ))
-        })
-        .when(self.remote_input.is_some(), |this| {
-            this.child(deferred(self.render_motion_overlay(
-                super::motion::OverlayKind::RemoteInput,
-                cx,
-            )))
         })
         .when(!self.notifications.is_empty(), |this| {
             this.child(deferred(self.render_motion_overlay(

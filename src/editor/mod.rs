@@ -49,10 +49,8 @@ mod pdf_view;
 mod preview_overlay;
 mod profiler;
 mod quick_open;
-mod remote;
 mod render;
 mod render_pane;
-mod resource_transfer;
 mod scaling;
 mod scrollbar;
 mod search;
@@ -87,7 +85,6 @@ mod text_layout;
 mod theme_debugger;
 mod tooltip;
 mod types;
-mod updater;
 mod whitespace;
 mod workspace;
 mod workspace_search;
@@ -109,7 +106,9 @@ pub(crate) use search_menu::{SearchMenuConfig, SearchMenuRow};
 pub(crate) use shortcut::{register_keybinding_overrides, set_application_menus};
 pub(crate) use status_bar::IndentSettings;
 pub(crate) use types::*;
-pub(crate) use updater::{APP_VERSION, PreparedUpdate, UpdateState};
+
+/// Version shown in the settings header.
+pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -381,15 +380,10 @@ pub(crate) enum ExportMenuSource {
 pub(crate) enum ContextMenuKind {
     SidebarSettings,
     AddWorkspace,
-    RemoteCreate {
-        parent: moeka_fs::path::ResourcePath,
-        generation: u64,
-    },
     FileTreeResource {
         resource: moeka_fs::path::ResourcePath,
         is_dir: bool,
         is_root: bool,
-        generation: u64,
     },
     SidebarStarred {
         path: PathBuf,
@@ -671,12 +665,6 @@ pub(crate) struct DraggedSidebarItems {
     pub paths: Vec<PathBuf>,
 }
 
-/// Files dragged between local and SSH trees; each carries its filesystem.
-#[derive(Clone)]
-pub(crate) struct DraggedResources {
-    pub resources: Vec<moeka_fs::path::ResourcePath>,
-}
-
 pub(crate) struct DraggedSidebarItemsView {
     pub label: String,
     pub count: usize,
@@ -767,28 +755,10 @@ impl Render for DraggedTabView {
 #[derive(Clone)]
 #[allow(dead_code)]
 pub(crate) enum DialogAction {
-    CloseTabUnsaved {
-        tab_id: String,
-    },
-    SaveAndCloseTab {
-        tab_id: String,
-    },
-    DeletePath {
-        path: PathBuf,
-    },
-    DeletePaths {
-        paths: Vec<PathBuf>,
-    },
-    DeleteResources {
-        resources: Vec<moeka_fs::path::ResourcePath>,
-        generation: u64,
-    },
-    RebindRemote {
-        generation: u64,
-    },
-    InstallUpdate {
-        update: PreparedUpdate,
-    },
+    CloseTabUnsaved { tab_id: String },
+    SaveAndCloseTab { tab_id: String },
+    DeletePath { path: PathBuf },
+    DeletePaths { paths: Vec<PathBuf> },
     FormatWholeDocument,
     DismissOnly,
 }
@@ -2255,29 +2225,6 @@ pub(crate) enum CodeBlockDisplayAction {
 }
 
 pub struct EditorView {
-    /// The SSH workspace the remote sidebar, search and tabs currently operate on.
-    pub(crate) remote_workspace: Option<remote::RemoteWorkspace>,
-    /// Other connected SSH workspaces. They keep their connection but do not
-    /// watch or refresh until one is swapped into `remote_workspace`.
-    pub(crate) parked_remote_workspaces: Vec<remote::RemoteWorkspace>,
-    pub(crate) remote_connect_epoch: u64,
-    pub(crate) remote_workspace_active: bool,
-    /// The SSH workspace view on screen; `None` while a local workspace's is.
-    pub(crate) live_view: Option<PathBuf>,
-    pub(crate) ssh_restore: Option<config_store::SshRestore>,
-    pub(crate) ssh_restore_more: Vec<config_store::SshRestore>,
-    pub(super) ssh_restore_error: Option<String>,
-    /// Failures of the background-restored workspaces, keyed by destination and root.
-    pub(super) ssh_restore_errors: HashMap<String, String>,
-    pub(crate) remote_documents: HashMap<String, remote::RemoteDocument>,
-    pub(crate) remote_input: Option<remote::RemoteInput>,
-    pub(crate) remote_sidebar_edit: Option<remote::RemoteSidebarEditMode>,
-    pub(crate) remote_generation: u64,
-    pub(crate) remote_input_generation: u64,
-    pub(crate) remote_search_generation: u64,
-    pub(crate) remote_watch_generation: u64,
-    pub(crate) remote_saves_inflight: HashSet<String>,
-    pub(crate) remote_opens_inflight: HashSet<moeka_fs::path::ResourcePath>,
     pdf_views: HashMap<String, gpui::Entity<pdf_view::PdfView>>,
     pdf_search_counts: HashMap<String, usize>,
     pub buffer: Buffer,
@@ -2631,7 +2578,6 @@ pub struct EditorView {
     pub(crate) wiki_link_query: String,
     pub(crate) wiki_link_recent_results: Vec<WorkspaceFileCandidate>,
     pub(crate) wiki_link_search_results: Vec<QuickOpenResult>,
-    pub(crate) remote_wiki_link_results: Vec<moeka_fs::path::ResourcePath>,
     pub(crate) wiki_link_recent_task: Option<Task<()>>,
     pub(crate) wiki_link_search_task: Option<Task<()>>,
     pub(crate) menu_selected_index: usize,
@@ -2668,7 +2614,6 @@ pub struct EditorView {
     pub(crate) sidebar_drag_hover_target: Option<PathBuf>,
     /// Drag-hover directory awaiting delayed expansion.
     pub(crate) sidebar_drag_expand_hover_dir: Option<PathBuf>,
-    pub(crate) remote_drag_expand_hover_dir: Option<moeka_fs::path::ResourcePath>,
     /// Child hit position for the current drag move; prevents the tree from clearing hover in the same frame.
     pub(crate) sidebar_drag_child_hover_position: Option<(f32, f32)>,
     /// Autoscroll task for dragging near the visible sidebar edge.
@@ -2678,10 +2623,8 @@ pub struct EditorView {
     pub(crate) suppress_fold_for_empty_selection_drag: bool,
     /// Delayed drag-hover expansion task.
     pub(crate) sidebar_drag_expand_task: Option<Task<()>>,
-    pub(crate) remote_drag_expand_task: Option<Task<()>>,
     /// Directories automatically expanded on drag hover and eligible to collapse afterward.
     pub(crate) sidebar_drag_auto_expanded_dirs: HashSet<PathBuf>,
-    pub(crate) remote_drag_auto_expanded_dirs: HashSet<moeka_fs::path::ResourcePath>,
     /// Shared so the render path can take a handle per frame instead of deep
     /// copying every entry (and its `PathBuf`) on each repaint.
     pub(crate) sidebar_items_cache: Rc<Vec<SidebarItem>>,
@@ -2875,11 +2818,6 @@ pub struct EditorView {
     pub(crate) workspace_search_epoch: usize,
     pub(crate) workspace_search_pending_paths: Vec<PathBuf>,
     pub(crate) workspace_search_has_more: bool,
-    /// Server-side search session behind the current SSH workspace search.
-    pub(crate) workspace_search_remote: Option<remote::WorkspaceSearchRemote>,
-    /// A search hit waiting for its remote file to finish opening.
-    pub(crate) remote_pending_search_match:
-        Option<(moeka_fs::path::ResourcePath, WorkspaceSearchMatch)>,
     pub(crate) workspace_search_scroll_handle: ScrollHandle,
     pub(crate) workspace_search_render_limit: usize,
     pub(crate) workspace_search_resizing: bool,
@@ -2896,11 +2834,6 @@ pub struct EditorView {
     pub(crate) quick_open_visible: bool,
     pub(crate) quick_open_query: String,
     pub(crate) quick_open_results: Vec<QuickOpenResult>,
-    pub(crate) remote_quick_open_results: Vec<remote::RemoteQuickOpenResult>,
-    pub(crate) remote_sidebar_filter_rows: Vec<(remote::RemoteDirectoryEntry, usize)>,
-    pub(crate) remote_sidebar_filter_collapsed: HashSet<moeka_fs::path::ResourcePath>,
-    pub(crate) remote_sidebar_filter_task: Option<Task<()>>,
-    pub(crate) remote_sidebar_filter_epoch: usize,
     pub(crate) quick_open_selected_index: usize,
     pub(crate) quick_open_editor: Option<gpui::Entity<crate::text_input::TextInput>>,
     pub(crate) quick_open_task: Option<Task<()>>,
@@ -2971,11 +2904,6 @@ pub struct EditorView {
         std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     >,
     pub(crate) cached_font_names: Option<Vec<String>>,
-    pub(crate) update_state: UpdateState,
-    pub(crate) update_task: Option<Task<()>>,
-    pub(crate) update_poll_task: Option<Task<()>>,
-    /// Set while a user-initiated check runs, so its outcome is reported.
-    pub(crate) update_check_is_manual: bool,
     /// Last observed OS appearance, used to drive `ThemeMode::Auto`.
     pub(crate) system_appearance: Option<gpui::WindowAppearance>,
     pub(crate) window_is_fullscreen: bool,
@@ -3137,24 +3065,6 @@ impl EditorView {
             app_settings.minimap_last_side,
         );
         let mut this = Self {
-            remote_workspace: None,
-            parked_remote_workspaces: Vec::new(),
-            remote_connect_epoch: 0,
-            remote_workspace_active: false,
-            live_view: None,
-            ssh_restore: None,
-            ssh_restore_more: Vec::new(),
-            ssh_restore_error: None,
-            ssh_restore_errors: HashMap::new(),
-            remote_documents: HashMap::new(),
-            remote_input: None,
-            remote_sidebar_edit: None,
-            remote_generation: 0,
-            remote_input_generation: 0,
-            remote_search_generation: 0,
-            remote_watch_generation: 0,
-            remote_saves_inflight: HashSet::new(),
-            remote_opens_inflight: HashSet::new(),
             buffer,
             cursor: Cursor::new(),
             extra_cursors: Vec::new(),
@@ -3460,7 +3370,6 @@ impl EditorView {
             wiki_link_query: String::new(),
             wiki_link_recent_results: Vec::new(),
             wiki_link_search_results: Vec::new(),
-            remote_wiki_link_results: Vec::new(),
             wiki_link_recent_task: None,
             wiki_link_search_task: None,
             sidebar_visible: false,
@@ -3492,16 +3401,13 @@ impl EditorView {
             focused_starred_path: None,
             sidebar_drag_hover_target: None,
             sidebar_drag_expand_hover_dir: None,
-            remote_drag_expand_hover_dir: None,
             sidebar_drag_child_hover_position: None,
             sidebar_drag_scroll_task: None,
             selection_drag_scroll_task: None,
             selection_drag_position: None,
             suppress_fold_for_empty_selection_drag: false,
             sidebar_drag_expand_task: None,
-            remote_drag_expand_task: None,
             sidebar_drag_auto_expanded_dirs: HashSet::new(),
-            remote_drag_auto_expanded_dirs: HashSet::new(),
             sidebar_items_cache: Rc::new(Vec::new()),
             sidebar_filter: sidebar_filter::SidebarFilter::default(),
             sidebar_motion_view: None,
@@ -3678,8 +3584,6 @@ impl EditorView {
             workspace_search_epoch: 0,
             workspace_search_pending_paths: Vec::new(),
             workspace_search_has_more: false,
-            workspace_search_remote: None,
-            remote_pending_search_match: None,
             workspace_search_scroll_handle: ScrollHandle::new(),
             workspace_search_render_limit: list_viewport::SEARCH_LIST_POLICY.initial_count,
             workspace_search_resizing: false,
@@ -3691,11 +3595,6 @@ impl EditorView {
             quick_open_visible: false,
             quick_open_query: String::new(),
             quick_open_results: Vec::new(),
-            remote_quick_open_results: Vec::new(),
-            remote_sidebar_filter_rows: Vec::new(),
-            remote_sidebar_filter_collapsed: HashSet::new(),
-            remote_sidebar_filter_task: None,
-            remote_sidebar_filter_epoch: 0,
             quick_open_selected_index: 0,
             quick_open_editor: None,
             quick_open_task: None,
@@ -3756,10 +3655,6 @@ impl EditorView {
             font_picker_trigger_position: None,
             font_picker_button_bounds: std::collections::HashMap::new(),
             cached_font_names: None,
-            update_state: UpdateState::Idle,
-            update_task: None,
-            update_poll_task: None,
-            update_check_is_manual: false,
             system_appearance: None,
             window_is_fullscreen: false,
             #[cfg(any(windows, test))]
@@ -3798,7 +3693,6 @@ impl EditorView {
             }
             this.refresh_builtin_tab_titles();
             this.sync_panel_display_state();
-            this.start_update_polling(cx);
         } else {
             this.editor_left_aligned = true;
             this.cursor.offset = this.buffer.len();
@@ -4916,7 +4810,11 @@ impl EditorView {
     }
 
     pub(crate) fn should_render_sidebar_panel(&self) -> bool {
-        (self.sidebar_visible && self.has_sidebar_workspace())
+        // The file tree is driven by `sidebar_root`, not by the registered
+        // `workspaces` list: a root restored from a previous session can still
+        // be valid when the list is empty. Requiring a registered workspace
+        // here hides the whole sidebar after SSH workspaces are removed.
+        self.sidebar_visible
             || self.sidebar_width_task.is_some()
             || self.sidebar_width() > 0.5
             || self.workspace_search_panel_width() > 0.5
@@ -5076,7 +4974,7 @@ impl EditorView {
     }
 
     pub(crate) fn sync_sidebar_width_animation(&mut self, cx: &mut Context<Self>) {
-        let visible = self.sidebar_visible && self.has_sidebar_workspace();
+        let visible = self.sidebar_visible;
         if !self.animations_enabled() {
             self.sidebar_width_epoch = self.sidebar_width_epoch.wrapping_add(1);
             self.set_sidebar_width_immediately(if visible {
@@ -5387,47 +5285,6 @@ impl EditorView {
             return;
         }
 
-        let is_remote = self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote);
-        let remote_source = if is_remote && !helpers::is_remote_image_url(&path) {
-            let Some(workspace) = self.remote_workspace.as_ref() else {
-                self.notify_error(
-                    crate::i18n::remote_text(self.ui_language, "not_connected"),
-                    cx,
-                );
-                return;
-            };
-            let Some(resource) = self
-                .active_tab_index()
-                .and_then(|index| {
-                    let tab = &self.tabs[index];
-                    tab.remote.as_ref().and_then(|state| {
-                        remote::remote_link_source(
-                            state,
-                            tab.remote_binding_lost,
-                            &workspace.destination,
-                            &workspace.root,
-                        )
-                    })
-                })
-                .filter(|resource| resource.filesystem == *workspace.filesystem.identity())
-            else {
-                self.notify_error(
-                    crate::i18n::remote_text(self.ui_language, "remote_binding_lost"),
-                    cx,
-                );
-                return;
-            };
-            Some((
-                workspace.filesystem.clone(),
-                resource,
-                workspace.root.clone(),
-                self.remote_generation,
-            ))
-        } else {
-            None
-        };
         self.image_cache.insert(path.clone(), None);
         let source = navigation_io::DocumentContext::capture(self);
         let current_file = self.current_file_path.clone();
@@ -5435,56 +5292,24 @@ impl EditorView {
         let workspace_root = self.sidebar_root.clone();
         let entity_id = cx.entity_id();
         let request = navigation_io::begin_image_request(entity_id, source.pane_id(), &path);
-        let operation_path = if remote_source.is_some() {
-            remote::scheduler_key()
-        } else {
-            navigation_io::image_operation_path(&path, current_file.as_deref(), &workspace_root)
-        };
+        let operation_path =
+            navigation_io::image_operation_path(&path, current_file.as_deref(), &workspace_root);
         cx.spawn(async move |this, cx| {
             let image_path = path.clone();
-            let remote_identity = remote_source
-                .as_ref()
-                .map(|(_, resource, _, generation)| (resource.filesystem.clone(), *generation));
             let result = crate::platform::fs_task::run_background_anyhow(
                 "load document image",
                 operation_path.clone(),
                 move || {
-                    if let Some((filesystem, source, root, _)) = remote_source {
-                        let bytes = remote::read_remote_relative_file(
-                            &filesystem,
-                            &source,
-                            &root,
-                            &image_path,
-                            64 * 1024 * 1024,
-                        )?;
-                        let extension = Path::new(&image_path)
-                            .extension()
-                            .and_then(|value| value.to_str());
-                        helpers::load_render_image_from_bytes(&bytes, extension).map(Arc::new)
-                    } else {
-                        navigation_io::load_document_image(
-                            &image_path,
-                            current_file.as_deref(),
-                            &workspace_root,
-                            &workspaces,
-                        )
-                    }
+                    navigation_io::load_document_image(
+                        &image_path,
+                        current_file.as_deref(),
+                        &workspace_root,
+                        &workspaces,
+                    )
                 },
             )
             .await;
             this.update(cx, |editor, cx| {
-                if remote_identity
-                    .as_ref()
-                    .is_some_and(|(identity, generation)| {
-                        editor.remote_generation != *generation
-                            || editor
-                                .remote_workspace
-                                .as_ref()
-                                .is_none_or(|workspace| workspace.filesystem.identity() != identity)
-                    })
-                {
-                    return;
-                }
                 if !navigation_io::image_request_is_current(
                     entity_id,
                     source.pane_id(),
@@ -6537,21 +6362,6 @@ impl EditorView {
             DialogAction::DeletePaths { paths } => {
                 self.delete_paths_to_trash(&paths, cx);
             }
-            DialogAction::DeleteResources {
-                resources,
-                generation,
-            } => {
-                if resources
-                    .iter()
-                    .all(|resource| self.validate_resource_menu(resource, generation, cx))
-                {
-                    self.trash_resource_paths(resources, cx);
-                }
-            }
-            DialogAction::RebindRemote { generation } => self.confirm_remote_rebind(generation, cx),
-            DialogAction::InstallUpdate { update } => {
-                self.install_update(update);
-            }
             DialogAction::FormatWholeDocument => {
                 self.format_whole_markdown_document(cx);
             }
@@ -6733,9 +6543,6 @@ impl EditorView {
             }
             DialogAction::DeletePath { .. }
             | DialogAction::DeletePaths { .. }
-            | DialogAction::DeleteResources { .. }
-            | DialogAction::RebindRemote { .. }
-            | DialogAction::InstallUpdate { .. }
             | DialogAction::FormatWholeDocument => {
                 // No save action for delete
             }
@@ -6876,13 +6683,6 @@ impl EditorView {
             return Ok(ClipboardPasteOutcome::NotHandled);
         }
 
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            self.import_remote_attachments(images, file_paths, cx);
-            return Ok(ClipboardPasteOutcome::Consumed);
-        }
         let Some(current_file) = self.current_file_path.clone() else {
             self.show_save_before_import_dialog(cx);
             return Ok(ClipboardPasteOutcome::Consumed);
@@ -6957,13 +6757,6 @@ impl EditorView {
         paths: &[PathBuf],
         cx: &mut Context<Self>,
     ) {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            self.import_remote_attachments(Vec::new(), paths.to_vec(), cx);
-            return;
-        }
         if !self.active_tab_is_markdown() {
             self.open_external_paths_in_tabs(paths, cx);
             return;
@@ -7504,7 +7297,6 @@ impl EditorView {
     pub(crate) fn modal_overlay_is_open(&self) -> bool {
         self.context_menu.is_some()
             || self.dialog.is_some()
-            || self.remote_input.is_some()
             || self.settings_font_picker.is_some()
             || self.quick_open_visible
             || self.command_palette_visible
@@ -9308,18 +9100,10 @@ impl EditorView {
     }
 
     pub(crate) fn active_tab_is_read_only(&self) -> bool {
-        self.active_tab_index()
-            .is_some_and(|i| self.tabs[i].remote_text_unavailable())
-            || editor_is_read_only(self.embedded_read_only, self.reading_mode)
+        editor_is_read_only(self.embedded_read_only, self.reading_mode)
     }
 
     pub(crate) fn active_tab_can_start_content_edit(&self) -> bool {
-        if self
-            .active_tab_index()
-            .is_some_and(|i| self.tabs[i].remote_text_unavailable())
-        {
-            return false;
-        }
         editor_can_start_content_edit(
             self.embedded_read_only,
             self.active_tab_supports_text_buffer(),
@@ -13988,9 +13772,6 @@ pub(super) fn builtin_welcome_tab(ui_language: UiLanguage) -> OpenTab {
         heading_title_cache: Default::default(),
         kind: TabKind::Editor,
         path: None,
-        is_remote: false,
-        remote_binding_lost: false,
-        remote: None,
         file_kind: Some(FileKind::Markdown),
         editor_left_aligned: false,
         reading_mode: false,

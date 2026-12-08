@@ -200,9 +200,6 @@ pub(super) fn filter_match_ranges(name: &str, query: &str) -> Vec<Range<usize>> 
 }
 
 impl EditorView {
-    pub(super) fn sidebar_filter_query(&self) -> &str {
-        &self.sidebar_filter.query
-    }
     pub(super) fn sidebar_filter_match_ranges(&self, name: &str) -> Vec<Range<usize>> {
         filter_match_ranges(name, &self.sidebar_filter.query)
     }
@@ -300,20 +297,6 @@ impl EditorView {
         self.sidebar_filter.generation = self.sidebar_filter.generation.wrapping_add(1);
         self.sidebar_filter.requested_epoch = Some(self.sidebar_directory_epoch);
         self.sidebar_filter.debounce = None;
-        if self.remote_session_active() {
-            self.sidebar_filter.cancel = Arc::new(AtomicBool::new(false));
-            let cancel = self.sidebar_filter.cancel.clone();
-            if !self.sidebar_filter_active() {
-                self.run_remote_sidebar_filter(cancel, cx);
-            } else {
-                self.sidebar_filter.debounce = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(FILTER_DELAY).await;
-                    this.update(cx, |this, cx| this.run_remote_sidebar_filter(cancel, cx))
-                        .ok();
-                }));
-            }
-            return;
-        }
         if !self.sidebar_filter_active() {
             self.sidebar_filter.collapsed.clear();
             self.sidebar_filter.matches.clear();
@@ -433,10 +416,8 @@ impl EditorView {
             .map(|input| input.read(cx).text().trim().to_lowercase())
             .unwrap_or_default();
         if self.sidebar_filter.query != query {
-            if !self.remote_session_active() {
-                self.pending_sidebar_scroll_anchor = None;
-                self.pending_sidebar_scroll_top.set(None);
-            }
+            self.pending_sidebar_scroll_anchor = None;
+            self.pending_sidebar_scroll_top.set(None);
             self.active_sidebar_scrollbar_handle()
                 .set_offset(gpui::point(px(0.0), px(0.0)));
             self.sidebar_filter.query = query;

@@ -337,13 +337,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.remote_session_active() {
-            self.notify_error(
-                crate::i18n::remote_text(self.ui_language, "local_action_blocked"),
-                cx,
-            );
-            return;
-        }
         let create_in_file_list = self.file_list_menu_origin;
         if create_in_file_list {
             self.file_list_pending_reveal_path = None;
@@ -399,13 +392,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.remote_session_active() {
-            self.notify_error(
-                crate::i18n::remote_text(self.ui_language, "local_action_blocked"),
-                cx,
-            );
-            return;
-        }
         self.expanded_dirs.insert(parent.clone());
         self.invalidate_sidebar_items_cache();
         let styles = self.sidebar_edit_text_input_styles();
@@ -539,9 +525,8 @@ impl EditorView {
                                 editor.notify_error(message, cx);
                                 return;
                             }
-                            if editor.remote_workspace_active
-                                || editor.workspace_root_for_path(&parent)
-                                    != Some(editor.sidebar_root.clone())
+                            if editor.workspace_root_for_path(&parent)
+                                != Some(editor.sidebar_root.clone())
                             {
                                 return;
                             }
@@ -574,9 +559,7 @@ impl EditorView {
             self.notify_error(message, cx);
             return;
         }
-        if self.remote_workspace_active
-            || self.workspace_root_for_path(&parent) != Some(self.sidebar_root.clone())
-        {
+        if self.workspace_root_for_path(&parent) != Some(self.sidebar_root.clone()) {
             return;
         }
         self.schedule_sidebar_directory_refresh(parent.clone(), cx);
@@ -1091,18 +1074,7 @@ impl EditorView {
     }
 
     pub(crate) fn switch_workspace(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let was_remote = self.remote_workspace_active;
-        // Return to the local view first; the steps below park and restore local state.
-        self.show_view(None, cx);
-        self.remote_workspace_active = false;
         if path == self.sidebar_root {
-            if was_remote {
-                self.reset_sidebar_filter(cx);
-                self.sidebar_visible = true;
-                self.sync_sidebar_width_animation(cx);
-                session_store::persist_session(self);
-                cx.notify();
-            }
             return;
         }
         let reveal_sidebar = !self.sidebar_visible;
@@ -1179,7 +1151,6 @@ impl EditorView {
     }
 
     pub(crate) fn finish_close_workspace(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.show_view(None, cx);
         let removed_panes = if self.sidebar_root == path {
             self.visible_pane_ids()
         } else {
@@ -1204,13 +1175,7 @@ impl EditorView {
             self.pane_caret_overlay_views
                 .retain(|id, _| !removed_panes.contains(id));
             self.reset_sidebar_filter(cx);
-            // A connected SSH workspace keeps the sidebar and becomes current.
-            let keep_sidebar = self.remote_workspace.is_some();
-            self.sidebar_visible = keep_sidebar;
-            if keep_sidebar {
-                let key = self.remote_view_key_of_current();
-                self.show_view(key, cx);
-            }
+            self.sidebar_visible = false;
             self.sidebar_resizing = false;
             self.expanded_dirs.clear();
             self.selected_sidebar_paths.clear();

@@ -16,11 +16,8 @@ pub(crate) mod keys;
 pub(crate) mod macos;
 pub(crate) mod motion;
 pub(crate) mod paths;
-#[cfg(windows)]
-pub(crate) mod process;
 pub(crate) mod security_scope;
 pub(crate) mod shell;
-pub(crate) mod ssh;
 pub(crate) mod trash;
 pub(crate) mod window_chrome;
 pub(crate) mod window_state;

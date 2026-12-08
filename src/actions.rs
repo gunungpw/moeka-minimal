@@ -112,7 +112,6 @@ actions!(
         NewDocument,
         NewTab,
         OpenDailyNote,
-        ConnectSsh,
         Quit,
         Escape,
         ToggleFullscreen,

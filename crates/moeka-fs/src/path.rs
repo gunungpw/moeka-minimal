@@ -20,26 +20,15 @@ impl std::fmt::Display for NativePath {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "backend", content = "id", rename_all = "snake_case")]
-pub enum FilesystemId {
-    Local,
-    Ssh([u8; 32]),
-}
-
 /// Resource identity is independent of the currently selected workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ResourcePath {
-    pub filesystem: FilesystemId,
     pub path: NativePath,
 }
 
 impl ResourcePath {
     pub fn with_path(&self, path: NativePath) -> Self {
-        Self {
-            filesystem: self.filesystem.clone(),
-            path,
-        }
+        Self { path }
     }
 
     pub fn join_child(&self, name: &str) -> io::Result<Self> {
@@ -58,19 +47,12 @@ impl ResourcePath {
 
     pub fn local(path: &Path) -> Self {
         Self {
-            filesystem: FilesystemId::Local,
             path: NativePath::from_local(path),
         }
     }
 
     pub fn local_path(&self) -> io::Result<PathBuf> {
-        match self.filesystem {
-            FilesystemId::Local => self.path.to_local(),
-            FilesystemId::Ssh(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "remote resources cannot be used as local filesystem paths",
-            )),
-        }
+        self.path.to_local()
     }
 }
 
@@ -95,16 +77,6 @@ impl NativePath {
             Self::Unix(name) => Self::Unix(numbered(name, suffix, file)),
             Self::Windows(name) => Self::Windows(numbered(name, suffix, file)),
         }
-    }
-
-    pub fn unix_absolute(path: &str) -> io::Result<Self> {
-        if !path.starts_with('/') || path.as_bytes().contains(&0) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "an absolute Unix path without NUL is required",
-            ));
-        }
-        Ok(Self::Unix(path.as_bytes().to_vec()))
     }
 
     pub fn join_child(&self, name: &str) -> io::Result<Self> {
@@ -338,60 +310,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_path_operations_keep_authority_and_server_separator_rules() {
-        let root = ResourcePath {
-            filesystem: FilesystemId::Ssh([7; 32]),
-            path: NativePath::unix_absolute("/notes").unwrap(),
-        };
-        let child = root.join_child("draft\\原稿.md").unwrap();
-        assert_eq!(child.parent(), Some(root.clone()));
-        assert_eq!(
-            child.path.file_name().unwrap().to_string(),
-            "draft\\原稿.md"
-        );
-        assert!(child.local_path().is_err());
-        for invalid in ["", ".", "..", "/tmp/file", "a/b", "a\0b"] {
-            assert!(root.join_child(invalid).is_err());
-        }
-        assert!(NativePath::unix_absolute("relative").is_err());
-        assert!(NativePath::unix_absolute("/a\0b").is_err());
-        assert_eq!(NativePath::Unix(b"/".to_vec()).parent(), None);
-        let raw = NativePath::Unix(b"/notes/\xff".to_vec());
-        assert_eq!(raw.parent(), Some(root.path));
-        assert_eq!(raw.file_name(), Some(NativePath::Unix(vec![255])));
-    }
-
-    #[test]
-    fn native_child_join_preserves_unix_bytes_and_windows_units() {
-        let root = ResourcePath {
-            filesystem: FilesystemId::Ssh([42; 32]),
-            path: NativePath::Unix(b"/notes".to_vec()),
-        };
-        let original = NativePath::Unix(b"/old/\xff\\draft:1.md".to_vec());
-        let filename = original.file_name().unwrap();
-        let joined = root.join_native_child(&filename).unwrap();
-        assert_eq!(joined.filesystem, root.filesystem);
-        assert_eq!(
-            joined.path,
-            NativePath::Unix(b"/notes/\xff\\draft:1.md".to_vec())
-        );
-
-        for invalid in [b"".as_slice(), b".", b"..", b"a/b", b"a\0b"] {
-            assert!(
-                root.join_native_child(&NativePath::Unix(invalid.to_vec()))
-                    .is_err()
-            );
-        }
-        assert!(
-            root.join_native_child(&NativePath::Windows(vec![97]))
-                .is_err()
-        );
-        assert!(
-            NativePath::Unix(vec![0])
-                .join_native_child(&filename)
-                .is_err()
-        );
-
+    fn native_child_join_preserves_windows_units() {
         let drive = NativePath::Windows(vec![67, 58]);
         let name = NativePath::Windows(vec![0xd800, 0x0061]);
         assert_eq!(
@@ -457,18 +376,9 @@ mod tests {
         assert!(NativePath::Unix(vec![b'/', 0]).to_local().is_err());
         let local = ResourcePath::local(path);
         assert_eq!(local.local_path().unwrap(), path);
-        let remote = ResourcePath {
-            filesystem: FilesystemId::Ssh([9; 32]),
-            path: local.path.clone(),
-        };
-        assert_ne!(local, remote);
         assert_eq!(
-            remote.local_path().unwrap_err().kind(),
-            io::ErrorKind::Unsupported
-        );
-        assert_eq!(
-            serde_json::from_slice::<ResourcePath>(&serde_json::to_vec(&remote).unwrap()).unwrap(),
-            remote
+            serde_json::from_slice::<ResourcePath>(&serde_json::to_vec(&local).unwrap()).unwrap(),
+            local
         );
     }
 

@@ -87,10 +87,6 @@ fn fallback_tiles(
 
 enum PdfSource {
     Local(PathBuf),
-    Remote(
-        Arc<moeka_ssh::filesystem::SshFilesystem>,
-        moeka_fs::path::NativePath,
-    ),
 }
 
 #[derive(Default)]
@@ -325,7 +321,6 @@ impl PdfView {
             let request = token.clone();
             let scheduler = match &source {
                 PdfSource::Local(path) => path.clone(),
-                PdfSource::Remote(_, _) => super::remote::scheduler_key(),
             };
             let result = crate::platform::fs_task::run("read PDF", scheduler, move || {
                 let bytes = match source {
@@ -339,12 +334,6 @@ impl PdfView {
                             return Err(std::io::Error::other(RuntimeText::PdfMemoryLimit));
                         }
                         bytes
-                    }
-                    PdfSource::Remote(filesystem, path) => {
-                        filesystem
-                            .read_file(&path, 256 * 1024 * 1024)
-                            .map_err(|error| std::io::Error::other(error.to_string()))?
-                            .0
                     }
                 };
                 Ok(Arc::<[u8]>::from(bytes))
@@ -538,17 +527,6 @@ impl PdfView {
         cx: &mut Context<Self>,
     ) {
         self.reload_source(PdfSource::Local(path), theme, language, cx);
-    }
-
-    pub(super) fn reload_remote(
-        &mut self,
-        filesystem: Arc<moeka_ssh::filesystem::SshFilesystem>,
-        path: moeka_fs::path::NativePath,
-        theme: &crate::theme::Theme,
-        language: UiLanguage,
-        cx: &mut Context<Self>,
-    ) {
-        self.reload_source(PdfSource::Remote(filesystem, path), theme, language, cx);
     }
 
     fn reload_source(
@@ -3246,37 +3224,8 @@ impl EditorView {
     pub(super) fn render_pdf_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let id = self.active_tab_id.clone().expect("PDF tab active");
         if !self.pdf_views.contains_key(&id) {
-            let tab = self
-                .tabs
-                .iter()
-                .find(|tab| tab.id == id)
-                .expect("PDF tab exists");
-            let source = if tab.is_remote {
-                let Some(workspace) = self.remote_workspace.as_ref() else {
-                    return div()
-                        .child(crate::i18n::remote_text(self.ui_language, "not_connected"))
-                        .into_any_element();
-                };
-                let Some(resource) = tab
-                    .remote
-                    .as_ref()
-                    .and_then(|state| state.resource.as_ref())
-                    .filter(|resource| {
-                        !tab.remote_binding_lost
-                            && resource.filesystem == *workspace.filesystem.identity()
-                    })
-                else {
-                    return div()
-                        .child(crate::i18n::remote_text(
-                            self.ui_language,
-                            "remote_binding_lost",
-                        ))
-                        .into_any_element();
-                };
-                PdfSource::Remote(workspace.filesystem.clone(), resource.path.clone())
-            } else {
-                PdfSource::Local(self.current_file_path.clone().expect("PDF tab has path"))
-            };
+            let source =
+                PdfSource::Local(self.current_file_path.clone().expect("PDF tab has path"));
             let focus = self.focus_handle.clone();
             let theme = self.theme.clone();
             let language = self.ui_language;

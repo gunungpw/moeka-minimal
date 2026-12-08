@@ -8,6 +8,7 @@ use gpui::{Context, Window};
 
 use super::*;
 use crate::i18n::MessageKey;
+use crate::i18n::runtime::RuntimeText;
 use crate::platform::fs_task;
 
 const DAILY_NOTES_FOLDER: &str = "00-NOTES";
@@ -26,10 +27,6 @@ impl EditorView {
     }
 
     fn open_today_daily_note(&mut self, cx: &mut Context<Self>) {
-        if self.remote_workspace_active {
-            self.notify_error(self.message(MessageKey::DailyNoteFailed), cx);
-            return;
-        }
         let root = if self.sidebar_root.as_os_str().is_empty() {
             self.workspaces.first().cloned().unwrap_or_default()
         } else {
@@ -165,7 +162,7 @@ fn relative_workspace_path(value: &str) -> io::Result<PathBuf> {
     if path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "daily-note paths must be relative to the workspace",
+            RuntimeText::RelativePathRequired,
         ));
     }
     let mut relative = PathBuf::new();
@@ -176,7 +173,7 @@ fn relative_workspace_path(value: &str) -> io::Result<PathBuf> {
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "daily-note paths cannot leave the workspace",
+                    RuntimeText::OutsideWorkspace,
                 ));
             }
         }
@@ -184,7 +181,7 @@ fn relative_workspace_path(value: &str) -> io::Result<PathBuf> {
     if relative.as_os_str().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "daily-note path is empty",
+            RuntimeText::InvalidPath,
         ));
     }
     Ok(relative)
@@ -316,7 +313,7 @@ fn moment_to_chrono_format(format: &str) -> String {
 mod tests {
     use super::*;
     use chrono::TimeZone;
-    use std::fs;
+    use moeka_fs::local::native as fs;
 
     fn fixed_now() -> DateTime<Local> {
         Local

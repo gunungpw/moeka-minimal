@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/moeka-fs", "crates/moeka-ssh", "crates/moeka-remote-server"]
+members = ["crates/moeka-fs"]
 
 [package]
 name = "moeka"
@@ -14,10 +14,6 @@ homepage = "https://moeka.app"
 readme = "README.md"
 publish = false
 
-[build-dependencies]
-moeka-fs = { path = "crates/moeka-fs" }
-moeka-ssh = { path = "crates/moeka-ssh" }
-
 [[bin]]
 name = "moeka"
 path = "src/main.rs"
@@ -30,7 +26,6 @@ gpui-test-support = ["gpui/test-support"]
 
 [dependencies]
 moeka-fs = { path = "crates/moeka-fs" }
-moeka-ssh = { path = "crates/moeka-ssh" }
 anyhow = "1"
 base64 = "0.22"
 # Moeka embeds its own Windows manifest; keep GPUI's other default features.

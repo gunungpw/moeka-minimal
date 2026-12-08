@@ -82,7 +82,7 @@ pub mod native {
     }
 }
 
-/// Executes on the current host, including when called by the SSH server.
+/// Executes on the current host.
 #[derive(Clone, Copy, Default)]
 pub struct LocalFilesystem;
 

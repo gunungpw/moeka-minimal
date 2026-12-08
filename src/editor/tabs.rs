@@ -534,12 +534,8 @@ impl EditorView {
             self.open_path_in_permanent_tab_with_view(path.clone(), true, Some(view), cx);
             return;
         }
-        let closed_id = closed_tab.id.clone();
         let reopened_id = self.next_tab_identity();
-        let tab = Self::tab_for_reopen(reopened_id.clone(), closed_tab);
-        if let Some(document) = self.remote_documents.remove(&closed_id) {
-            self.remote_documents.insert(reopened_id, document);
-        }
+        let tab = Self::tab_for_reopen(reopened_id, closed_tab);
         self.tabs.push(tab);
         let index = self.tabs.len() - 1;
         self.activate_tab_by_index(index, cx);
@@ -552,9 +548,6 @@ impl EditorView {
             heading_title_cache: Default::default(),
             kind: TabKind::Editor,
             path: closed_tab.path,
-            is_remote: closed_tab.is_remote,
-            remote_binding_lost: closed_tab.remote_binding_lost,
-            remote: closed_tab.remote,
             file_kind: closed_tab.file_kind,
             editor_left_aligned: closed_tab.editor_left_aligned,
             reading_mode: closed_tab.reading_mode && !closed_tab.source_mode,
@@ -720,9 +713,6 @@ impl EditorView {
             heading_title_cache: Default::default(),
             kind: TabKind::Editor,
             path: Some(path.to_path_buf()),
-            is_remote: false,
-            remote_binding_lost: false,
-            remote: None,
             file_kind: Some(file_kind),
             editor_left_aligned: initial_left_aligned,
             reading_mode: false,
@@ -1035,26 +1025,6 @@ impl EditorView {
             self.reset_table_handles();
             self.cancel_line_drag(cx);
             self.stash_active_tab_generated_preview_cache();
-            if self.tabs[index].is_remote
-                || self
-                    .active_tab_id
-                    .as_ref()
-                    .is_some_and(|id| self.tabs.iter().any(|tab| &tab.id == id && tab.is_remote))
-            {
-                let local_image_keys = self
-                    .all_tabs()
-                    .filter(|tab| {
-                        !tab.is_remote && tab.file_kind.as_ref().is_some_and(FileKind::is_image)
-                    })
-                    .filter_map(|tab| tab.path.as_ref())
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect::<HashSet<_>>();
-                for key in self.image_cache.keys().cloned().collect::<Vec<_>>() {
-                    if !local_image_keys.contains(&key) {
-                        self.retire_image_cache_entry(&key);
-                    }
-                }
-            }
             self.table_boundary_caret = None;
         }
         self.invalidate_active_file_panel_caches();
@@ -1099,16 +1069,6 @@ impl EditorView {
                 && let Some(path) = tab_path.as_ref()
             {
                 self.queue_image_load(path.to_string_lossy().into_owned(), cx);
-            }
-            if tab_file_kind.as_ref().is_some_and(FileKind::is_image)
-                && self.tabs[index].is_remote
-                && !self.tabs[index].remote_binding_lost
-                && let Some(resource) = self.tabs[index]
-                    .remote
-                    .as_ref()
-                    .and_then(|state| state.resource.clone())
-            {
-                self.queue_remote_tab_image(resource, cx);
             }
             self.clamp_scroll();
             self.pause_blinking(cx);
@@ -1497,17 +1457,10 @@ impl EditorView {
     }
 
     pub(crate) fn create_scratch_tab(&mut self, cx: &mut Context<Self>) {
-        self.create_scratch_tab_impl(
-            self.remote_session_active() && self.remote_workspace.is_some(),
-            cx,
-        );
+        self.create_scratch_tab_impl(cx);
     }
 
-    pub(super) fn create_remote_scratch_tab(&mut self, cx: &mut Context<Self>) {
-        self.create_scratch_tab_impl(true, cx);
-    }
-
-    fn create_scratch_tab_impl(&mut self, remote: bool, cx: &mut Context<Self>) {
+    fn create_scratch_tab_impl(&mut self, cx: &mut Context<Self>) {
         self.persist_active_tab_state();
         let title = self.next_untitled_title();
         let tab_id = self.next_tab_identity();
@@ -1517,25 +1470,6 @@ impl EditorView {
             heading_title_cache: Default::default(),
             kind: TabKind::Editor,
             path: None,
-            is_remote: remote,
-            remote_binding_lost: false,
-            remote: if remote {
-                self.remote_workspace
-                    .as_ref()
-                    .map(|workspace| config_store::RemoteTabState {
-                        peer_scope: workspace.peer_scope,
-                        destination: workspace.destination.clone(),
-                        config_file: workspace.config_file.clone(),
-                        root: workspace.root.clone(),
-                        resource: None,
-                        revision: None,
-                        save_uncertain: false,
-                        pending_resource: None,
-                        line_ending_crlf: false,
-                    })
-            } else {
-                None
-            },
             file_kind: Some(FileKind::Markdown),
             editor_left_aligned: self.app_settings.default_left_align,
             reading_mode: false,
@@ -1643,9 +1577,6 @@ impl EditorView {
             heading_title_cache: Default::default(),
             kind: TabKind::Settings,
             path: None,
-            is_remote: false,
-            remote_binding_lost: false,
-            remote: None,
             file_kind: None,
             editor_left_aligned: false,
             reading_mode: false,
@@ -2434,59 +2365,6 @@ impl EditorView {
         div().into_any_element()
     }
 
-    fn render_update_ready_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ts = &self.styles.tab_bar;
-        let button_height = (self.tab_bar_height()
-            - self.scaled(ts.tab_update_button_height_inset_px))
-        .max(self.scaled(ts.tab_update_button_min_height_px));
-        let icon_size = self.scaled(ts.tab_update_button_icon_size_px);
-        let padding_x = self.scaled(ts.tab_update_button_padding_x_px);
-        let gap = self.scaled(ts.tab_update_button_gap_px);
-        let text_color = ts.tab_update_button_text_color;
-        let hover_text_color = ts.tab_update_button_hover_text_color;
-        let icon_color = ts.tab_update_button_icon_color;
-        let opacity = ts.tab_update_button_opacity;
-        let hover_opacity = ts.tab_update_button_hover_opacity;
-
-        crate::ui::typography::label(
-            crate::style::TextStyle::new(
-                f32::from(px(self.scaled(ts.tab_update_button_font_size_px))),
-                text_color,
-            ),
-            1.0,
-        )
-        .id("tab-bar-update-ready")
-        .h(px(button_height))
-        .px(px(padding_x))
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(gap))
-        .rounded(px(self.scaled(ts.tab_update_button_radius_px)))
-        .opacity(opacity)
-        .cursor(CursorStyle::Arrow)
-        .hover(move |style| style.opacity(hover_opacity).text_color(hover_text_color))
-        .child(crate::ui::decoration::icon(
-            crate::style::IconStyle::new(f32::from(px(icon_size)), icon_color),
-            SITE_SVG_PATH,
-        ))
-        .child(
-            self.prepared_update()
-                .map(|update| {
-                    crate::i18n::update_available_label(self.ui_language, Some(&update.version))
-                })
-                .unwrap_or_else(|| crate::i18n::update_available_label(self.ui_language, None)),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.show_prepared_update_dialog(cx);
-            }),
-        )
-        .into_any_element()
-    }
-
     pub(crate) fn render_tab_bar_toggle_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let ts = &self.styles.tab_bar;
         let inner_height = (self.tab_bar_height() - ts.tab_bar_border_width_px).max(0.0);
@@ -2502,9 +2380,6 @@ impl EditorView {
             .items_center()
             .gap(px(0.0))
             .pr(px(self.scaled(ts.tab_item_padding_right_px)))
-            .when(self.prepared_update().is_some(), |this| {
-                this.child(self.render_update_ready_button(cx))
-            })
             .when(
                 self.app_settings.simple_mode && self.active_tab_supports_text_buffer(),
                 |this| {
@@ -3206,9 +3081,6 @@ mod tests {
             heading_title_cache: Default::default(),
             kind: TabKind::Editor,
             path,
-            is_remote: false,
-            remote_binding_lost: false,
-            remote: None,
             file_kind: None,
             editor_left_aligned: false,
             reading_mode: false,

@@ -63,7 +63,6 @@ pub(crate) const OUTLINE_TOGGLE_MINI_SVG_PATH: &str = "assets/icons/editor/outli
 pub(crate) const MINIMAP_TOGGLE_SVG_PATH: &str = "assets/icons/editor/minimap.svg";
 pub(crate) const INFO_PANEL_SVG_PATH: &str = "assets/icons/workspace/info.svg";
 pub(crate) const HISTORY_SVG_PATH: &str = "assets/icons/workspace/history.svg";
-pub(crate) const SYNC_SVG_PATH: &str = "assets/icons/workspace/sync.svg";
 pub(crate) const SHARE_SVG_PATH: &str = "assets/icons/workspace/share.svg";
 pub(crate) const FILE_INFO_SECTION_INFO_SVG_PATH: &str = "assets/icons/file/info.svg";
 pub(crate) const FILE_INFO_SECTION_EXPORT_SVG_PATH: &str = "assets/icons/file/export.svg";

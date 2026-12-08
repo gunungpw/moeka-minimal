@@ -557,13 +557,10 @@ impl EditorView {
 
         let ss = &self.styles.sidebar;
         let is_selected = self.file_tree_resource_selected(&resource);
-        let is_focused = local_path.as_ref().map_or_else(
-            || self.file_tree_resource_focused(&resource),
-            |path| {
-                self.focused_sidebar_path.as_ref() == Some(path)
-                    && self.focused_starred_path.as_ref() == Some(path)
-            },
-        );
+        let is_focused = local_path.as_ref().is_some_and(|path| {
+            self.focused_sidebar_path.as_ref() == Some(path)
+                && self.focused_starred_path.as_ref() == Some(path)
+        });
         let icon_color = if is_selected {
             ss.sidebar_item_selected_icon_color
         } else {
@@ -589,7 +586,7 @@ impl EditorView {
         let click_path = resource.clone();
         let context_menu_path = resource.clone();
         let row_id = local_path.as_ref().map_or_else(
-            || format!("remote-star-{}", super::remote::resource_key(&resource)),
+            || "sidebar-starred".to_string(),
             |path| format!("sidebar-starred-{}", path.display()),
         );
         let label_id = format!("{row_id}-label");
@@ -725,19 +722,6 @@ impl EditorView {
                                     this.open_path_in_preview_tab(click_path.clone(), false, cx);
                                 }
                             }
-                        } else {
-                            if !this.focus_remote_workspace_for_resource(&click_path, cx) {
-                                this.notify_error(
-                                    crate::i18n::remote_text(this.ui_language, "not_connected"),
-                                    cx,
-                                );
-                                return;
-                            }
-                            this.select_starred_resource(&click_path, mods.shift, secondary);
-                            if !has_modifier {
-                                this.activate_resource_workspace(&click_path, cx);
-                                this.open_remote_file(click_path.clone(), cx);
-                            }
                         }
                         window.prevent_default();
                         cx.notify();
@@ -754,18 +738,6 @@ impl EditorView {
                             }
                             this.focused_sidebar_path = Some(path.clone());
                             this.open_starred_sidebar_context_menu(path, event.position, cx);
-                        } else {
-                            this.focus_remote_workspace_for_resource(&context_menu_path, cx);
-                            if !this.file_tree_resource_selected(&context_menu_path) {
-                                this.select_starred_resource(&context_menu_path, false, false);
-                            }
-                            this.open_file_tree_resource_context_menu(
-                                context_menu_path.clone(),
-                                false,
-                                event,
-                                window,
-                                cx,
-                            );
                         }
                     }),
                 ),
@@ -800,11 +772,7 @@ impl EditorView {
         };
         let current_name = editor.read(cx).text().to_string();
         let indicator_name = if !is_dir
-            && (matches!(self.sidebar_edit, Some(SidebarEditMode::CreateFile { .. }))
-                || matches!(
-                    &self.remote_sidebar_edit,
-                    Some(super::remote::RemoteSidebarEditMode::CreateFile { .. })
-                ))
+            && matches!(self.sidebar_edit, Some(SidebarEditMode::CreateFile { .. }))
             && !file_kind_has_indicator_for_name(current_name.trim())
         {
             "untitled.md"
@@ -1160,19 +1128,6 @@ impl EditorView {
                     this.copy_external_paths_into_dir(&paths, drop_path.clone(), cx);
                 })
             })
-            .drag_over::<DraggedResources>(move |style, _, _, _| style.bg(drag_over_bg))
-            .on_drop({
-                let drop_path = item_drop_target.clone();
-                cx.listener(move |this, dragged: &DraggedResources, window, cx| {
-                    let copy = window.modifiers().alt;
-                    this.drop_resources_into(
-                        dragged.resources.clone(),
-                        moeka_fs::path::ResourcePath::local(&drop_path),
-                        copy,
-                        cx,
-                    );
-                })
-            })
             .on_drag_move(cx.listener({
                 let path = path.clone();
                 let drop_path = item_drop_target.clone();
@@ -1235,29 +1190,6 @@ impl EditorView {
                     }
                 }
             }))
-            .on_drag_move(cx.listener({
-                let path = path.clone();
-                let drop_path = item_drop_target.clone();
-                move |this, event: &DragMoveEvent<DraggedResources>, _, cx| {
-                    if !event.bounds.contains(&event.event.position) {
-                        return;
-                    }
-
-                    cx.stop_propagation();
-                    this.sidebar_drag_child_hover_position =
-                        Some(Self::sidebar_drag_position_key(event.event.position));
-                    this.update_sidebar_drag_autoscroll(event.event.position, cx);
-                    this.update_sidebar_drag_expand_hover_dir(is_dir.then(|| path.clone()), cx);
-
-                    let target = moeka_fs::path::ResourcePath::local(&drop_path);
-                    let valid_move = event
-                        .drag(cx)
-                        .resources
-                        .iter()
-                        .all(|source| !super::file_tree::resource_is_within(&target, source));
-                    this.update_sidebar_drag_target(valid_move.then(|| drop_path.clone()), cx);
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -1275,9 +1207,6 @@ impl EditorView {
     }
 
     pub(crate) fn render_sidebar(&mut self, refresh: bool, cx: &mut Context<Self>) -> AnyElement {
-        if self.remote_session_active() {
-            return self.render_remote_sidebar(refresh, cx);
-        }
         if !cx.has_active_drag() {
             self.workspace_drop_target = None;
             self.workspace_drag_scroll = None;

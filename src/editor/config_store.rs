@@ -1,4 +1,4 @@
-use moeka_fs::{backend::Revision, local::native as fs, path::ResourcePath};
+use moeka_fs::local::native as fs;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -114,11 +114,6 @@ pub(crate) struct SessionsFile {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub(crate) struct WorkspaceConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh: Option<SshRestore>,
-    /// Further SSH workspaces besides `ssh`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ssh_more: Vec<SshRestore>,
     #[serde(default)]
     pub roots: Vec<PathBuf>,
     #[serde(default)]
@@ -129,17 +124,6 @@ pub(crate) struct WorkspaceConfig {
     /// can reopen folders the user granted access to in an earlier launch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bookmarks: BTreeMap<PathBuf, String>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) enum SshRestore {
-    Disconnected,
-    Connected {
-        destination: String,
-        config_file: Option<PathBuf>,
-        root: ResourcePath,
-        active: bool,
-    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
@@ -188,10 +172,6 @@ pub(crate) struct TabSessionRecord {
     #[serde(default)]
     pub path: Option<PathBuf>,
     #[serde(default)]
-    pub is_remote: bool,
-    #[serde(default)]
-    pub remote: Option<RemoteTabState>,
-    #[serde(default)]
     pub file_kind: Option<String>,
     #[serde(default)]
     pub is_preview: bool,
@@ -203,26 +183,6 @@ pub(crate) struct TabSessionRecord {
     pub recovery: TabRecoveryState,
     #[serde(default)]
     pub history: TabHistoryIndex,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct RemoteTabState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub peer_scope: Option<[u8; 32]>,
-    pub destination: String,
-    #[serde(default)]
-    pub config_file: Option<PathBuf>,
-    pub root: ResourcePath,
-    #[serde(default)]
-    pub resource: Option<ResourcePath>,
-    #[serde(default)]
-    pub revision: Option<Revision>,
-    #[serde(default)]
-    pub save_uncertain: bool,
-    #[serde(default)]
-    pub pending_resource: Option<ResourcePath>,
-    #[serde(default)]
-    pub line_ending_crlf: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
@@ -269,8 +229,6 @@ pub(crate) fn default_source_word_wrap() -> bool {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub(crate) struct TabRecoveryState {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub clean_remote_snapshot: bool,
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]
@@ -553,7 +511,6 @@ mod tests {
             file_list_display_mode: "title".to_string(),
             date_time_format: "%Y-%m-%d %H:%M".to_string(),
             starred_files: Vec::new(),
-            starred_resources: Vec::new(),
             workspace_stars: Vec::new(),
             keybindings: std::collections::BTreeMap::new(),
         }
@@ -662,8 +619,6 @@ mod tests {
                 roots: vec![PathBuf::from("/tmp/project")],
                 active_root: Some(PathBuf::from("/tmp/project")),
                 bookmarks: BTreeMap::from([(PathBuf::from("/tmp/project"), "Ym9va".to_string())]),
-                ssh: None,
-                ssh_more: Vec::new(),
                 order: vec![crate::editor::workspace_strip::WorkspaceKey::Local(
                     PathBuf::from("/tmp/project"),
                 )],
@@ -675,40 +630,6 @@ mod tests {
         let loaded = load_yaml_file::<SessionsFile>(&path).unwrap();
 
         assert_eq!(loaded, sessions);
-    }
-
-    #[test]
-    fn several_ssh_workspaces_on_one_host_roundtrip_and_old_files_still_load() {
-        let workspace = |root: &str, active| SshRestore::Connected {
-            destination: "dev".into(),
-            config_file: None,
-            root: ResourcePath {
-                filesystem: moeka_fs::path::FilesystemId::Ssh([7; 32]),
-                path: moeka_fs::path::NativePath::unix_absolute(root).unwrap(),
-            },
-            active,
-        };
-        let config = WorkspaceConfig {
-            ssh: Some(workspace("/work/a", true)),
-            ssh_more: vec![workspace("/work/b", false)],
-            ..WorkspaceConfig::default()
-        };
-        let text = serde_yaml::to_string(&config).unwrap();
-        assert_eq!(
-            serde_yaml::from_str::<WorkspaceConfig>(&text).unwrap(),
-            config
-        );
-
-        let mut single = config.clone();
-        single.ssh_more.clear();
-        let text = serde_yaml::to_string(&single).unwrap();
-        assert!(!text.contains("ssh_more"));
-        assert!(
-            serde_yaml::from_str::<WorkspaceConfig>(&text)
-                .unwrap()
-                .ssh_more
-                .is_empty()
-        );
     }
 
     #[test]
@@ -884,8 +805,6 @@ mod tests {
                 kind: "editor".to_string(),
                 title: "note.md".to_string(),
                 path: Some(source_path.clone()),
-                is_remote: false,
-                remote: None,
                 file_kind: Some("markdown".to_string()),
                 is_preview: false,
                 is_pinned: true,
@@ -902,7 +821,6 @@ mod tests {
                 },
                 recovery: TabRecoveryState {
                     text: Some("unsaved draft".to_string()),
-                    clean_remote_snapshot: false,
                     source_path: Some(source_path),
                     source_content_hash: Some("abc123".to_string()),
                 },

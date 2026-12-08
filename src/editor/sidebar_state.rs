@@ -221,22 +221,6 @@ impl EditorView {
         self.visible_starred_sidebar_files()
             .iter()
             .map(|path| moeka_fs::path::ResourcePath::local(path))
-            .chain(
-                self.app_settings
-                    .stars_for(&self.active_starred_workspace_key())
-                    .into_iter()
-                    .flat_map(|stars| &stars.resources)
-                    .filter(|resource| {
-                        matches!(resource.filesystem, moeka_fs::path::FilesystemId::Ssh(_))
-                            && (!self.sidebar_filter_active()
-                                || resource.path.file_name().is_some_and(|name| {
-                                    !self
-                                        .sidebar_filter_match_ranges(&name.to_string())
-                                        .is_empty()
-                                }))
-                    })
-                    .cloned(),
-            )
             .collect()
     }
 
@@ -415,7 +399,6 @@ impl EditorView {
 
     pub(super) fn clear_sidebar_drag_hover(&mut self, cx: &mut Context<Self>) {
         self.update_sidebar_drag_expand_hover_dir(None, cx);
-        self.update_remote_drag_expand_hover_dir(None, cx);
         self.update_sidebar_drag_target(None, cx);
     }
 
@@ -579,23 +562,6 @@ impl EditorView {
         self.clear_sidebar_drag_hover(cx);
         if self.collapse_sidebar_drag_auto_expanded_dirs() {
             self.invalidate_sidebar_items_cache();
-            cx.notify();
-        }
-        let auto_expanded = std::mem::take(&mut self.remote_drag_auto_expanded_dirs);
-        let mut collapsed_remote = false;
-        for path in auto_expanded {
-            if self.sidebar_filter_active() {
-                collapsed_remote |= self.remote_sidebar_filter_collapsed.insert(path);
-            } else {
-                if let Some(workspace) = self.remote_workspace.as_mut() {
-                    collapsed_remote |= workspace.expanded.remove(&path);
-                }
-                for workspace in &mut self.parked_remote_workspaces {
-                    collapsed_remote |= workspace.expanded.remove(&path);
-                }
-            }
-        }
-        if collapsed_remote {
             cx.notify();
         }
     }

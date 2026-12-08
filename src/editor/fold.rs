@@ -2285,14 +2285,7 @@ impl EditorView {
                         if document.is_current(editor)
                             && editor.buffer.line_content(line) == original
                         {
-                            if editor
-                                .active_tab_index()
-                                .is_some_and(|index| editor.tabs[index].is_remote)
-                            {
-                                editor.replace_remote_image_for_line(line, original, path, cx);
-                            } else {
-                                editor.replace_image_url_on_line(line, &path, cx);
-                            }
+                            editor.replace_image_url_on_line(line, &path, cx);
                         }
                     });
                 })

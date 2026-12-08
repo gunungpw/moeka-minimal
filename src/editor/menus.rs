@@ -90,12 +90,9 @@ mod filesystem_free_menu_tests {
 
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
-    fn tab_resource_menu_order_and_copy_are_shared_for_local_and_ssh(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn tab_resource_menu_orders_reveal_and_copy_path_actions(cx: &mut gpui::TestAppContext) {
         use super::*;
         use gpui::{AppContext, Render, Subscription};
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
         struct Harness(gpui::Entity<EditorView>, Subscription);
         impl Render for Harness {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -117,80 +114,52 @@ mod filesystem_free_menu_tests {
         });
         let directory = tempfile::tempdir().unwrap();
         let local = directory.path().join("note.md");
-        let remote_root = ResourcePath {
-            filesystem: FilesystemId::Ssh([7; 32]),
-            path: NativePath::unix_absolute("/workspace").unwrap(),
-        };
-        let remote_path = remote_root.join_child("note.md").unwrap();
-        for remote in [false, true] {
-            let (_, cx) = cx.add_window_view(|_, cx| {
-                Harness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
-            });
-            cx.update(|_, cx| {
-                editor.update(cx, |editor, cx| {
-                    let tab = &mut editor.tabs[0];
-                    tab.path = (!remote).then(|| local.clone());
-                    tab.is_remote = remote;
-                    tab.remote = remote.then(|| config_store::RemoteTabState {
-                        peer_scope: None,
-                        destination: "example.invalid".into(),
-                        config_file: None,
-                        root: remote_root.clone(),
-                        resource: Some(remote_path.clone()),
-                        revision: None,
-                        save_uncertain: false,
-                        pending_resource: None,
-                        line_ending_crlf: false,
-                    });
-                    let id = tab.id.clone();
-                    editor.open_context_menu(
-                        ContextMenu {
-                            position: gpui::point(px(0.0), px(0.0)),
-                            kind: ContextMenuKind::Tab { tab_id: id },
-                        },
-                        false,
-                        cx,
-                    );
-                })
-            });
-            cx.run_until_parked();
-            let labels = [
-                crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::RevealInFileTree),
-                crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::CopyRelativePath),
-                crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::CopyPath),
-            ];
-            let bounds = labels.map(|label| {
-                cx.debug_bounds(Box::leak(format!("menu-item-{label}").into_boxed_str()))
-                    .expect(label)
-            });
-            for pair in bounds.windows(2) {
-                assert!(pair[0].top() < pair[1].top());
-            }
-            let reveal = Box::leak(
-                format!(
-                    "menu-item-{}",
-                    crate::i18n::translate(
-                        UiLanguage::English,
-                        crate::i18n::TextKey::RevealInFinder
-                    )
-                )
-                .into_boxed_str(),
-            );
-            assert_eq!(cx.debug_bounds(reveal).is_some(), !remote);
-            cx.simulate_click(bounds[2].center(), Default::default());
-            cx.update(|_, cx| {
-                assert_eq!(
-                    cx.read_from_clipboard().unwrap().text().unwrap(),
-                    if remote {
-                        "/workspace/note.md".into()
-                    } else {
-                        local.display().to_string()
-                    }
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            Harness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
+        });
+        cx.update(|_, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.tabs[0].path = Some(local.clone());
+                let id = editor.tabs[0].id.clone();
+                editor.open_context_menu(
+                    ContextMenu {
+                        position: gpui::point(px(0.0), px(0.0)),
+                        kind: ContextMenuKind::Tab { tab_id: id },
+                    },
+                    false,
+                    cx,
                 );
-            });
+            })
+        });
+        cx.run_until_parked();
+        let labels = [
+            crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::RevealInFileTree),
+            crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::CopyRelativePath),
+            crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::CopyPath),
+        ];
+        let bounds = labels.map(|label| {
+            cx.debug_bounds(Box::leak(format!("menu-item-{label}").into_boxed_str()))
+                .expect(label)
+        });
+        for pair in bounds.windows(2) {
+            assert!(pair[0].top() < pair[1].top());
         }
+        let reveal = Box::leak(
+            format!(
+                "menu-item-{}",
+                crate::i18n::translate(UiLanguage::English, crate::i18n::TextKey::RevealInFinder)
+            )
+            .into_boxed_str(),
+        );
+        assert!(cx.debug_bounds(reveal).is_some());
+        cx.simulate_click(bounds[2].center(), Default::default());
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().unwrap(),
+                local.display().to_string()
+            );
+        });
     }
-
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
     fn export_submenu_has_eight_rows_and_reserves_their_height(cx: &mut gpui::TestAppContext) {
@@ -1501,13 +1470,6 @@ impl EditorView {
     }
 
     pub(super) fn copy_active_image_to_clipboard(&mut self, cx: &mut Context<Self>) {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            self.copy_remote_image(None, cx);
-            return;
-        }
         let Some(path) = self.current_file_path.clone() else {
             self.context_menu = None;
             cx.notify();
@@ -1588,12 +1550,6 @@ impl EditorView {
     }
 
     fn current_markdown_image_path(&self) -> Option<PathBuf> {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            return None;
-        }
         let raw_path = self.current_markdown_image_source()?;
         if helpers::is_remote_image_url(raw_path) {
             return None;
@@ -1613,14 +1569,6 @@ impl EditorView {
     }
 
     fn copy_markdown_image_to_clipboard(&mut self, source: String, cx: &mut Context<Self>) {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-            && !helpers::is_remote_image_url(&source)
-        {
-            self.copy_remote_image(Some(source), cx);
-            return;
-        }
         if !helpers::is_remote_image_url(&source) {
             self.copy_local_image_source_to_clipboard(source, cx);
             return;
@@ -1852,43 +1800,6 @@ impl EditorView {
         let Some(source) = self.current_markdown_image_source().map(str::to_string) else {
             return;
         };
-        let remote_source = if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-            && !helpers::is_remote_image_url(&source)
-        {
-            let tab = &self.tabs[self.active_tab_index().expect("active remote tab")];
-            let Some(workspace) = self.remote_workspace.as_ref() else {
-                self.notify_error(
-                    crate::i18n::remote_text(self.ui_language, "not_connected"),
-                    cx,
-                );
-                return;
-            };
-            let Some(resource) = tab
-                .remote
-                .as_ref()
-                .and_then(|state| state.resource.clone())
-                .filter(|resource| {
-                    !tab.remote_binding_lost
-                        && resource.filesystem == *workspace.filesystem.identity()
-                })
-            else {
-                self.notify_error(
-                    crate::i18n::remote_text(self.ui_language, "remote_binding_lost"),
-                    cx,
-                );
-                return;
-            };
-            Some((
-                workspace.filesystem.clone(),
-                resource,
-                workspace.root.clone(),
-                self.remote_generation,
-            ))
-        } else {
-            None
-        };
         let file = self.current_file_path.clone();
         let root = self.sidebar_root.clone();
         let workspaces = self.workspaces.clone();
@@ -1926,37 +1837,15 @@ impl EditorView {
             let Some(destination) = destination else {
                 return;
             };
-            if let Some((_, resource, _, generation)) = remote_source.as_ref()
-                && !this
-                    .update(cx, |editor, _| {
-                        editor.remote_generation == *generation
-                            && editor.remote_workspace.as_ref().is_some_and(|workspace| {
-                                workspace.filesystem.identity() == &resource.filesystem
-                            })
-                    })
-                    .unwrap_or(false)
-            {
-                return;
-            }
             let path = destination.clone();
             let result =
                 crate::platform::fs_task::run_anyhow("save image as", destination, move || {
-                    let bytes = if let Some((filesystem, resource, root, _)) = remote_source {
-                        super::remote::read_remote_relative_file(
-                            &filesystem,
-                            &resource,
-                            &root,
-                            &source,
-                            64 * 1024 * 1024,
-                        )?
-                    } else {
-                        navigation_io::read_document_image_bytes(
-                            &source,
-                            file.as_deref(),
-                            &root,
-                            &workspaces,
-                        )?
-                    };
+                    let bytes = navigation_io::read_document_image_bytes(
+                        &source,
+                        file.as_deref(),
+                        &root,
+                        &workspaces,
+                    )?;
                     file_ops::atomic_write(&path, &bytes)?;
                     Ok(())
                 })
@@ -2078,12 +1967,6 @@ impl EditorView {
     }
 
     pub(crate) fn wiki_link_result_count(&self) -> usize {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            return self.remote_wiki_link_results.len();
-        }
         if self.wiki_link_query.trim().is_empty() {
             self.wiki_link_recent_results.len()
         } else {
@@ -2220,45 +2103,20 @@ impl EditorView {
 
         vec![line_format_action(&decoration.block_type)]
     }
-    pub(super) fn open_remote_create_menu(
-        &mut self,
-        parent: moeka_fs::path::ResourcePath,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_context_menu(
-            ContextMenu {
-                position,
-                kind: ContextMenuKind::RemoteCreate {
-                    parent,
-                    generation: self.remote_generation,
-                },
-            },
-            true,
-            cx,
-        );
-    }
-
     fn render_file_tree_resource_context_menu(
         &self,
         resource: moeka_fs::path::ResourcePath,
         is_dir: bool,
         is_root: bool,
-        generation: u64,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         use super::file_tree::ResourceMenuAction as Action;
-        let remote = resource.filesystem != moeka_fs::path::FilesystemId::Local;
         let is_root = is_root
             || is_dir
-                && (self
+                && self
                     .workspaces
                     .iter()
-                    .any(|root| moeka_fs::path::ResourcePath::local(root) == resource)
-                    || self
-                        .remote_workspace
-                        .as_ref()
-                        .is_some_and(|workspace| workspace.root == resource));
+                    .any(|root| moeka_fs::path::ResourcePath::local(root) == resource);
         let paths = self.resource_menu_paths(&resource, is_root);
         let count = paths.len();
         let star_paths = paths
@@ -2274,87 +2132,73 @@ impl EditorView {
             .path
             .file_name()
             .is_some_and(|name| is_markdown_file(Path::new(&name.to_string())));
-        super::file_tree::resource_menu_actions(
-            is_root,
-            is_dir,
-            markdown,
-            count,
-            paste_count > 0,
-            remote,
-            self.resource_connection_available(&resource),
-        )
-        .into_iter()
-        .map(|action| {
-            if action == Action::Separator {
-                return self.render_context_menu_separator();
-            }
-            if action == Action::Export {
-                return self.render_format_submenu_trigger_item(
-                    self.t(crate::i18n::TextKey::Export),
-                    None,
-                    ContextMenuKind::Export {
-                        source: ExportMenuSource::Resource(resource.clone()),
-                    },
-                    cx,
-                );
-            }
-            let key = match action {
-                Action::NewFile => crate::i18n::TextKey::NewFile,
-                Action::NewDirectory => crate::i18n::TextKey::MenuNewFolder,
-                Action::Star => {
-                    if starred {
-                        crate::i18n::TextKey::Unstar
-                    } else {
-                        crate::i18n::TextKey::Star
+        super::file_tree::resource_menu_actions(is_root, is_dir, markdown, count, paste_count > 0)
+            .into_iter()
+            .map(|action| {
+                if action == Action::Separator {
+                    return self.render_context_menu_separator();
+                }
+                if action == Action::Export {
+                    return self.render_format_submenu_trigger_item(
+                        self.t(crate::i18n::TextKey::Export),
+                        None,
+                        ContextMenuKind::Export {
+                            source: ExportMenuSource::Resource(resource.clone()),
+                        },
+                        cx,
+                    );
+                }
+                let key = match action {
+                    Action::NewFile => crate::i18n::TextKey::NewFile,
+                    Action::NewDirectory => crate::i18n::TextKey::MenuNewFolder,
+                    Action::Star => {
+                        if starred {
+                            crate::i18n::TextKey::Unstar
+                        } else {
+                            crate::i18n::TextKey::Star
+                        }
                     }
-                }
-                Action::Rename => crate::i18n::TextKey::Rename,
-                Action::Delete => crate::i18n::TextKey::Delete,
-                Action::Cut => crate::i18n::TextKey::Cut,
-                Action::Copy => crate::i18n::TextKey::Copy,
-                Action::Paste => crate::i18n::TextKey::Paste,
-                Action::CopyPath => crate::i18n::TextKey::CopyPath,
-                Action::CopyRelativePath => crate::i18n::TextKey::CopyRelativePath,
-                Action::Collapse => crate::i18n::TextKey::CollapseAllDirectories,
-                Action::Expand => crate::i18n::TextKey::ExpandAllDirectories,
-                Action::Reveal => crate::i18n::TextKey::RevealInFinder,
-                Action::CloseWorkspace => crate::i18n::TextKey::CloseFolder,
-                _ => crate::i18n::TextKey::NewFile,
-            };
-            let label = match action {
-                Action::Search => {
-                    crate::i18n::sidebar_action_label(self.ui_language, "search").to_string()
-                }
-                Action::Refresh => crate::i18n::remote_text(self.ui_language, "refresh"),
-                Action::Disconnect => crate::i18n::remote_text(self.ui_language, "disconnect"),
-                Action::Delete if count > 1 => {
-                    crate::i18n::delete_items_label(self.ui_language, count)
-                }
-                Action::Star => self.sidebar_counted_label(self.t(key), star_paths.len()),
-                Action::Cut | Action::Copy => self.sidebar_counted_label(self.t(key), count),
-                Action::Paste => self.sidebar_counted_label(self.t(key), paste_count),
-                _ => self.t(key).to_string(),
-            };
-            let resource = resource.clone();
-            let paths = if action == Action::Star {
-                star_paths.clone()
-            } else {
-                paths.clone()
-            };
-            self.render_context_menu_item(
-                &label,
-                matches!(action, Action::Delete | Action::Disconnect),
-                cx,
-                move |this, window, cx| {
-                    if this.validate_resource_menu(&resource, generation, cx) {
+                    Action::Rename => crate::i18n::TextKey::Rename,
+                    Action::Delete => crate::i18n::TextKey::Delete,
+                    Action::Cut => crate::i18n::TextKey::Cut,
+                    Action::Copy => crate::i18n::TextKey::Copy,
+                    Action::Paste => crate::i18n::TextKey::Paste,
+                    Action::CopyPath => crate::i18n::TextKey::CopyPath,
+                    Action::CopyRelativePath => crate::i18n::TextKey::CopyRelativePath,
+                    Action::Collapse => crate::i18n::TextKey::CollapseAllDirectories,
+                    Action::Expand => crate::i18n::TextKey::ExpandAllDirectories,
+                    Action::Reveal => crate::i18n::TextKey::RevealInFinder,
+                    Action::CloseWorkspace => crate::i18n::TextKey::CloseFolder,
+                    _ => crate::i18n::TextKey::NewFile,
+                };
+                let label = match action {
+                    Action::Search => {
+                        crate::i18n::sidebar_action_label(self.ui_language, "search").to_string()
+                    }
+                    Action::Delete if count > 1 => {
+                        crate::i18n::delete_items_label(self.ui_language, count)
+                    }
+                    Action::Star => self.sidebar_counted_label(self.t(key), star_paths.len()),
+                    Action::Cut | Action::Copy => self.sidebar_counted_label(self.t(key), count),
+                    Action::Paste => self.sidebar_counted_label(self.t(key), paste_count),
+                    _ => self.t(key).to_string(),
+                };
+                let resource = resource.clone();
+                let paths = if action == Action::Star {
+                    star_paths.clone()
+                } else {
+                    paths.clone()
+                };
+                self.render_context_menu_item(&label, action == Action::Delete, cx, {
+                    let resource = resource.clone();
+                    move |this, window, cx| {
                         this.perform_resource_menu_action(
                             action, &resource, &paths, is_dir, window, cx,
                         );
                     }
-                },
-            )
-        })
-        .collect()
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn open_format_context_menu(
@@ -2736,13 +2580,6 @@ impl EditorView {
     }
 
     pub(crate) fn run_wiki_link_recent_search(&mut self, cx: &mut Context<Self>) {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            self.search_remote_wiki_links(cx);
-            return;
-        }
         self.wiki_link_recent_task = None;
         self.wiki_link_search_task = None;
         self.wiki_link_search_results.clear();
@@ -2788,13 +2625,6 @@ impl EditorView {
     }
 
     pub(crate) fn run_wiki_link_search(&mut self, cx: &mut Context<Self>) {
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            self.search_remote_wiki_links(cx);
-            return;
-        }
         // Keep the previous query's results visible while the new search runs;
         // replacing `wiki_link_search_task` cancels the stale task, so results
         // can only be written by the latest query. This avoids the per-keystroke
@@ -2915,42 +2745,6 @@ impl EditorView {
             self.close_context_menu(cx);
             return;
         };
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            let source = self.active_tab_index().and_then(|index| {
-                let tab = &self.tabs[index];
-                let workspace = self.remote_workspace.as_ref()?;
-                let source = super::remote::remote_link_source(
-                    tab.remote.as_ref()?,
-                    tab.remote_binding_lost,
-                    &workspace.destination,
-                    &workspace.root,
-                )?;
-                (source.filesystem == *workspace.filesystem.identity()).then_some(source)
-            });
-            let target = source.as_ref().and_then(|source| {
-                self.remote_wiki_link_results
-                    .get(self.menu_selected_index)
-                    .and_then(|target| super::remote::remote_relative_link(source, target))
-            });
-            let Some(target) = target else {
-                self.notify_error(
-                    crate::i18n::remote_text(self.ui_language, "remote_binding_lost"),
-                    cx,
-                );
-                return;
-            };
-            self.checkpoint();
-            self.buffer.replace(start + 2..query_end, &target);
-            self.cursor.move_to(start + 2 + target.len(), &self.buffer);
-            self.reparse();
-            self.close_context_menu(cx);
-            self.scroll_to_cursor();
-            self.pause_blinking(cx);
-            return;
-        }
         let Some(path) = self.selected_wiki_link_path() else {
             return;
         };
@@ -5202,42 +4996,6 @@ impl EditorView {
 
     fn render_wiki_link_context_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut items: Vec<AnyElement> = Vec::new();
-        if self
-            .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_remote)
-        {
-            if self.remote_wiki_link_results.is_empty() {
-                let key = if self.wiki_link_search_task.is_some() {
-                    crate::i18n::TextKey::Searching
-                } else {
-                    crate::i18n::TextKey::NoMatchingReferenceFiles
-                };
-                items.push(self.render_context_menu_item(
-                    self.t(key),
-                    false,
-                    cx,
-                    |_this, _, _cx| {},
-                ));
-            } else {
-                for (index, resource) in self.remote_wiki_link_results.iter().enumerate() {
-                    let label = resource
-                        .path
-                        .file_name()
-                        .map(|name| name.to_string())
-                        .unwrap_or_default();
-                    items.push(self.render_context_menu_item(
-                        &label,
-                        index == self.menu_selected_index,
-                        cx,
-                        move |this, _, cx| {
-                            this.menu_selected_index = index;
-                            this.confirm_wiki_link_selection(cx);
-                        },
-                    ));
-                }
-            }
-            return items;
-        }
         let ms = &self.styles.context_menu;
 
         let has_query = !self.wiki_link_query.trim().is_empty();
@@ -5925,12 +5683,7 @@ impl EditorView {
         let Some(tab) = self.all_tabs().find(|tab| tab.id == tab_id) else {
             return;
         };
-        let resource = tab
-            .remote
-            .as_ref()
-            .and_then(|remote| remote.resource.clone())
-            .or_else(|| tab.path.as_deref().map(moeka_fs::path::ResourcePath::local));
-        let generation = self.remote_generation;
+        let resource = tab.path.as_deref().map(moeka_fs::path::ResourcePath::local);
         if tab.kind == TabKind::Editor
             && tab
                 .file_kind
@@ -5956,11 +5709,7 @@ impl EditorView {
             self.t(crate::i18n::TextKey::RevealInFileTree),
             false,
             cx,
-            move |this, _, cx| {
-                if this.validate_resource_menu(&reveal, generation, cx) {
-                    this.reveal_resource_in_tree(reveal.clone(), cx);
-                }
-            },
+            move |this, _, cx| this.reveal_resource_in_tree(reveal.clone(), cx),
         ));
         if let Ok(path) = resource.local_path() {
             items.push(self.render_context_menu_item(
@@ -6286,7 +6035,7 @@ impl EditorView {
 
         let (items, width) = match &menu.kind {
             ContextMenuKind::SidebarSettings => {
-                let mut items = vec![
+                let items = vec![
                     self.render_context_menu_item_with_icon(
                         self.t(crate::i18n::TextKey::SettingsTitle),
                         "assets/icons/appearance/setting.svg",
@@ -6302,89 +6051,37 @@ impl EditorView {
                         |this, _, cx| this.open_welcome_tab(cx),
                     ),
                     self.render_context_menu_item_with_icon(
-                        &crate::i18n::remote_text(self.ui_language, "add_local_directory"),
+                        &self.t(crate::i18n::TextKey::OpenFolder),
                         "assets/icons/menu/new-folder.svg",
                         false,
                         cx,
                         |this, _, cx| this.pick_workspace_folder(cx),
                     ),
                 ];
-                if crate::platform::capabilities::CHILD_PROCESSES {
-                    items.push(self.render_context_menu_item_with_icon(
-                        &crate::i18n::remote_text(self.ui_language, "add_ssh_directory"),
-                        "assets/icons/menu/ssh.svg",
-                        false,
-                        cx,
-                        |this, window, cx| {
-                            this.on_connect_ssh(&crate::actions::ConnectSsh, window, cx);
-                        },
-                    ));
-                }
                 (
                     items,
                     self.scaled(self.styles.context_menu.menu_sidebar_width_px),
                 )
             }
-            ContextMenuKind::AddWorkspace => {
-                let mut items = vec![self.render_context_menu_item_with_icon(
-                    &crate::i18n::remote_text(self.ui_language, "add_local_directory"),
+            ContextMenuKind::AddWorkspace => (
+                vec![self.render_context_menu_item_with_icon(
+                    &self.t(crate::i18n::TextKey::OpenFolder),
                     "assets/icons/menu/new-folder.svg",
                     false,
                     cx,
                     |this, _, cx| this.pick_workspace_folder(cx),
-                )];
-                if crate::platform::capabilities::CHILD_PROCESSES {
-                    items.push(self.render_context_menu_item_with_icon(
-                        &crate::i18n::remote_text(self.ui_language, "add_ssh_directory"),
-                        "assets/icons/menu/ssh.svg",
-                        false,
-                        cx,
-                        |this, window, cx| {
-                            this.on_connect_ssh(&crate::actions::ConnectSsh, window, cx);
-                        },
-                    ));
-                }
-                (
-                    items,
-                    self.scaled(self.styles.context_menu.menu_sidebar_width_px),
-                )
-            }
-            ContextMenuKind::RemoteCreate { parent, generation } => {
-                let mut items = Vec::new();
-                for (label, folder) in [
-                    (self.t(crate::i18n::TextKey::NewFile), false),
-                    (self.t(crate::i18n::TextKey::MenuNewFolder), true),
-                ] {
-                    let parent = parent.clone();
-                    let generation = *generation;
-                    items.push(self.render_context_menu_item(
-                        label,
-                        false,
-                        cx,
-                        move |this, window, cx| {
-                            if this.remote_generation != generation {
-                                return;
-                            }
-                            this.start_remote_sidebar_create(parent.clone(), folder, window, cx);
-                        },
-                    ));
-                }
-                (
-                    items,
-                    self.scaled(self.styles.context_menu.menu_sidebar_width_px),
-                )
-            }
+                )],
+                self.scaled(self.styles.context_menu.menu_sidebar_width_px),
+            ),
             ContextMenuKind::FileTreeResource {
                 resource,
                 is_dir,
                 is_root,
-                generation,
             } => (
                 self.render_file_tree_resource_context_menu(
                     resource.clone(),
                     *is_dir,
                     *is_root,
-                    *generation,
                     cx,
                 ),
                 self.scaled(self.styles.context_menu.menu_sidebar_width_px),

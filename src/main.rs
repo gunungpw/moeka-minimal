@@ -945,7 +945,6 @@ fn main() {
                 "open_workspace"
                     | "help"
                     | "website"
-                    | "check_updates"
                     | "open_config"
                     | "settings_theme"
                     | "settings_fonts"

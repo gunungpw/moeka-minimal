@@ -3763,7 +3763,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_sidebar_workspace() {
+        if !self.sidebar_root.as_os_str().is_empty() {
             self.toggle_sidebar_visibility(cx);
         } else {
             self.pick_workspace_folder(cx);
@@ -4481,16 +4481,8 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(crate) fn on_save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_save(&mut self, _: &Save, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.active_tab_supports_persistent_save() {
-            return;
-        }
-        if self
-            .active_tab_id
-            .as_ref()
-            .is_some_and(|id| self.tabs.iter().any(|tab| &tab.id == id && tab.is_remote))
-        {
-            self.save_remote_active(false, window, cx);
             return;
         }
         let Some(index) = self.active_tab_index() else {
@@ -4599,16 +4591,8 @@ impl EditorView {
         }
     }
 
-    pub(crate) fn on_save_as(&mut self, _: &SaveAs, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_save_as(&mut self, _: &SaveAs, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.active_tab_supports_persistent_save() {
-            return;
-        }
-        if self
-            .active_tab_id
-            .as_ref()
-            .is_some_and(|id| self.tabs.iter().any(|tab| &tab.id == id && tab.is_remote))
-        {
-            self.save_remote_active(true, window, cx);
             return;
         }
         let Some(index) = self.active_tab_index() else {

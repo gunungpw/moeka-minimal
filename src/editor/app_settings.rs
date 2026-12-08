@@ -164,8 +164,6 @@ pub(crate) struct AppSettings {
     pub date_time_format: String,
     #[serde(default, skip_serializing)]
     pub starred_files: Vec<PathBuf>,
-    #[serde(default, skip_serializing)]
-    pub starred_resources: Vec<moeka_fs::path::ResourcePath>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_stars: Vec<WorkspaceStars>,
     #[serde(default = "default_outline_rail_visible")]
@@ -309,8 +307,6 @@ pub(crate) struct WorkspaceStars {
     pub workspace: super::workspace_strip::WorkspaceKey,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PathBuf>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub resources: Vec<moeka_fs::path::ResourcePath>,
     #[serde(default)]
     pub collapsed: bool,
 }
@@ -387,7 +383,6 @@ impl Default for AppSettings {
             file_list_visible: default_file_list_visible(),
             date_time_format: default_date_time_format(),
             starred_files: Vec::new(),
-            starred_resources: Vec::new(),
             workspace_stars: Vec::new(),
             outline_rail_visible: default_outline_rail_visible(),
             minimap_position: MinimapPosition::default(),
@@ -647,7 +642,6 @@ impl AppSettings {
         self.workspace_stars.push(WorkspaceStars {
             workspace: workspace.clone(),
             files: Vec::new(),
-            resources: Vec::new(),
             collapsed: false,
         });
         self.workspace_stars.last_mut().unwrap()
@@ -657,20 +651,14 @@ impl AppSettings {
         &mut self,
         workspace: &super::workspace_strip::WorkspaceKey,
     ) -> bool {
-        if self.starred_files.is_empty() && self.starred_resources.is_empty() {
+        if self.starred_files.is_empty() {
             return false;
         }
         let files = std::mem::take(&mut self.starred_files);
-        let resources = std::mem::take(&mut self.starred_resources);
         let entry = self.stars_for_mut(workspace);
         for path in files {
             if !entry.files.contains(&path) {
                 entry.files.push(path);
-            }
-        }
-        for resource in resources {
-            if !entry.resources.contains(&resource) {
-                entry.resources.push(resource);
             }
         }
         true
@@ -789,35 +777,6 @@ mod tests {
         assert!(!restored.auto_pairing);
     }
 
-    #[test]
-    fn remote_stars_round_trip_authorities_and_native_units_without_local_paths() {
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-        let legacy: AppSettings = serde_yaml::from_str("{}").unwrap();
-        assert!(legacy.starred_resources.is_empty());
-        let resources = vec![
-            ResourcePath {
-                filesystem: FilesystemId::Ssh([1; 32]),
-                path: NativePath::Unix(b"/work/bad-\xff.md".to_vec()),
-            },
-            ResourcePath {
-                filesystem: FilesystemId::Ssh([2; 32]),
-                path: NativePath::Unix(b"/work/bad-\xff.md".to_vec()),
-            },
-        ];
-        let workspace = WorkspaceKey::Remote {
-            destination: "example".into(),
-            root: ResourcePath {
-                filesystem: FilesystemId::Ssh([1; 32]),
-                path: NativePath::unix_absolute("/work").unwrap(),
-            },
-        };
-        let mut settings = AppSettings::default();
-        settings.stars_for_mut(&workspace).resources = resources.clone();
-        let restored: AppSettings =
-            serde_yaml::from_str(&serde_yaml::to_string(&settings).unwrap()).unwrap();
-        assert_eq!(restored.stars_for(&workspace).unwrap().resources, resources);
-        assert!(restored.starred_files.is_empty());
-    }
     use crate::editor::attachments::{AttachmentLinkSyntax, AttachmentPathStyle};
     use crate::theme::{EditorThemeMode, ThemeKind};
 
@@ -896,16 +855,10 @@ mod tests {
 
     #[test]
     fn legacy_stars_migrate_once_to_active_workspace_without_cross_workspace_leakage() {
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
         let first = WorkspaceKey::Local("first".into());
         let second = WorkspaceKey::Local("second".into());
         let mut settings: AppSettings =
             serde_yaml::from_str("starred_files:\n  - first/a.md\n  - first/a.md\n").unwrap();
-        let remote = ResourcePath {
-            filesystem: FilesystemId::Ssh([3; 32]),
-            path: NativePath::unix_absolute("/outside/note.md").unwrap(),
-        };
-        settings.starred_resources = vec![remote.clone(), remote.clone()];
         settings.add_starred_file(&first, "first/a.md".into());
         assert!(settings.migrate_legacy_stars(&first));
         assert!(!settings.migrate_legacy_stars(&second));
@@ -913,7 +866,6 @@ mod tests {
             settings.stars_for(&first).unwrap().files,
             vec![std::path::PathBuf::from("first/a.md")]
         );
-        assert_eq!(settings.stars_for(&first).unwrap().resources, vec![remote]);
         settings.stars_for_mut(&first).collapsed = true;
         assert!(settings.stars_for(&second).is_none());
         let encoded = serde_yaml::to_string(&settings).unwrap();

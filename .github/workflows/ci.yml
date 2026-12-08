@@ -79,7 +79,6 @@ jobs:
           python-version: '3.12'
       - run: bash scripts/test-publish-release.sh
       - run: bash scripts/test-ci-macos-signing.sh
-      - run: ruby scripts/test-remote-artifact.rb
       - run: python3 scripts/test-release-artifacts.py
       - run: bash scripts/test-publish-homebrew.sh
 

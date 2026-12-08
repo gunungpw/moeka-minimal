@@ -193,7 +193,6 @@ impl EditorView {
     pub(crate) fn reset_quick_open_state(&mut self, cx: &mut Context<Self>) {
         self.quick_open_query.clear();
         self.quick_open_results.clear();
-        self.remote_quick_open_results.clear();
         self.quick_open_selected_index = 0;
         self.quick_open_render_limit = super::list_viewport::SEARCH_LIST_POLICY.initial_count;
         self.quick_open_scroll_handle.scroll_to_item(0);
@@ -212,11 +211,7 @@ impl EditorView {
     }
 
     pub(crate) fn move_quick_open_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let total = if self.remote_session_active() {
-            self.remote_quick_open_results.len()
-        } else {
-            self.quick_open_results.len()
-        };
+        let total = self.quick_open_results.len();
         if total == 0 {
             self.quick_open_selected_index = 0;
             cx.notify();
@@ -239,11 +234,7 @@ impl EditorView {
     }
 
     fn maybe_extend_quick_open_results(&mut self, cx: &mut Context<Self>) {
-        let total = if self.remote_session_active() {
-            self.remote_quick_open_results.len()
-        } else {
-            self.quick_open_results.len()
-        };
+        let total = self.quick_open_results.len();
         if total <= self.quick_open_render_limit {
             return;
         }
@@ -261,14 +252,6 @@ impl EditorView {
     }
 
     pub(crate) fn confirm_quick_open(&mut self, cx: &mut Context<Self>) {
-        let remote_result = self
-            .remote_session_active()
-            .then(|| {
-                self.remote_quick_open_results
-                    .get(self.quick_open_selected_index)
-                    .map(|result| result.resource.clone())
-            })
-            .flatten();
         let result = self
             .quick_open_results
             .get(self.quick_open_selected_index)
@@ -277,19 +260,12 @@ impl EditorView {
         self.quick_open_task = None;
         self.reset_quick_open_state(cx);
         cx.notify();
-        if let Some(resource) = remote_result {
-            self.open_remote_file(resource, cx);
-        } else if let Some(result) = result {
+        if let Some(result) = result {
             self.open_sidebar_file(result.path, cx);
         }
     }
 
     pub(crate) fn run_quick_open_search(&mut self, cx: &mut Context<Self>) {
-        if self.remote_session_active() {
-            self.quick_open_results.clear();
-            self.run_remote_quick_open_search(cx);
-            return;
-        }
         let root = self.sidebar_root.clone();
         if root.as_os_str().is_empty() {
             self.quick_open_results.clear();
@@ -392,12 +368,7 @@ impl EditorView {
         let workspace_name_char_len = workspace_name.chars().count();
 
         let mut result_children: Vec<AnyElement> = Vec::new();
-        let remote = self.remote_session_active();
-        if if remote {
-            self.remote_quick_open_results.is_empty()
-        } else {
-            self.quick_open_results.is_empty()
-        } {
+        if self.quick_open_results.is_empty() {
             let message = if self.quick_open_query.is_empty() {
                 self.t(crate::i18n::TextKey::QuickOpenEmpty)
             } else if self.quick_open_task.is_some() {
@@ -410,69 +381,6 @@ impl EditorView {
                     .child(message)
                     .into_any_element(),
             );
-        } else if remote {
-            for (index, result) in self
-                .remote_quick_open_results
-                .iter()
-                .take(self.quick_open_render_limit)
-                .enumerate()
-            {
-                let name = render_highlighted_text(
-                    &result.name,
-                    &result.name_matches,
-                    text_primary,
-                    match_color,
-                    name_font,
-                );
-                let directory = result
-                    .relative
-                    .rsplit_once('/')
-                    .map_or("", |(directory, _)| directory);
-                let indices = result
-                    .path_matches
-                    .iter()
-                    .copied()
-                    .filter(|index| *index < directory.chars().count())
-                    .collect::<Vec<_>>();
-                let path = render_highlighted_text(
-                    directory,
-                    &indices,
-                    text_secondary,
-                    match_color,
-                    path_font,
-                );
-                result_children.push(
-                    crate::ui::list::list_item(
-                        self.styles.command_item(),
-                        crate::style::ControlState {
-                            selected: index == self.quick_open_selected_index,
-                            ..Default::default()
-                        },
-                        self.ui_scale,
-                    )
-                    .id(SharedString::from(format!("quick-open-remote-{index}")))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(self.scaled(
-                                self.styles.ui.space(crate::style::SpaceStep::OneAndHalf),
-                            )))
-                            .child(div().flex_none().child(name))
-                            .child(div().flex_1().min_w(px(0.0)).overflow_hidden().child(path)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.quick_open_selected_index = index;
-                            this.confirm_quick_open(cx);
-                        }),
-                    )
-                    .into_any_element(),
-                );
-            }
         } else {
             for (index, result) in self
                 .quick_open_results

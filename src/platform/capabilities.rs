@@ -7,10 +7,5 @@
 
 /// Whether the app may spawn helper processes.
 ///
-/// Gates SSH, external tools and other helper processes.
+/// Gates external tools and other helper processes.
 pub(crate) const CHILD_PROCESSES: bool = !cfg!(feature = "mas");
-
-/// Whether the app ships its own updater.
-///
-/// The App Store delivers updates itself and forbids self-updating.
-pub(crate) const SELF_UPDATE: bool = !cfg!(feature = "mas");

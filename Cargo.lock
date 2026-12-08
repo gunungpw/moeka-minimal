@@ -4365,7 +4365,6 @@ dependencies = [
  "lol_html",
  "mathjax-svg-rs",
  "moeka-fs",
- "moeka-ssh",
  "notify",
  "objc",
  "opener",
@@ -4402,34 +4401,12 @@ name = "moeka-fs"
 version = "0.1.0"
 dependencies = [
  "libc",
- "memmap2",
- "notify",
  "regex",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "trash",
-]
-
-[[package]]
-name = "moeka-remote-server"
-version = "0.1.0"
-dependencies = [
- "moeka-fs",
- "serde_json",
-]
-
-[[package]]
-name = "moeka-ssh"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "moeka-fs",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
 ]
 
 [[package]]

@@ -583,7 +583,6 @@ pane_state! {
     (wiki_link_query, String, String::new()),
     (wiki_link_recent_results, Vec<WorkspaceFileCandidate>, Vec::new()),
     (wiki_link_search_results, Vec<QuickOpenResult>, Vec::new()),
-    (remote_wiki_link_results, Vec<moeka_fs::path::ResourcePath>, Vec::new()),
     (wiki_link_recent_task, Option<Task<()>>, None),
     (wiki_link_search_task, Option<Task<()>>, None),
     // ── In-buffer search ──
@@ -699,7 +698,6 @@ impl EditorView {
         self.panes[index].state = state;
         let root = self
             .workspace_for_pane(pane_id)
-            .filter(|root| !super::workspace::is_remote_view_key(root))
             .unwrap_or_else(|| self.sidebar_root.clone());
         self.swapped_workspace_root = Some(std::mem::replace(&mut self.sidebar_root, root));
         self.swapped_pane_id = Some(pane_id);

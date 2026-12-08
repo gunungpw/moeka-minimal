@@ -72,7 +72,6 @@ commands! {
     CopyPdf => ("copy_pdf", "Export", "Copy document as PDF"),
     CopyPng => ("copy_png", "Export", "Copy document as PNG"),
     OpenWorkspace => ("open_workspace", "File", "Open a workspace folder"),
-    ConnectSsh => ("connect_ssh", "File", "Connect to an SSH workspace"),
     ChooseWorkspace => ("switch_workspace", "File", "Switch workspace"),
     CloseWorkspace => ("close_workspace", "File", "Close the current workspace"),
     RevealFile => ("reveal_file", "File", "Reveal current file in the file manager"),
@@ -195,8 +194,6 @@ commands! {
     Palette => ("command_palette", "Application", "Open command palette"),
     Help => ("help", "Application", "Open help manual"),
     Website => ("website", "Application", "Open official website"),
-    CheckUpdates => ("check_updates", "Application", "Check for updates"),
-    InstallUpdate => ("install_update", "Application", "Review prepared update"),
     Quit => ("quit", "Application", "Quit the application"),
     Minimize => ("minimize_window", "Window", "Minimize current window"),
     Maximize => ("maximize_window", "Window", "Maximize or restore current window"),
@@ -214,12 +211,7 @@ impl ExtraCommand {
     }
 
     pub(crate) fn is_available(self) -> bool {
-        match self {
-            Self::CheckUpdates | Self::InstallUpdate => crate::platform::capabilities::SELF_UPDATE,
-            Self::CharacterPalette => cfg!(target_os = "macos"),
-            Self::ConnectSsh => crate::platform::capabilities::CHILD_PROCESSES,
-            _ => true,
-        }
+        !matches!(self, Self::CharacterPalette) || cfg!(target_os = "macos")
     }
 
     pub(crate) fn title(self, language: UiLanguage) -> String {
@@ -242,7 +234,6 @@ impl ExtraCommand {
             Paste => t(TextKey::Paste),
             CopyPlain => t(TextKey::CopyPlainText),
             OpenWorkspace => t(TextKey::OpenFolder),
-            ConnectSsh => i18n::remote_text(language, "connect"),
             ChooseWorkspace => i18n::command_label(language, "switch_workspace").into(),
             CloseWorkspace => t(TextKey::CloseFolder),
             RevealFile => t(TextKey::RevealInFinder),
@@ -320,8 +311,6 @@ impl ExtraCommand {
             Monochrome => t(TextKey::ThemeModeMonochrome),
             Help => t(TextKey::HelpManual),
             Website => t(TextKey::OfficialWebsite),
-            CheckUpdates => i18n::check_updates_label(language).into(),
-            InstallUpdate => i18n::install_update_label(language).into(),
             Quit => t(TextKey::QuitApp),
             ThemeDebugger => t(TextKey::ThemeDebugger),
             _ => i18n::menu_command_label(language, self.key()).into(),
@@ -401,13 +390,6 @@ pub(super) struct CommandState {
 }
 
 impl EditorView {
-    fn active_remote_resource(&self) -> Option<moeka_fs::path::ResourcePath> {
-        let tab = self.tabs.get(self.active_tab_index()?)?;
-        (!tab.remote_binding_lost)
-            .then(|| tab.remote.as_ref()?.resource.clone())
-            .flatten()
-    }
-
     #[cfg(target_os = "linux")]
     pub(super) fn on_toggle_application_menu(
         &mut self,
@@ -619,7 +601,6 @@ impl EditorView {
         let writable =
             text && !self.active_tab_is_read_only() && self.line_diff_selection.is_none();
         let root = !self.sidebar_root.as_os_str().is_empty();
-        let remote = self.remote_session_active();
         let pdf = self.active_tab_is_pdf();
         let pdf_match_count = self
             .active_tab_id
@@ -659,15 +640,8 @@ impl EditorView {
             require(markdown, "requires_markdown");
         }
         match id {
-            C::OpenFile => require(root || remote, "requires_workspace"),
-            C::QuickOpen | C::FindInFiles => require(
-                if remote {
-                    self.remote_workspace.is_some()
-                } else {
-                    root
-                },
-                "requires_workspace",
-            ),
+            C::OpenFile => require(root, "requires_workspace"),
+            C::QuickOpen | C::FindInFiles => require(root, "requires_workspace"),
             C::Save | C::SaveAs => {
                 require(self.active_tab_supports_persistent_save(), "requires_text")
             }
@@ -779,47 +753,20 @@ impl EditorView {
                     | E::FilterFiles
                     | E::FileSort => require(root, "requires_workspace"),
                     E::OpenWorkspace => {}
-                    E::ChooseWorkspace => require(
-                        if remote {
-                            !self.workspaces.is_empty()
-                        } else {
-                            self.workspaces.len() > 1
-                        },
-                        "requires_workspace",
-                    ),
-                    E::CloseWorkspace => require(
-                        if remote {
-                            self.remote_workspace.is_some()
-                        } else {
-                            root
-                        },
-                        "requires_workspace",
-                    ),
+                    E::ChooseWorkspace => require(self.workspaces.len() > 1, "requires_workspace"),
+                    E::CloseWorkspace => require(root, "requires_workspace"),
                     E::RevealFile => {
                         require(self.current_file_path.is_some(), "requires_saved_file")
                     }
-                    E::LocateFile => require(
-                        self.current_file_path.is_some()
-                            || self.active_remote_resource().is_some_and(|resource| {
-                                self.resource_connection_available(&resource)
-                            }),
-                        "requires_saved_file",
-                    ),
-                    E::CopyPath => require(
-                        self.current_file_path.is_some() || self.active_remote_resource().is_some(),
-                        "requires_saved_file",
-                    ),
+                    E::LocateFile => {
+                        require(self.current_file_path.is_some(), "requires_saved_file")
+                    }
+                    E::CopyPath => require(self.current_file_path.is_some(), "requires_saved_file"),
                     E::CopyRelativePath => require(
                         self.current_file_path
                             .as_ref()
                             .and_then(|p| self.path_copy_text(p, true))
-                            .is_some()
-                            || self.active_remote_resource().is_some_and(|resource| {
-                                self.remote_workspace.as_ref().is_some_and(|workspace| {
-                                    workspace.filesystem.identity() == &resource.filesystem
-                                        && file_tree::resource_is_within(&resource, &workspace.root)
-                                })
-                            }),
+                            .is_some(),
                         "requires_saved_file",
                     ),
                     E::EditMode
@@ -896,10 +843,6 @@ impl EditorView {
                     E::CopyImage | E::ImageZoomIn | E::ImageZoomOut | E::ImageReset => {
                         require(self.active_tab_is_image(), "requires_image")
                     }
-                    E::InstallUpdate => {
-                        require(self.prepared_update().is_some(), "command_unavailable")
-                    }
-                    E::CheckUpdates => require(!self.update_check_in_progress(), "command_busy"),
                     _ => {}
                 }
             }
@@ -1114,15 +1057,8 @@ impl EditorView {
             }
             E::FormatMarkdown => self.format_markdown_selection_or_prompt(cx),
             E::OpenWorkspace => self.pick_workspace_folder(cx),
-            E::ConnectSsh => self.on_connect_ssh(&crate::actions::ConnectSsh, window, cx),
             E::ChooseWorkspace => self.open_command_workspace_picker(window, cx),
-            E::CloseWorkspace => {
-                if self.remote_session_active() {
-                    self.request_close_remote_workspace(cx);
-                } else {
-                    self.close_workspace(&self.sidebar_root.clone(), cx);
-                }
-            }
+            E::CloseWorkspace => self.close_workspace(&self.sidebar_root.clone(), cx),
             E::RevealFile | E::LocateFile | E::CopyPath | E::CopyRelativePath => {
                 if let Some(path) = self.current_file_path.clone() {
                     match command {
@@ -1135,16 +1071,6 @@ impl EditorView {
                                 self.copy_text_to_clipboard(text, cx);
                             }
                         }
-                    }
-                } else if let Some(resource) = self.active_remote_resource() {
-                    match command {
-                        E::LocateFile => self.reveal_resource_in_tree(resource, cx),
-                        E::CopyPath | E::CopyRelativePath => {
-                            let text =
-                                self.resource_path_text(&resource, command == E::CopyRelativePath);
-                            self.copy_text_to_clipboard(text, cx);
-                        }
-                        _ => {}
                     }
                 }
             }
@@ -1288,8 +1214,6 @@ impl EditorView {
                     self.notify_diagnostic(error, cx);
                 }
             }
-            E::CheckUpdates => self.start_manual_update_check(cx),
-            E::InstallUpdate => self.show_prepared_update_dialog(cx),
             E::Quit => cx.quit(),
             E::Minimize => window.minimize_window(),
             E::Maximize => crate::platform::window_chrome::toggle_maximize(window),
@@ -1350,7 +1274,6 @@ pub(super) fn install_menu_state(cx: &mut App) {
                             | ExtraCommand::OpenWorkspace
                             | ExtraCommand::Help
                             | ExtraCommand::Website
-                            | ExtraCommand::CheckUpdates
                             | ExtraCommand::OpenConfig
                             | ExtraCommand::ThemeSettings
                             | ExtraCommand::FontSettings
@@ -1499,8 +1422,6 @@ mod tests {
             "command_palette",
             "help",
             "website",
-            "check_updates",
-            "install_update",
             "quit",
             "minimize_window",
             "maximize_window",
@@ -1551,91 +1472,6 @@ mod tests {
     mod dispatch {
         use super::*;
         use gpui::{AppContext, IntoElement, Render, div, prelude::*};
-
-        #[gpui::test]
-        fn remote_file_commands_use_resource_identity_without_local_path(
-            cx: &mut gpui::TestAppContext,
-        ) {
-            use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("draft"), false))
-            });
-            editor.update(cx, |editor, _| {
-                let resource = ResourcePath {
-                    filesystem: FilesystemId::Ssh([7; 32]),
-                    path: NativePath::unix_absolute("/workspace/note.md").unwrap(),
-                };
-                let tab = &mut editor.tabs[0];
-                tab.is_remote = true;
-                tab.remote = Some(config_store::RemoteTabState {
-                    peer_scope: None,
-                    destination: "example.invalid".into(),
-                    config_file: None,
-                    root: ResourcePath {
-                        filesystem: resource.filesystem.clone(),
-                        path: NativePath::unix_absolute("/workspace").unwrap(),
-                    },
-                    resource: Some(resource.clone()),
-                    revision: None,
-                    save_uncertain: false,
-                    pending_resource: None,
-                    line_ending_crlf: false,
-                });
-                assert!(editor.current_file_path.is_none());
-                assert_eq!(editor.active_remote_resource(), Some(resource.clone()));
-                assert_eq!(
-                    editor.resource_path_text(&resource, false),
-                    "/workspace/note.md"
-                );
-                assert!(
-                    editor
-                        .command_state(CommandId::Extra(ExtraCommand::CopyPath))
-                        .enabled
-                );
-                for command in [
-                    ExtraCommand::RevealFile,
-                    ExtraCommand::LocateFile,
-                    ExtraCommand::CopyRelativePath,
-                ] {
-                    assert!(!editor.command_state(CommandId::Extra(command)).enabled);
-                }
-                editor.tabs[0].remote_binding_lost = true;
-                assert!(editor.active_remote_resource().is_none());
-                editor.tabs[0].remote_binding_lost = false;
-            });
-            let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
-            cx.update(|window, cx| {
-                editor.update(cx, |editor, cx| {
-                    editor.execute_extra_command(ExtraCommand::CopyPath, window, cx);
-                });
-                assert_eq!(
-                    cx.read_from_clipboard().and_then(|item| item.text()),
-                    Some("/workspace/note.md".into())
-                );
-            });
-        }
-
-        #[gpui::test]
-        fn disconnected_remote_view_can_create_a_local_scratch_tab(cx: &mut gpui::TestAppContext) {
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("draft"), false))
-            });
-            editor.update(cx, |editor, cx| {
-                editor.remote_workspace_active = true;
-                assert!(editor.remote_workspace.is_none());
-                assert!(editor.command_state(CommandId::NewTab).enabled);
-                assert!(editor.command_state(CommandId::NewDocument).enabled);
-                assert!(
-                    !editor
-                        .command_state(CommandId::Extra(ExtraCommand::CloseWorkspace))
-                        .enabled
-                );
-                editor.create_scratch_tab(cx);
-                assert_eq!(editor.tabs.len(), 2);
-                assert!(!editor.tabs.last().unwrap().is_remote);
-            });
-        }
 
         #[gpui::test]
         fn pdf_command_capabilities_keep_reader_read_only(cx: &mut gpui::TestAppContext) {
@@ -1693,10 +1529,6 @@ mod tests {
                     ("SidebarCreateFolder", "selected file-tree object"),
                     ("SidebarRename", "selected file-tree object"),
                     ("SidebarDelete", "selected file-tree object"),
-                    (
-                        "ConnectSsh",
-                        "SSH connection is dispatched by the connect_ssh command",
-                    ),
                     (
                         "OpenDailyNote",
                         "keyboard alias of the open_daily_note command",

@@ -2018,7 +2018,7 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_sidebar_visibility(&mut self, cx: &mut Context<Self>) {
-        if !self.has_sidebar_workspace() {
+        if self.sidebar_root.as_os_str().is_empty() {
             self.sidebar_visible = false;
             self.sidebar_resizing = false;
             self.sync_sidebar_width_animation(cx);

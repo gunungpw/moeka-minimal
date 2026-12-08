@@ -13,6 +13,8 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum WorkspaceKey {
     Local(PathBuf),
+    /// Legacy saved key from when SSH workspaces existed. It is accepted so
+    /// old settings and sessions still load, but it is never constructed.
     Remote {
         destination: String,
         root: moeka_fs::path::ResourcePath,
@@ -29,8 +31,6 @@ struct StripItem {
     key: WorkspaceKey,
     title: String,
     active: bool,
-    remote: bool,
-    status: Option<String>,
 }
 
 impl EditorView {
@@ -40,9 +40,6 @@ impl EditorView {
                 !self.sidebar_root.as_os_str().is_empty()
                     && !self.workspaces.contains(&self.sidebar_root),
             )
-            + usize::from(self.remote_workspace.is_some())
-            + self.parked_remote_workspaces.len()
-            + self.pending_ssh_workspace_count()
     }
 
     /// Every workspace is represented in the status bar, including the only
@@ -52,7 +49,7 @@ impl EditorView {
     }
 
     pub(super) fn sidebar_lists_local_workspace(&self, root: &std::path::Path) -> bool {
-        !self.remote_workspace_active && root == self.sidebar_root
+        root == self.sidebar_root
     }
 
     fn workspace_strip_items(&self) -> Vec<StripItem> {
@@ -70,46 +67,7 @@ impl EditorView {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| root.display().to_string())
                     .to_uppercase(),
-                active: !self.remote_workspace_active && *root == self.sidebar_root,
-                remote: false,
-                status: None,
-            });
-        }
-        for (_, parked, workspace) in self.remote_workspaces_in_order() {
-            let active = parked.is_none()
-                && self.live_view.as_ref().is_some_and(|key| {
-                    *key == workspace::remote_view_key(&workspace.destination, &workspace.root)
-                });
-            items.push(StripItem {
-                key: WorkspaceKey::Remote {
-                    destination: workspace.destination.clone(),
-                    root: workspace.root.clone(),
-                },
-                title: workspace
-                    .root
-                    .path
-                    .file_name()
-                    .map(|name| name.to_string())
-                    .unwrap_or_else(|| workspace.root.path.to_string())
-                    .to_uppercase(),
-                active,
-                remote: true,
-                status: workspace.reconnecting.then(|| {
-                    crate::i18n::remote_text(self.ui_language, "reconnecting").to_string()
-                }),
-            });
-        }
-        for (destination, root, name, error, active) in self.pending_ssh_workspace_labels() {
-            let state = crate::i18n::remote_text(
-                self.ui_language,
-                if error { "offline" } else { "reconnecting" },
-            );
-            items.push(StripItem {
-                key: WorkspaceKey::Remote { destination, root },
-                title: name,
-                active,
-                remote: true,
-                status: Some(state.to_string()),
+                active: *root == self.sidebar_root,
             });
         }
         let fallback = items
@@ -136,12 +94,7 @@ impl EditorView {
         let ss = self.styles.status_bar();
         let height = self.status_bar_height();
         let active_background = ss.active_background;
-        let mut remote_badge = self.styles.sidebar_kind_badge(false);
         let font_size = ss.font_size_px - 1.0;
-        remote_badge.text.size_px = font_size * 0.8;
-        remote_badge.padding_x_px = (ss.padding_x_px * 0.5).max(2.0);
-        remote_badge.padding_y_px = 0.0;
-        remote_badge.radius_px = (ss.height_px * 0.2).min(remote_badge.radius_px);
         let drop_color = self.styles.tab_bar.tab_drop_indicator_color;
         let drop_width = self.styles.tab_bar.tab_drop_indicator_width_px;
         let items = self.workspace_strip_items();
@@ -155,10 +108,7 @@ impl EditorView {
         let children = items.into_iter().map(|item| {
             let key = item.key.clone();
             let title = item.title.clone();
-            let label = match &item.status {
-                Some(status) => format!("[{status}] {}", item.title),
-                None => item.title.clone(),
-            };
+            let label = item.title.clone();
             let indicator = drop_target
                 .as_ref()
                 .filter(|(target, _)| *target == item.key)
@@ -202,13 +152,6 @@ impl EditorView {
                         move || format!("workspace-strip-icon-{key:?}")
                     }),
                 )
-                .when(item.remote, |this| {
-                    this.child(
-                        crate::ui::typography::badge(remote_badge, self.ui_scale)
-                            .flex_none()
-                            .child("REMOTE"),
-                    )
-                })
                 .child(
                     div()
                         .min_w(px(0.0))
@@ -325,13 +268,10 @@ impl EditorView {
                                 let Some(key) = key else { return };
                                 editor.update(cx, |this, cx| match event.button {
                                     MouseButton::Left => {
-                                        if this.sidebar_edit.is_some()
-                                            || this.remote_sidebar_edit.is_some()
-                                        {
+                                        if this.sidebar_edit.is_some() {
                                             window.focus(&this.focus_handle);
                                         }
                                         this.commit_sidebar_edit(cx);
-                                        this.commit_remote_sidebar_edit(true, cx);
                                         this.activate_workspace_key(key, cx);
                                     }
                                     MouseButton::Right => {
@@ -377,19 +317,7 @@ impl EditorView {
     fn activate_workspace_key(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         match key {
             WorkspaceKey::Local(root) => self.activate_workspace_row(root, cx),
-            WorkspaceKey::Remote { destination, root } => {
-                if let Some((serial, ..)) =
-                    self.remote_workspaces_in_order()
-                        .into_iter()
-                        .find(|(_, _, workspace)| {
-                            workspace.destination == destination && workspace.root == root
-                        })
-                {
-                    self.activate_remote_workspace_serial(serial, cx);
-                } else if let Some(index) = self.pending_ssh_workspace_index(&destination, &root) {
-                    self.activate_pending_ssh_workspace_at(index, cx);
-                }
-            }
+            WorkspaceKey::Remote { .. } => {}
         }
     }
 
@@ -409,20 +337,7 @@ impl EditorView {
                     cx,
                 );
             }
-            WorkspaceKey::Remote { destination, root } => {
-                if self
-                    .remote_workspaces_in_order()
-                    .into_iter()
-                    .any(|(_, _, workspace)| {
-                        workspace.destination == destination && workspace.root == root
-                    })
-                    || self
-                        .pending_ssh_workspace_index(&destination, &root)
-                        .is_some()
-                {
-                    self.open_workspace_resource_context_menu(root, event, window, cx);
-                }
-            }
+            WorkspaceKey::Remote { .. } => {}
         }
     }
 
@@ -586,7 +501,6 @@ mod tests {
         cx.simulate_click(third_bounds.center(), Default::default());
         cx.update(|_, cx| {
             assert_eq!(editor.read(cx).sidebar_root, PathBuf::from("/tmp/ws-2"));
-            assert!(!editor.read(cx).remote_workspace_active);
         });
         let first = Box::leak(format!("workspace-strip-{:?}", keys[0]).into_boxed_str());
         let first_bounds = cx.debug_bounds(first).unwrap();
@@ -730,36 +644,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn empty_remote_create_blur_cancels_but_submit_keeps_input(cx: &mut gpui::TestAppContext) {
-        use gpui::{AppContext as _, Render, Window};
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-        struct Host(gpui::Entity<EditorView>);
-        impl Render for Host {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div().child(self.0.clone())
-            }
-        }
-        let root = ResourcePath {
-            filesystem: FilesystemId::Ssh([4; 32]),
-            path: NativePath::unix_absolute("/work").unwrap(),
-        };
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
-        let (_, cx) = cx.add_window_view(|_, _| Host(editor.clone()));
-        for directory in [true, false] {
-            cx.update(|window, cx| {
-                editor.update(cx, |editor, cx| {
-                    editor.start_remote_sidebar_create(root.clone(), directory, window, cx);
-                    editor.commit_remote_sidebar_edit(false, cx);
-                    assert!(editor.remote_sidebar_edit.is_some());
-                    editor.commit_remote_sidebar_edit(true, cx);
-                    assert!(editor.remote_sidebar_edit.is_none());
-                });
-            });
-        }
-    }
-
-    #[gpui::test]
     fn empty_root_view_does_not_cover_workspace_strip_items(cx: &mut gpui::TestAppContext) {
         use gpui::{AppContext as _, Render, Window};
         struct RootHost(gpui::Entity<EditorView>);
@@ -849,119 +733,6 @@ mod tests {
         cx.simulate_mouse_up(second.center(), MouseButton::Left, Default::default());
         cx.update(|_, cx| {
             assert_eq!(editor.read(cx).sidebar_root, expected);
-        });
-    }
-
-    #[gpui::test]
-    fn offline_workspace_switches_to_its_view_and_uses_the_shared_workspace_menu(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use gpui::{AppContext as _, Entity, Render, Subscription, Window};
-        use moeka_fs::path::{FilesystemId, NativePath, ResourcePath};
-        struct Host(Entity<EditorView>, Subscription);
-        impl Render for Host {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                self.0.update(cx, |editor, cx| {
-                    div()
-                        .size_full()
-                        .relative()
-                        .child(editor.render_workspace_strip(cx))
-                        .child(editor.render_context_menu(cx))
-                })
-            }
-        }
-        let root = ResourcePath {
-            filesystem: FilesystemId::Ssh([3; 32]),
-            path: NativePath::unix_absolute("/offline").unwrap(),
-        };
-        let destination = "offline-host".to_string();
-        let key = workspace::remote_view_key(&destination, &root);
-        let editor = cx.update(|cx| {
-            cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.embedded_editor = false;
-                editor.ui_language = UiLanguage::English;
-                editor.styles.ui.spec.animations_enabled = false;
-                editor.workspaces = vec![PathBuf::from("/tmp/local")];
-                editor.sidebar_root = editor.workspaces[0].clone();
-                editor.ssh_restore = Some(config_store::SshRestore::Connected {
-                    destination: destination.clone(),
-                    config_file: None,
-                    root: root.clone(),
-                    active: false,
-                });
-                editor.ssh_restore_error = Some("offline".into());
-                editor
-            })
-        });
-        let (_, cx) = cx.add_window_view(|_, cx| {
-            Host(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
-        });
-        let remote_key = WorkspaceKey::Remote {
-            destination: destination.clone(),
-            root: root.clone(),
-        };
-        let local_key = WorkspaceKey::Local(PathBuf::from("/tmp/local"));
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.reorder_workspace_key(&remote_key, &local_key, false, cx);
-            })
-        });
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                assert!(editor.render_remote_workspace_rows(cx).is_empty());
-            })
-        });
-        let item = Box::leak(format!("workspace-strip-{remote_key:?}").into_boxed_str());
-        let local = Box::leak(format!("workspace-strip-{local_key:?}").into_boxed_str());
-        assert!(cx.debug_bounds(item).unwrap().left() < cx.debug_bounds(local).unwrap().left());
-        let bounds = cx.debug_bounds(item).expect("offline workspace item");
-        cx.simulate_click(bounds.center(), Default::default());
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                assert_eq!(editor.live_view.as_ref(), Some(&key));
-                assert!(editor.remote_workspace_active);
-                assert_eq!(editor.render_remote_workspace_rows(cx).len(), 1);
-            })
-        });
-        let local_bounds = cx.debug_bounds(local).expect("local workspace item");
-        cx.simulate_click(local_bounds.center(), Default::default());
-        cx.update(|_, cx| {
-            let editor = editor.read(cx);
-            assert!(editor.live_view.is_none());
-            assert!(!editor.remote_workspace_active);
-            assert_eq!(editor.sidebar_root, PathBuf::from("/tmp/local"));
-        });
-        let bounds = cx.debug_bounds(item).unwrap();
-        cx.simulate_click(bounds.center(), Default::default());
-        cx.update(|_, cx| {
-            assert_eq!(editor.read(cx).live_view.as_ref(), Some(&key));
-        });
-        let bounds = cx.debug_bounds(item).unwrap();
-        cx.simulate_mouse_down(bounds.center(), MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(bounds.center(), MouseButton::Right, Default::default());
-        cx.update(|_, cx| {
-            assert!(matches!(
-                editor.read(cx).context_menu.as_ref().map(|menu| &menu.kind),
-                Some(ContextMenuKind::FileTreeResource {
-                    resource,
-                    is_dir: true,
-                    is_root: true,
-                    ..
-                }) if resource == &root
-            ));
-        });
-        assert!(cx.debug_bounds("menu-item-New File").is_none());
-        assert!(cx.debug_bounds("menu-item-Copy Path").is_some());
-        assert!(cx.debug_bounds("menu-item-Refresh").is_some());
-        let close = cx.debug_bounds("menu-item-Close Folder").unwrap();
-        cx.simulate_click(close.center(), Default::default());
-        cx.update(|_, cx| {
-            let editor = editor.read(cx);
-            assert!(editor.ssh_restore.is_none());
-            assert!(editor.live_view.is_none());
-            assert!(!editor.remote_workspace_active);
         });
     }
 }
