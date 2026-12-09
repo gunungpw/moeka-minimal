@@ -15,7 +15,7 @@ use crate::i18n::{
 use crate::theme::{EditorThemeMode, ThemeKind};
 use crate::ui::switch::Switch;
 
-use super::app_settings::{MinimapPosition, ThemeMode};
+use super::app_settings::ThemeMode;
 #[cfg(not(target_os = "macos"))]
 use super::helpers;
 use super::{
@@ -67,7 +67,6 @@ pub(crate) struct FontPickerState {
 
 #[derive(Clone, Copy)]
 pub(super) enum SettingsOptionAction {
-    Minimap(MinimapPosition),
     ShowWhitespace(bool),
     HighlightLine(bool),
     DefaultLeftAlign(bool),
@@ -877,10 +876,6 @@ impl EditorView {
                 self.scaled(self.styles.ui.space(crate::style::SpaceStep::Two))
             ))
             .child(self.render_attachment_settings_row(
-                crate::i18n::settings_label(self.ui_language, "minimap"),
-                self.render_minimap_position_control(cx),
-            ))
-            .child(self.render_attachment_settings_row(
                 crate::i18n::settings_label(self.ui_language, "auto_save"),
                 self.render_boolean_settings_checkbox(
                     "settings-auto-save",
@@ -990,9 +985,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            SettingsOptionAction::Minimap(value) => {
-                self.set_minimap_position(value, cx);
-            }
             SettingsOptionAction::ShowWhitespace(value) => {
                 self.app_settings.show_whitespace = value;
             }
@@ -1205,8 +1197,6 @@ impl EditorView {
         };
 
         let previous_left_alignment = self.app_settings.default_left_align;
-        let previous_minimap_position = self.app_settings.minimap_position;
-        let previous_minimap_side = self.app_settings.minimap_last_side;
         let previous_attachment_template = self.app_settings.effective_attachment_folder_template();
         self.app_settings = settings;
         let workspace = self.active_starred_workspace_key();
@@ -1223,16 +1213,7 @@ impl EditorView {
         {
             editor.update(cx, |input, cx| input.set_text(&template, cx));
         }
-        if let Some(side) = self.app_settings.minimap_position.side() {
-            self.app_settings.minimap_last_side = Some(side);
-        } else if self.app_settings.minimap_last_side.is_none() {
-            self.app_settings.minimap_last_side =
-                previous_minimap_position.side().or(previous_minimap_side);
-        }
         crate::editor::config_store::register_settings_write(&self.app_settings);
-        if self.app_settings.minimap_position != previous_minimap_position {
-            self.sync_minimap_motion(cx);
-        }
         if self.app_settings.default_left_align != previous_left_alignment {
             self.apply_default_left_alignment(self.app_settings.default_left_align);
         }
@@ -1258,49 +1239,6 @@ impl EditorView {
     }
 
     // ── Theme section ───────────────────────────────────────────
-
-    fn render_minimap_position_control(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::style::{ControlState, GroupPosition, Orientation};
-        let style = self.styles.editor_theme_toggle();
-        crate::ui::button::toggle_group(self.styles.segmented_group(), self.ui_scale)
-            .children(
-                MinimapPosition::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, position)| {
-                        let key = match position {
-                            MinimapPosition::Left => "minimap_left",
-                            MinimapPosition::Right => "minimap_right",
-                            MinimapPosition::Off => "minimap_off",
-                        };
-                        crate::ui::button::toggle_segment(
-                            ("settings-minimap", index),
-                            style,
-                            ControlState {
-                                selected: self.app_settings.minimap_position == position,
-                                ..Default::default()
-                            },
-                            GroupPosition {
-                                orientation: Orientation::Horizontal,
-                                first: index == 0,
-                                last: index + 1 == MinimapPosition::ALL.len(),
-                            },
-                            self.ui_scale,
-                        )
-                        .child(crate::i18n::settings_label(self.ui_language, key))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.apply_settings_option_action(
-                                    SettingsOptionAction::Minimap(position),
-                                    cx,
-                                );
-                            }),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
 
     fn render_ui_corners_control(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::style::{ControlState, GroupPosition, Orientation, UiCorners};

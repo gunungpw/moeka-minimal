@@ -503,9 +503,9 @@ fn menu_commands(
                 _ => None,
             };
             let name = if let CommandId::Extra(command) = id
-                && let Some((format, _)) = command.export()
+                && command.export().is_some()
             {
-                format.label().to_string()
+                "Markdown".to_string()
             } else {
                 spec.localized_title(language)
             };
@@ -592,14 +592,8 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                 c(&[C::Save, C::SaveAs]),
                 e(&[E::AutoSave]),
                 [
-                    sub(
-                        t(TextKey::ExportToFile),
-                        [e(&[E::ExportMarkdown, E::ExportHtml])],
-                    ),
-                    sub(
-                        t(TextKey::CopyToClipboard),
-                        [e(&[E::CopyMarkdown, E::CopyHtml])],
-                    ),
+                    sub(t(TextKey::ExportToFile), [e(&[E::ExportMarkdown])]),
+                    sub(t(TextKey::CopyToClipboard), [e(&[E::CopyMarkdown])]),
                     sub(
                         label("menu_file_location"),
                         [
@@ -799,13 +793,6 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                         [
                             c(&[C::ToggleSidebar, C::ToggleOutline, C::ToggleInfo]),
                             e(&[E::FileList, E::OutlinePanel]),
-                        ],
-                    ),
-                    sub(
-                        crate::i18n::settings_label(language, "minimap"),
-                        [
-                            e(&[E::Minimap]),
-                            e(&[E::MinimapLeft, E::MinimapRight, E::MinimapOff]),
                         ],
                     ),
                     sub(
@@ -1891,7 +1878,6 @@ mod native_menu_tests {
         assert!(direct(2).contains(&C::Undo));
         assert!(direct(2).contains(&C::Extra(E::Paste)));
         assert!(!direct(2).contains(&C::DuplicateLine));
-        assert!(!direct(4).contains(&C::Extra(E::MinimapLeft)));
         let exports = menus[1].items.iter().filter_map(|item| match item {
             gpui::MenuItem::Submenu(menu) if menu.items.iter().any(|item| matches!(
                 item, gpui::MenuItem::Action { action, .. }
@@ -1909,7 +1895,7 @@ mod native_menu_tests {
                         _ => panic!("export submenu should contain only formats"),
                     })
                     .collect::<Vec<_>>(),
-                ["Markdown", "HTML"]
+                ["Markdown"]
             );
         }
     }

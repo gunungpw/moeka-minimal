@@ -1987,7 +1987,6 @@ impl EditorView {
     /// anchor intentionally mutates `scroll_offset` after syntax fold/expand,
     /// which reads as view jitter during keyboard navigation.
     pub(crate) fn navigate_scroll_to_cursor(&mut self) {
-        self.minimap_state.cancel_drag();
         self.cancel_pending_scroll_navigation();
         self.sync_front_matter_group_focus();
         self.scroll_to_cursor();

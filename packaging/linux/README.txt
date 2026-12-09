@@ -33,14 +33,6 @@ still needs its normal graphics stack and fonts:
   sudo apt install libfontconfig1 libvulkan1 xdg-desktop-portal-gtk \
     fonts-dejavu-core fonts-noto-cjk wl-clipboard xclip
 
-Run a native export check in a working Wayland/X11 desktop with:
-
-  MOEKA_EXPORT_SMOKE_DIR=/path/to/disposable-directory ./Moeka
-
-This exports a built-in syntax gallery as HTML without restoring sessions.
-Inspect formatting, tables, formulas, diagrams and the final paragraph.
-Font fallback can affect line breaks.
-
 Debian uses the same package names. Fedora GNOME:
 
   sudo dnf install fontconfig vulkan-loader xdg-desktop-portal-gtk \

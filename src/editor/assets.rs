@@ -60,7 +60,6 @@ pub(crate) const FOLDER_CLOSED_SVG_PATH: &str = "assets/icons/filetree/folder-cl
 pub(crate) const MARKDOWN_SVG_PATH: &str = "assets/icons/filetree/markdown.svg";
 pub(crate) const OUTLINE_TOGGLE_SVG_PATH: &str = "assets/icons/editor/outline-toggle.svg";
 pub(crate) const OUTLINE_TOGGLE_MINI_SVG_PATH: &str = "assets/icons/editor/outline-toggle-mini.svg";
-pub(crate) const MINIMAP_TOGGLE_SVG_PATH: &str = "assets/icons/editor/minimap.svg";
 pub(crate) const INFO_PANEL_SVG_PATH: &str = "assets/icons/workspace/info.svg";
 pub(crate) const HISTORY_SVG_PATH: &str = "assets/icons/workspace/history.svg";
 pub(crate) const SHARE_SVG_PATH: &str = "assets/icons/workspace/share.svg";

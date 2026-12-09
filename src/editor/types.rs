@@ -51,7 +51,6 @@ pub(crate) enum FileKind {
     Code { language: String },
     Text,
     Image,
-    Pdf,
     Binary,
 }
 
@@ -86,26 +85,6 @@ pub(crate) struct ImageViewState {
     pub zoom_factor: f32,
     pub pan_x: f32,
     pub pan_y: f32,
-}
-
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
-#[serde(default)]
-pub(crate) struct PdfViewState {
-    pub page: usize,
-    pub fraction: f32,
-    pub zoom: f32,
-    pub thumbnail_scroll: f32,
-}
-
-impl Default for PdfViewState {
-    fn default() -> Self {
-        Self {
-            page: 0,
-            fraction: 0.0,
-            zoom: 1.0,
-            thumbnail_scroll: 0.0,
-        }
-    }
 }
 
 impl Default for ImageViewState {
@@ -176,7 +155,6 @@ pub(crate) struct OpenTab {
     pub source_word_wrap: bool,
     pub snapshot: EditorSnapshot,
     pub image_view: ImageViewState,
-    pub pdf_view: PdfViewState,
     pub is_preview: bool,
     pub is_dirty: bool,
     pub is_deleted: bool,

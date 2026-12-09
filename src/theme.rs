@@ -1,14 +1,5 @@
 use gpui::Hsla;
 
-#[derive(Clone, Copy)]
-pub struct MinimapPalette {
-    pub separator: Hsla,
-    pub placeholder: Hsla,
-    pub viewport: Hsla,
-    pub viewport_hover: Hsla,
-    pub viewport_pressed: Hsla,
-}
-
 impl Theme {
     pub(crate) fn dialog_secondary_hover_background(background: Hsla, preferred: Hsla) -> Hsla {
         if (preferred.l - background.l).abs() >= 0.06 {
@@ -24,16 +15,6 @@ impl Theme {
         Hsla {
             l: (background.l + if foreground.l >= 0.5 { -0.08 } else { 0.08 }).clamp(0.0, 1.0),
             ..background
-        }
-    }
-
-    pub fn minimap_palette(&self) -> MinimapPalette {
-        MinimapPalette {
-            separator: self.border_primary,
-            placeholder: with_alpha(self.bg_primary, 0.2),
-            viewport: with_alpha(self.text_bright, 0.22),
-            viewport_hover: with_alpha(self.text_accent, 0.38),
-            viewport_pressed: with_alpha(self.text_accent, 0.58),
         }
     }
 }

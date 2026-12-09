@@ -1282,7 +1282,6 @@ fn tab_to_record(tab: &OpenTab) -> TabSessionRecord {
             source_mode: tab.source_mode,
             source_word_wrap: tab.source_word_wrap,
             extra_cursors: tab.snapshot.extra_cursors.clone(),
-            pdf: tab.pdf_view,
         },
         recovery,
         history: TabHistoryIndex {
@@ -1344,7 +1343,6 @@ fn restore_tab_metadata(record: &TabSessionRecord, ui_language: UiLanguage) -> O
         source_word_wrap: record.view.source_word_wrap,
         snapshot,
         image_view: ImageViewState::default(),
-        pdf_view: record.view.pdf,
         is_preview: record.is_preview,
         is_dirty,
         is_deleted: false,
@@ -1654,7 +1652,6 @@ fn serialize_file_kind(kind: &FileKind) -> String {
         FileKind::Markdown => "markdown".to_string(),
         FileKind::Text => "text".to_string(),
         FileKind::Image => "image".to_string(),
-        FileKind::Pdf => "pdf".to_string(),
         FileKind::Binary => "binary".to_string(),
         FileKind::Code { language } => format!("code:{language}"),
     }
@@ -1665,7 +1662,7 @@ fn deserialize_file_kind(value: &str) -> Option<FileKind> {
         "markdown" => Some(FileKind::Markdown),
         "text" => Some(FileKind::Text),
         "image" => Some(FileKind::Image),
-        "pdf" => Some(FileKind::Pdf),
+        "pdf" => Some(FileKind::Binary),
         "binary" => Some(FileKind::Binary),
         "whiteboard" => Some(FileKind::Text),
         _ => value.strip_prefix("code:").map(|language| FileKind::Code {
@@ -1694,7 +1691,6 @@ fn settings_tab(id: String, language: UiLanguage) -> OpenTab {
             extra_cursors: Vec::new(),
         },
         image_view: ImageViewState::default(),
-        pdf_view: PdfViewState::default(),
         is_preview: false,
         is_dirty: false,
         is_deleted: false,
@@ -2376,7 +2372,6 @@ mod tests {
                 source_mode: false,
                 source_word_wrap: true,
                 extra_cursors: vec![(80, 70)],
-                pdf: Default::default(),
             },
             recovery: TabRecoveryState {
                 text: recovery_text.map(str::to_string),
@@ -2481,7 +2476,6 @@ mod tests {
                     extra_cursors: Vec::new(),
                 },
                 image_view: ImageViewState::default(),
-                pdf_view: PdfViewState::default(),
                 is_preview: false,
                 is_dirty: false,
                 is_deleted: false,
@@ -2527,7 +2521,6 @@ mod tests {
                 source_mode: false,
                 source_word_wrap: true,
                 extra_cursors: Vec::new(),
-                pdf: Default::default(),
             },
             recovery: TabRecoveryState::default(),
             history: TabHistoryIndex {

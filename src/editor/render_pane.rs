@@ -365,18 +365,6 @@ impl EditorView {
             let has_tabs = !this.tabs.is_empty();
             let is_settings = has_tabs && this.active_tab_is_settings();
             let editor_entity = cx.entity().clone();
-            let pane_width = this.pane_bounds.get(&pane_id).map_or_else(
-                || {
-                    (this.last_window_width - this.sidebar_width() - this.right_panel_width())
-                        .max(1.0)
-                },
-                |bounds| f32::from(bounds.size.width),
-            );
-            let minimap_width = if has_tabs && !is_settings {
-                this.minimap_width(pane_width)
-            } else {
-                0.0
-            };
             div()
                 .id(SharedString::from(format!("pane-{pane_id}")))
                 .relative()
@@ -387,12 +375,6 @@ impl EditorView {
                 .flex()
                 .flex_col()
                 .bg(this.styles.editor.editor_bg)
-                .when(this.active_tab_is_pdf(), |pane| {
-                    pane.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                        this.focus_pane(pane_id, cx);
-                        this.clear_sidebar_keyboard_focus();
-                    }))
-                })
                 .child(
                     canvas(
                         move |bounds, _window, cx| {
@@ -415,27 +397,6 @@ impl EditorView {
                     el.child(this.render_editor_pane(pane_id, window, cx))
                 })
                 .when(!has_tabs, |el| el.child(div().flex_1()))
-                .when(minimap_width > 0.0, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(this.tab_bar_height()))
-                            .bottom_0()
-                            .when(this.minimap_display_is_left(), |border| {
-                                border
-                                    .left(px((minimap_width - this.styles.minimap.border_width_px)
-                                        .max(0.0)))
-                            })
-                            .when(!this.minimap_display_is_left(), |border| {
-                                border.right(px((minimap_width
-                                    - this.styles.minimap.border_width_px)
-                                    .max(0.0)))
-                            })
-                            .w(px(this.styles.minimap.border_width_px))
-                            .bg(this.styles.minimap.colors.separator)
-                            .opacity(this.styles.minimap.opacity),
-                    )
-                })
                 .into_any_element()
         })
     }
@@ -531,9 +492,7 @@ impl EditorView {
     ) -> AnyElement {
         let _ = &window;
         let is_focused_pane = pane_id == self.focused_pane_id;
-        let renders_document = !self.active_tab_is_pdf()
-            && !self.active_tab_is_image()
-            && !self.active_tab_is_binary();
+        let renders_document = !self.active_tab_is_image() && !self.active_tab_is_binary();
         let editor_pane_views = renders_document.then(|| {
             let (content, overlay) = self.ensure_editor_pane_views(pane_id, cx);
             let active = is_focused_pane
@@ -562,10 +521,6 @@ impl EditorView {
             && (show_editor_toolbar
                 || self.toolbar_opacity_task.is_some()
                 || self.toolbar_opacity > self.styles.toolbar.toolbar_hidden_opacity + 0.01);
-        let minimap_width = self.minimap_width(editor_pane_width);
-        if minimap_width == 0.0 {
-            self.minimap_state = Default::default();
-        }
 
         div()
             .id(SharedString::from(format!("editor-pane-{pane_id}")))
@@ -576,8 +531,6 @@ impl EditorView {
             .overflow_hidden()
             .flex()
             .flex_row()
-            // Reverse layout, not prepaint order: capture editor geometry before the minimap.
-            .when(self.minimap_display_is_left(), |row| row.flex_row_reverse())
             .child(
                 div()
                     .id("editor-pane-content")
@@ -602,18 +555,13 @@ impl EditorView {
                         MouseButton::Left,
                         cx.listener(|this, event, window, cx| {
                             this.clear_sidebar_keyboard_focus();
-                            if this.active_tab_is_pdf() { return; }
                             this.on_mouse_down(event, window, cx);
                         }),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.active_tab_is_pdf() {
-                                this.open_pdf_context_menu(event.position, window, cx);
-                            } else {
-                                this.on_editor_context_menu(event, window, cx);
-                            }
+                            this.on_editor_context_menu(event, window, cx);
                         }),
                     )
                     .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -672,19 +620,15 @@ impl EditorView {
                             this.clear_sidebar_drag_state(cx);
                             this.clear_sidebar_keyboard_focus();
                             this.focus_pane(pane_id, cx);
-                            if this.active_tab_is_pdf() { return; }
                             this.insert_sidebar_items_as_wiki_links(&dragged.paths, cx);
                         },
                     ))
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                         this.clear_sidebar_drag_state(cx);
                         this.focus_pane(pane_id, cx);
-                        if this.active_tab_is_pdf() { return; }
                         this.import_external_paths_as_attachments(paths.paths(), cx);
                     }))
-                    .child(if self.active_tab_is_pdf() {
-                        self.render_pdf_view(cx)
-                    } else if self.active_tab_is_image() {
+                    .child(if self.active_tab_is_image() {
                         image_view::ImageViewElement {
                             editor: cx.entity().clone(),
                             pane_id,
@@ -965,13 +909,10 @@ impl EditorView {
                     )
                     .when(
                         self.search_visible
-                            && (self.active_tab_supports_text_search() || self.active_tab_is_pdf()),
+                            && self.active_tab_supports_text_search(),
                         |this: gpui::Stateful<gpui::Div>| this.child(self.render_search_bar(cx)),
                     ),
             )
-            .when(minimap_width > 0.0, |this| {
-                this.child(self.render_animated_minimap(pane_id, minimap_width, cx))
-            })
             .into_any_element()
     }
 }

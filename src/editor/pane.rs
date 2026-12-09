@@ -354,7 +354,6 @@ pane_state! {
     (outline_rail_collapsed_heading_lines, HashSet<usize>, HashSet::new()),
     (outline_panel_scroll_handle, ScrollHandle, ScrollHandle::new()),
     (scroll_offset, f32, 0.0),
-    (minimap_state, super::minimap::MinimapState, super::minimap::MinimapState::default()),
     (is_selecting, bool, false),
     (vertical_move_goal_x, Option<f32>, None),
     (last_scroll_cursor_visual_x, Option<f32>, None),

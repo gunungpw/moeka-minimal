@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, MouseButton, SharedString, div, prelude::*, px};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::export::{ExportFormat, ExportTarget};
+use super::export::ExportTarget;
 use super::*;
 
 #[derive(Clone)]
@@ -846,12 +846,7 @@ impl EditorView {
             .into_any_element()
     }
 
-    fn render_export_button(
-        &self,
-        format: ExportFormat,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_export_button(&self, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let state = crate::style::ControlState {
             disabled: !enabled,
             ..Default::default()
@@ -860,17 +855,17 @@ impl EditorView {
         let button = crate::ui::button::button_frame(style, state, self.ui_scale)
             .rounded_r(px(0.0))
             .border_r(px(0.0))
-            .child(format.label())
+            .child("Markdown")
             .when(enabled, |button| {
                 button.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.export_current(format, ExportTarget::File, cx);
+                        this.export_current(ExportTarget::File, cx);
                     }),
                 )
             });
-        let copied = self.export_is_copied(format);
+        let copied = self.export_is_copied();
         let copy_style = self.styles.utility_export_copy_button();
         let copy_state = crate::style::ControlState {
             selected: copied,
@@ -885,7 +880,7 @@ impl EditorView {
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.export_current(format, ExportTarget::Clipboard, cx);
+                        this.export_current(ExportTarget::Clipboard, cx);
                     }),
                 )
             });
@@ -1106,13 +1101,7 @@ impl EditorView {
                         }
                     }
                 })
-                .children(
-                    [ExportFormat::Markdown, ExportFormat::Html]
-                        .into_iter()
-                        .map(|format| {
-                            self.render_export_button(format, data.supports_text_export, cx)
-                        }),
-                )
+                .children([self.render_export_button(data.supports_text_export, cx)])
                 .into_any_element(),
             );
             content_y += export_height;

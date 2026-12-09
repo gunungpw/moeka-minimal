@@ -44,11 +44,11 @@ git diff --check
 - **Async identity**: validate the originating document, pane/tab, version, epoch, configuration, and cancellation before applying results. Closed panes must not redirect results elsewhere.
 - **Geometry**: distinguish UTF-8 bytes, UTF-16, graphemes, source lines, and display coordinates. Layout, painting, hit testing, selection, and IME share mappings; full, incremental, and lazy parsing agree.
 - **Editing**: one operation is one undo transaction; plan multi-cursor edits against the same original text. Preserve read-only behavior, structural content, literal composition/paste, and the viewport while the caret is visible.
-- **Caches**: propagate edit, theme, font, and zoom invalidation across affected panes and tabs. Previews and minimaps reuse accepted rendering resources within visibility and memory budgets.
+- **Caches**: propagate edit, theme, font, and zoom invalidation across affected panes and tabs. Previews reuse accepted rendering resources within visibility and memory budgets.
 - **Consistency**: menus and the palette share validation and dispatch. Controls use semantic styles, readable contrast, and system motion preferences; presentation animation stays separate from document updates. Preserve settings/session compatibility.
 - **Resource menus**: FileTree entries share menu order, selection rules and resource dispatch; tab menus share their resource section. Starred rows and FileList content/header controls share presentation. Retain accepted previews during refresh; a failed read must not trigger a render-driven retry loop.
 - **Localization**: use catalogs for UI and first-party runtime messages, including background/native helpers. Preserve external causes and document-controlled text; business logic uses stable identities rather than translated strings.
-- **Export**: HTML shares the editor's content and layout; Markdown passes the source text through. Inspect text, images, formulas, and diagrams on each target platform.
+- **Export**: Markdown passes the source text through.
 
 ## Data and performance safety
 

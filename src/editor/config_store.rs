@@ -188,8 +188,6 @@ pub(crate) struct TabSessionRecord {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct TabViewState {
     #[serde(default)]
-    pub pdf: super::PdfViewState,
-    #[serde(default)]
     pub cursor_offset: usize,
     #[serde(default)]
     pub cursor_anchor: usize,
@@ -210,7 +208,6 @@ pub(crate) struct TabViewState {
 impl Default for TabViewState {
     fn default() -> Self {
         Self {
-            pdf: super::PdfViewState::default(),
             cursor_offset: 0,
             cursor_anchor: 0,
             scroll_offset: 0.0,
@@ -399,7 +396,6 @@ mod tests {
         let revision = SettingsRevisionTracker::default();
         let old = AppSettings::default();
         let mut newer = old.clone();
-        newer.minimap_position = super::super::app_settings::MinimapPosition::Off;
         newer.theme = "One Dark".to_string();
         let generation = revision.register(&old, SettingsWriteStatus::Ready);
         let mut saved = Vec::new();
@@ -489,8 +485,6 @@ mod tests {
             workspace_search_width: None,
             file_list_visible: true,
             outline_rail_visible: true,
-            minimap_position: super::super::app_settings::MinimapPosition::Right,
-            minimap_last_side: None,
             show_whitespace: false,
             highlight_line_background: true,
             default_left_align: false,
@@ -817,7 +811,6 @@ mod tests {
                     source_mode: false,
                     source_word_wrap: true,
                     extra_cursors: vec![(9, 3)],
-                    pdf: Default::default(),
                 },
                 recovery: TabRecoveryState {
                     text: Some("unsaved draft".to_string()),

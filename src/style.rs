@@ -37,7 +37,6 @@ pub(crate) const FULLSCREEN_LEADING_MARGIN_PX: f32 = 8.0;
 
 /// Per-component style configuration, derived from the active theme.
 pub struct Styles {
-    pub minimap: MinimapStyles,
     pub line_diff: LineDiffStyles,
     pub self_drawn: SelfDrawnStyles,
     pub ui: UiStyles,
@@ -137,35 +136,6 @@ impl LineDiffStyles {
             restore_inset_px: 12.0,
             restore_text_color: with_alpha(theme.text_primary, 0.65),
             restore_hover_text_color: theme.text_primary,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct MinimapStyles {
-    pub width_px: f32,
-    pub opacity: f32,
-    pub min_pane_width_px: f32,
-    pub padding_px: f32,
-    pub min_handle_hit_height_px: f32,
-    pub border_width_px: f32,
-    pub diff_mark_width_px: f32,
-    pub diff_mark_min_height_px: f32,
-    pub colors: crate::theme::MinimapPalette,
-}
-
-impl MinimapStyles {
-    pub fn lane_width(&self, scale: f32) -> f32 {
-        self.width_px * scale
-    }
-
-    pub fn handle_color(&self, hovered: bool, pressed: bool) -> Hsla {
-        if pressed {
-            self.colors.viewport_pressed
-        } else if hovered {
-            self.colors.viewport_hover
-        } else {
-            self.colors.viewport
         }
     }
 }
@@ -2869,17 +2839,6 @@ impl Styles {
         };
         let cursor_fade = ui.base_spec.animations_enabled;
         let mut styles = Self {
-            minimap: MinimapStyles {
-                width_px: 96.0,
-                opacity: 0.4,
-                min_pane_width_px: 480.0,
-                padding_px: 4.0,
-                min_handle_hit_height_px: 18.0,
-                border_width_px: 1.0,
-                diff_mark_width_px: 3.0,
-                diff_mark_min_height_px: 2.0,
-                colors: theme.minimap_palette(),
-            },
             line_diff: LineDiffStyles::from_theme(theme, is_light),
             ui,
             self_drawn,

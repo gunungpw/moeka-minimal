@@ -1740,7 +1740,6 @@ impl EditorView {
         self.folded_section_ends.extend(missing);
         self.preserve_scroll_for_fold_change();
         self.table_cursor_paint_bounds = None;
-        self.minimap_state.clear_snapshot();
         self.invalidate_front_matter_control_geometry();
         self.invalidate_line_geometry_cache();
         self.layout_dirty = true;

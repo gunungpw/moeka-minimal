@@ -38,14 +38,11 @@ mod line_drag;
 mod list_viewport;
 mod menus;
 mod mermaid_worker;
-mod minimap;
 mod motion;
 mod navigation_io;
 mod notifications;
 mod outline;
 mod pane;
-mod pdf;
-mod pdf_view;
 mod preview_overlay;
 mod profiler;
 mod quick_open;
@@ -412,11 +409,6 @@ pub(crate) enum ContextMenuKind {
         tab_id: String,
     },
     Image,
-    Pdf {
-        tab_id: String,
-        content_id: usize,
-        image: Option<(usize, usize)>,
-    },
     Table {
         table_start_line: usize,
         row: usize,
@@ -830,14 +822,9 @@ pub(crate) struct LargeDocumentFrameBench {
     scroll_frame_intervals: Vec<Duration>,
     edit_frame_intervals: Vec<Duration>,
     frame_work_times: Vec<Duration>,
-    minimap_frame_times: Vec<Duration>,
-    minimap_max_marks: usize,
-    minimap_initial_text_bottom: Option<f32>,
-    minimap_initial_capture_height: Option<f32>,
     pending_visible_edit_scroll: Option<(f32, f32)>,
     visible_edit_samples: usize,
     visible_edit_max_scroll_delta: f32,
-    minimap_drag_benchmark: bool,
     edit_times: Vec<Duration>,
     character_edit_times: Vec<Duration>,
     newline_edit_times: Vec<Duration>,
@@ -872,14 +859,9 @@ impl LargeDocumentFrameBench {
             scroll_frame_intervals: Vec::new(),
             edit_frame_intervals: Vec::new(),
             frame_work_times: Vec::new(),
-            minimap_frame_times: Vec::new(),
-            minimap_max_marks: 0,
-            minimap_initial_text_bottom: None,
-            minimap_initial_capture_height: None,
             pending_visible_edit_scroll: None,
             visible_edit_samples: 0,
             visible_edit_max_scroll_delta: 0.0,
-            minimap_drag_benchmark: std::env::var_os("MOEKA_MINIMAP_DRAG_BENCH").is_some(),
             edit_times: Vec::new(),
             character_edit_times: Vec::new(),
             newline_edit_times: Vec::new(),
@@ -2225,8 +2207,6 @@ pub(crate) enum CodeBlockDisplayAction {
 }
 
 pub struct EditorView {
-    pdf_views: HashMap<String, gpui::Entity<pdf_view::PdfView>>,
-    pdf_search_counts: HashMap<String, usize>,
     pub buffer: Buffer,
     pub cursor: Cursor,
     pub(crate) extra_cursors: Vec<Cursor>,
@@ -2253,10 +2233,6 @@ pub struct EditorView {
     pub(crate) markdown_outline_epoch: usize,
     pub(crate) large_document_frame_bench: Option<LargeDocumentFrameBench>,
     pub(crate) scroll_offset: f32,
-    pub(crate) minimap_state: minimap::MinimapState,
-    minimap_motion: minimap::MinimapMotion,
-    minimap_motion_epoch: usize,
-    minimap_motion_task: Option<Task<()>>,
     pub(crate) is_selecting: bool,
     pub(crate) vertical_move_goal_x: Option<f32>,
     pub(crate) last_scroll_cursor_visual_x: Option<f32>,
@@ -3060,10 +3036,6 @@ impl EditorView {
         let init_padding_right = styles.editor.editor_padding_right_px;
         let init_scrollbar_opacity = styles.self_drawn.scrollbar.idle_opacity;
         let init_scrollbar_width = styles.self_drawn.scrollbar.width_px;
-        let minimap_motion = minimap::MinimapMotion::new(
-            app_settings.minimap_position,
-            app_settings.minimap_last_side,
-        );
         let mut this = Self {
             buffer,
             cursor: Cursor::new(),
@@ -3085,10 +3057,6 @@ impl EditorView {
             markdown_outline_epoch: 0,
             large_document_frame_bench: None,
             scroll_offset: 0.0,
-            minimap_state: minimap::MinimapState::default(),
-            minimap_motion,
-            minimap_motion_epoch: 0,
-            minimap_motion_task: None,
             is_selecting: false,
             vertical_move_goal_x: None,
             last_scroll_cursor_visual_x: None,
@@ -3200,8 +3168,6 @@ impl EditorView {
             table_size_hover: None,
             selected_handle: None,
             image_cache: HashMap::new(),
-            pdf_views: HashMap::new(),
-            pdf_search_counts: HashMap::new(),
             retired_images: Vec::new(),
             generated_preview_svg_cache: HashMap::new(),
             mermaid_preview_worker: Default::default(),
@@ -4037,7 +4003,7 @@ impl EditorView {
             0.0
         } else if self.editor_scrollbar_hovered || self.editor_scrollbar_drag.is_some() {
             self.styles.self_drawn.scrollbar.hover_opacity
-        } else if self.editor_scrollbar_revealed || self.minimap_state.is_dragging() {
+        } else if self.editor_scrollbar_revealed {
             self.styles.self_drawn.scrollbar.opacity
         } else {
             self.styles.self_drawn.scrollbar.idle_opacity
@@ -4207,15 +4173,7 @@ impl EditorView {
                     if !scrollbar::editor_scrollbar_idle_fade_allowed(
                         this.editor_scrollbar_hovered,
                         this.editor_scrollbar_drag.is_some(),
-                        this.minimap_state.is_dragging(),
                     ) {
-                        // Keep checking so cancelling a minimap drag without mouse-up can still fade.
-                        if this.minimap_state.is_dragging()
-                            && !this.editor_scrollbar_hovered
-                            && this.editor_scrollbar_drag.is_none()
-                        {
-                            this.schedule_editor_scrollbar_idle_fade(cx);
-                        }
                         return;
                     }
 
@@ -6015,20 +5973,6 @@ impl EditorView {
                                         active_tab_id.as_deref() == Some(tab.id.as_str());
                                 }
                                 if !tab.is_dirty {
-                                    if matches!(tab.file_kind, Some(FileKind::Pdf)) {
-                                        if let Some(view) = this.pdf_views.get(&tab.id).cloned() {
-                                            view.update(cx, |view, cx| {
-                                                view.reload(
-                                                    tab_path.clone(),
-                                                    &this.theme,
-                                                    this.ui_language,
-                                                    cx,
-                                                )
-                                            });
-                                        }
-                                        needs_notify = true;
-                                        continue;
-                                    }
                                     if !tab
                                         .file_kind
                                         .as_ref()
@@ -6155,7 +6099,6 @@ impl EditorView {
         self.line_diff_selection = None;
         self.line_diff_selection_dragging = false;
         self.preserve_scroll_for_fold_change();
-        self.minimap_state.clear_snapshot();
         self.table_cursor_paint_bounds = None;
         self.painted_ime_caret = None;
         self.invalidate_line_geometry_cache();
@@ -7457,7 +7400,6 @@ impl EditorView {
 
     pub(crate) fn pause_cursor_blinking(&mut self, cx: &mut Context<Self>) {
         self.sync_line_diff_comparison_cursor(cx);
-        self.minimap_state.clear_snapshot();
         self.reconcile_folded_cursors();
         self.schedule_fold_ime_cancellation(cx);
         self.sync_front_matter_group_focus();
@@ -7567,7 +7509,6 @@ impl EditorView {
         if let Some(index) = self.active_tab_index() {
             self.tabs[index].heading_title_cache.get_mut().take();
         }
-        self.minimap_state.clear_snapshot();
         self.clear_occurrence_reveal();
         self.document_mode_scroll_anchor = None;
         self.fold_scroll_guard = None;
@@ -9036,10 +8977,6 @@ impl EditorView {
             .is_some_and(FileKind::supports_text_search)
     }
 
-    pub(crate) fn active_tab_is_pdf(&self) -> bool {
-        matches!(self.active_file_kind(), Some(FileKind::Pdf))
-    }
-
     pub(crate) fn active_tab_supports_persistent_save(&self) -> bool {
         !self.active_tab_is_read_only()
             && self
@@ -9117,7 +9054,6 @@ impl EditorView {
         if !self.active_tab_can_start_content_edit() {
             return false;
         }
-        self.minimap_state.cancel_drag();
         if self.reading_mode {
             self.set_document_mode(DocumentMode::Edit, cx);
         }
@@ -10062,7 +9998,6 @@ impl EditorView {
     }
 
     pub(crate) fn restore_tab_snapshot_state(&mut self, snapshot: &EditorSnapshot) {
-        self.minimap_state = Default::default();
         self.table_boundary_caret = None;
         self.table_source = None;
         self.buffer = Buffer::from_text(&snapshot.text);
@@ -12279,7 +12214,7 @@ pub(crate) use moeka_fs::search::should_skip_path;
 pub(crate) fn classify_file_kind_for_bytes(path: &Path, bytes: &[u8]) -> FileKind {
     use moeka_fs::content::{ContentKind, classify_content};
     match classify_content(path, bytes) {
-        ContentKind::Pdf => return FileKind::Pdf,
+        ContentKind::Pdf => return FileKind::Binary,
         ContentKind::Markdown => return FileKind::Markdown,
         ContentKind::Image => return FileKind::Image,
         ContentKind::Binary => return FileKind::Binary,
@@ -12496,9 +12431,7 @@ pub(crate) fn parse_decorations_for_file_kind(
     match file_kind {
         FileKind::Markdown => markdown::parse_decorations(text),
         FileKind::Code { language } => plain_text_decorations(text, Some(language.clone())),
-        FileKind::Text | FileKind::Image | FileKind::Pdf | FileKind::Binary => {
-            plain_text_decorations(text, None)
-        }
+        FileKind::Text | FileKind::Image | FileKind::Binary => plain_text_decorations(text, None),
     }
 }
 
@@ -12562,7 +12495,6 @@ impl EditorView {
     }
 
     fn clear_line_display_info(&mut self) {
-        self.minimap_state.clear_snapshot();
         self.invalidate_front_matter_control_geometry();
         self.line_display_info = LineDisplayCache::new();
         self.reset_sparse_line_geometry();
@@ -12588,7 +12520,6 @@ impl EditorView {
     /// allocation, which is what leaves a multi-hundred-megabyte document
     /// resident even though nothing is open.
     pub(crate) fn release_document_state(&mut self) {
-        self.minimap_state = Default::default();
         self.document_mode_scroll_anchor = None;
         self.fold_scroll_guard = None;
         self.table_source = None;
@@ -12715,7 +12646,6 @@ impl EditorView {
         }
 
         if geometry_changed {
-            self.minimap_state.clear_snapshot();
             self.invalidate_line_geometry_cache();
         }
         self.maybe_trim_line_display_info_cache_after_update();
@@ -12889,17 +12819,9 @@ impl EditorView {
         if bench.frame
             < LARGE_DOCUMENT_FRAME_BENCH_WARMUP + LARGE_DOCUMENT_FRAME_BENCH_SCROLL_FRAMES
         {
-            if bench.minimap_drag_benchmark && self.app_settings.minimap_position.is_visible() {
-                self.advance_minimap_drag_benchmark(
-                    bench.frame,
-                    LARGE_DOCUMENT_FRAME_BENCH_WARMUP + LARGE_DOCUMENT_FRAME_BENCH_SCROLL_FRAMES,
-                );
-            } else {
-                self.scroll_offset += self.line_height_for_block(&BlockType::Normal) * 3.0;
-            }
+            self.scroll_offset += self.line_height_for_block(&BlockType::Normal) * 3.0;
             self.clamp_scroll();
         } else {
-            self.minimap_state.cancel_drag();
             let started = Instant::now();
             let operation = (bench.frame
                 - LARGE_DOCUMENT_FRAME_BENCH_WARMUP
@@ -13135,29 +13057,6 @@ impl EditorView {
             "history_operation_p95_ms": percentile(&bench.history_times, 95),
             "syntax_view_samples": bench.syntax_view_samples,
             "syntax_view_misses": bench.syntax_view_misses,
-        });
-        output["minimap"] = serde_json::json!({
-            "enabled": self.app_settings.minimap_position.is_visible(),
-            "position": self.app_settings.minimap_position,
-            "track_bounds": self.minimap_state.track_bounds().map(|bounds| [
-                f32::from(bounds.left()), f32::from(bounds.top()),
-                f32::from(bounds.size.width), f32::from(bounds.size.height),
-            ]),
-            "editor_origin": self.visible_geometry_viewport.map(|(origin, _)| [
-                f32::from(origin.x), f32::from(origin.y),
-            ]),
-            "preparation_p95_ms": percentile(&bench.minimap_frame_times, 95),
-            "preparation_p99_ms": percentile(&bench.minimap_frame_times, 99),
-            "max_marks": bench.minimap_max_marks,
-            "initial_text_bottom": bench.minimap_initial_text_bottom,
-            "initial_capture_height": bench.minimap_initial_capture_height,
-            "drag_benchmark": bench.minimap_drag_benchmark,
-            "viewport_width": self.last_viewport_width,
-            "viewport_height": self.last_viewport_height,
-            "ui_scale": self.ui_scale,
-            "source_mode": self.source_mode,
-            "code_or_text": self.active_tab_is_non_markdown_text(),
-            "word_wrap": self.editor_wraps_to_available_width(),
         });
         output["visible_edit_samples"] = serde_json::json!(bench.visible_edit_samples);
         output["visible_edit_max_scroll_delta_px"] =
@@ -13785,7 +13684,6 @@ pub(super) fn builtin_welcome_tab(ui_language: UiLanguage) -> OpenTab {
             extra_cursors: Vec::new(),
         },
         image_view: ImageViewState::default(),
-        pdf_view: PdfViewState::default(),
         is_preview: false,
         is_dirty: false,
         is_deleted: false,

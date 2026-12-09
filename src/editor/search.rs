@@ -323,7 +323,7 @@ impl EditorView {
     }
 
     pub(crate) fn on_find(&mut self, _: &Find, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.active_tab_supports_text_search() && !self.active_tab_is_pdf() {
+        if !self.active_tab_supports_text_search() {
             return;
         }
         self.open_search(false, window, cx);
@@ -397,7 +397,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.active_tab_supports_text_search() && !self.active_tab_is_pdf() {
+        if !self.active_tab_supports_text_search() {
             return;
         }
         self.pending_typing_scroll_guard = None;
@@ -579,13 +579,6 @@ impl EditorView {
     }
 
     pub(crate) fn dismiss_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab_is_pdf()
-            && let Some(view) = self.active_pdf_view().cloned()
-        {
-            view.update(cx, |view, cx| {
-                view.search(String::new(), false, false, false, cx)
-            });
-        }
         self.search_visible = false;
         self.cancel_search_scan();
         self.search_matches.clear();
@@ -597,17 +590,6 @@ impl EditorView {
     }
 
     pub(crate) fn run_search(&mut self, cx: &mut Context<Self>) {
-        if self.active_tab_is_pdf() {
-            let query = self.search_query.clone();
-            let case = self.search_case_sensitive;
-            let word = self.search_whole_word;
-            let regex = self.search_use_regex;
-            if let Some(view) = self.active_pdf_view().cloned() {
-                view.update(cx, |view, cx| view.search(query, case, word, regex, cx));
-            }
-            cx.notify();
-            return;
-        }
         // Any in-flight scan belongs to the previous query.
         self.cancel_search_scan();
         self.search_matches.clear();
@@ -796,12 +778,6 @@ impl EditorView {
     }
 
     pub(crate) fn search_navigate(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if self.active_tab_is_pdf() {
-            if let Some(view) = self.active_pdf_view().cloned() {
-                view.update(cx, |view, cx| view.search_navigate(forward, cx));
-            }
-            return;
-        }
         self.pending_typing_scroll_guard = None;
         if !self.search_visible && !self.search_query.is_empty() {
             self.search_visible = true;
@@ -967,18 +943,11 @@ impl EditorView {
             && !self.search_query.is_empty()
             && !self.search_matches.is_empty();
 
-        let pdf = self.active_pdf_view().map(|view| view.read(cx));
-        let match_count = if let Some(pdf) = pdf {
-            pdf.search_matches.len()
-        } else {
-            self.search_matches.len()
-        };
-        let current_idx = pdf.map_or(self.search_current_index, |pdf| pdf.search_current);
+        let match_count = self.search_matches.len();
+        let current_idx = self.search_current_index;
         // A trailing ellipsis marks a total that is still climbing.
-        let scanning = pdf.map_or(!self.search_scan_complete, |pdf| pdf.searching);
-        let counter_text = if let Some(error) = pdf.and_then(|pdf| pdf.search_error.clone()) {
-            error
-        } else if match_count > 0 {
+        let scanning = !self.search_scan_complete;
+        let counter_text = if match_count > 0 {
             format!(
                 "{} / {}{}",
                 current_idx.map(|index| index + 1).unwrap_or(0),

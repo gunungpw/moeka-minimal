@@ -35,8 +35,6 @@ pulldown-cmark = { version = "0.13.0", default-features = false, features = [
 ] }
 unicode-segmentation = "1.10"
 image = "0.25"
-hayro = "0.9"
-lol_html = "2"
 jxl-oxide = { version = "0.12.6", default-features = false, features = ["image", "moxcms"] }
 syntect = { version = "5.2", default-features = false, features = [
   "default-fancy",

@@ -30,87 +30,6 @@ impl ThemeMode {
     }
 }
 
-#[derive(serde::Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum MinimapPosition {
-    Left,
-    #[default]
-    Right,
-    Off,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum MinimapSide {
-    Left,
-    #[default]
-    Right,
-}
-
-impl MinimapSide {
-    pub(crate) fn position(self) -> MinimapPosition {
-        match self {
-            Self::Left => MinimapPosition::Left,
-            Self::Right => MinimapPosition::Right,
-        }
-    }
-}
-
-impl MinimapPosition {
-    pub(crate) const ALL: [Self; 3] = [Self::Left, Self::Right, Self::Off];
-
-    pub(crate) fn is_visible(self) -> bool {
-        self != Self::Off
-    }
-
-    pub(crate) fn side(self) -> Option<MinimapSide> {
-        match self {
-            Self::Left => Some(MinimapSide::Left),
-            Self::Right => Some(MinimapSide::Right),
-            Self::Off => None,
-        }
-    }
-
-    pub(crate) fn toggled(self, last_side: Option<MinimapSide>) -> Self {
-        if self.is_visible() {
-            Self::Off
-        } else {
-            last_side.unwrap_or_default().position()
-        }
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for MinimapPosition {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct PositionVisitor;
-        impl serde::de::Visitor<'_> for PositionVisitor {
-            type Value = MinimapPosition;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("left, right, off, or a legacy boolean")
-            }
-
-            fn visit_bool<E: serde::de::Error>(self, visible: bool) -> Result<Self::Value, E> {
-                Ok(if visible {
-                    MinimapPosition::Right
-                } else {
-                    MinimapPosition::Off
-                })
-            }
-
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
-                match value {
-                    "left" => Ok(MinimapPosition::Left),
-                    "right" => Ok(MinimapPosition::Right),
-                    "off" => Ok(MinimapPosition::Off),
-                    _ => Err(E::unknown_variant(value, &["left", "right", "off"])),
-                }
-            }
-        }
-        deserializer.deserialize_any(PositionVisitor)
-    }
-}
-
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
 pub(crate) struct AppSettings {
     #[serde(default)]
@@ -168,10 +87,6 @@ pub(crate) struct AppSettings {
     pub workspace_stars: Vec<WorkspaceStars>,
     #[serde(default = "default_outline_rail_visible")]
     pub outline_rail_visible: bool,
-    #[serde(default, alias = "minimap_visible")]
-    pub minimap_position: MinimapPosition,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub minimap_last_side: Option<MinimapSide>,
     #[serde(default = "default_show_whitespace")]
     pub show_whitespace: bool,
     #[serde(default = "default_highlight_line_background")]
@@ -385,8 +300,6 @@ impl Default for AppSettings {
             starred_files: Vec::new(),
             workspace_stars: Vec::new(),
             outline_rail_visible: default_outline_rail_visible(),
-            minimap_position: MinimapPosition::default(),
-            minimap_last_side: None,
             show_whitespace: default_show_whitespace(),
             highlight_line_background: default_highlight_line_background(),
             default_left_align: false,
@@ -763,7 +676,7 @@ pub(crate) fn theme_kind_to_string(kind: ThemeKind) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppSettings, MinimapPosition, theme_kind_to_string};
+    use super::{AppSettings, theme_kind_to_string};
     use crate::editor::workspace_strip::WorkspaceKey;
 
     #[test]
@@ -941,71 +854,15 @@ mod tests {
         let settings = AppSettings::default();
 
         assert!(settings.simple_mode);
-        assert_eq!(settings.minimap_position, MinimapPosition::Right);
         assert_eq!(settings.attachment_location, "workspace_folder");
         assert_eq!(settings.attachment_folder, "attachments");
 
         let missing_fields: AppSettings = serde_yaml::from_str("{}\n").expect("default settings");
         assert!(missing_fields.simple_mode);
-        assert_eq!(missing_fields.minimap_position, MinimapPosition::Right);
         assert_eq!(missing_fields.attachment_location, "workspace_folder");
         assert_eq!(missing_fields.attachment_folder, "attachments");
         assert_eq!(missing_fields.link_syntax, "markdown");
         assert_eq!(missing_fields.link_path_style, "relative");
-    }
-
-    #[test]
-    fn minimap_defaults_on_without_overriding_saved_opt_out() {
-        let missing: AppSettings = serde_yaml::from_str("{}").unwrap();
-        let disabled: AppSettings = serde_yaml::from_str("minimap_visible: false").unwrap();
-        assert_eq!(
-            AppSettings::default().minimap_position,
-            MinimapPosition::Right
-        );
-        assert_eq!(missing.minimap_position, MinimapPosition::Right);
-        assert_eq!(disabled.minimap_position, MinimapPosition::Off);
-        let restored: AppSettings =
-            serde_yaml::from_str(&serde_yaml::to_string(&disabled).unwrap()).unwrap();
-        assert_eq!(restored.minimap_position, MinimapPosition::Off);
-    }
-
-    #[test]
-    fn minimap_positions_roundtrip_and_migrate_legacy_boolean_settings() {
-        for (value, expected) in [
-            ("left", MinimapPosition::Left),
-            ("right", MinimapPosition::Right),
-            ("off", MinimapPosition::Off),
-        ] {
-            let settings: AppSettings =
-                serde_yaml::from_str(&format!("minimap_position: {value}")).unwrap();
-            assert_eq!(settings.minimap_position, expected);
-            let yaml = serde_yaml::to_string(&settings).unwrap();
-            assert!(!yaml.contains("minimap_visible"));
-            assert!(yaml.contains(&format!("minimap_position: {value}")));
-            assert_eq!(
-                serde_yaml::from_str::<AppSettings>(&yaml).unwrap(),
-                settings
-            );
-        }
-        let legacy: AppSettings = serde_yaml::from_str("minimap_visible: true").unwrap();
-        assert_eq!(legacy.minimap_position, MinimapPosition::Right);
-        assert!(serde_yaml::from_str::<AppSettings>("minimap_position: invalid").is_err());
-        assert!(serde_yaml::from_str::<AppSettings>("minimap_position: 1").is_err());
-        assert!(
-            serde_yaml::from_str::<AppSettings>("minimap_position: left\nminimap_visible: false")
-                .is_err()
-        );
-        assert_eq!(
-            MinimapPosition::ALL,
-            [
-                MinimapPosition::Left,
-                MinimapPosition::Right,
-                MinimapPosition::Off
-            ]
-        );
-        assert!(MinimapPosition::Left.is_visible());
-        assert!(MinimapPosition::Right.is_visible());
-        assert!(!MinimapPosition::Off.is_visible());
     }
 
     #[test]

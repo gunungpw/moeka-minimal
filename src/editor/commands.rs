@@ -64,9 +64,7 @@ macro_rules! commands {
 
 commands! {
     ExportMarkdown => ("export_markdown", "Export", "Export Markdown to a file"),
-    ExportHtml => ("export_html", "Export", "Export HTML to a file"),
     CopyMarkdown => ("copy_markdown", "Export", "Copy document as Markdown"),
-    CopyHtml => ("copy_html", "Export", "Copy document as HTML"),
     OpenWorkspace => ("open_workspace", "File", "Open a workspace folder"),
     ChooseWorkspace => ("switch_workspace", "File", "Switch workspace"),
     CloseWorkspace => ("close_workspace", "File", "Close the current workspace"),
@@ -147,10 +145,6 @@ commands! {
     Indentation => ("document_indentation", "View", "Choose document indentation"),
     FileList => ("toggle_file_list", "View", "Toggle file list"),
     OutlinePanel => ("toggle_outline_panel", "View", "Toggle outline panel"),
-    Minimap => ("toggle_minimap", "View", "Toggle minimap"),
-    MinimapLeft => ("minimap_left", "View", "Move minimap to the left"),
-    MinimapRight => ("minimap_right", "View", "Move minimap to the right"),
-    MinimapOff => ("minimap_off", "View", "Hide minimap"),
     StarredSection => ("toggle_starred_section", "View", "Toggle starred section"),
     CollapseDirectories => ("collapse_directories", "View", "Collapse all directories"),
     ExpandDirectories => ("expand_directories", "View", "Expand all directories"),
@@ -213,15 +207,14 @@ impl ExtraCommand {
     pub(crate) fn title(self, language: UiLanguage) -> String {
         use ExtraCommand::*;
         let t = |key| i18n::translate(language, key).to_string();
-        if let Some((format, target)) = self.export() {
+        if let Some(target) = self.export() {
             return format!(
-                "{} · {}",
+                "{} · Markdown",
                 t(if target == export::ExportTarget::File {
                     TextKey::ExportToFile
                 } else {
                     TextKey::CopyToClipboard
-                }),
-                format.label()
+                })
             );
         }
         match self {
@@ -326,14 +319,12 @@ impl ExtraCommand {
         }
     }
 
-    pub(super) fn export(self) -> Option<(export::ExportFormat, export::ExportTarget)> {
+    pub(super) fn export(self) -> Option<export::ExportTarget> {
         use ExtraCommand::*;
-        use export::{ExportFormat as F, ExportTarget as T};
+        use export::ExportTarget as T;
         Some(match self {
-            ExportMarkdown => (F::Markdown, T::File),
-            ExportHtml => (F::Html, T::File),
-            CopyMarkdown => (F::Markdown, T::Clipboard),
-            CopyHtml => (F::Html, T::Clipboard),
+            ExportMarkdown => T::File,
+            CopyMarkdown => T::Clipboard,
             _ => return None,
         })
     }
@@ -593,13 +584,6 @@ impl EditorView {
         let writable =
             text && !self.active_tab_is_read_only() && self.line_diff_selection.is_none();
         let root = !self.sidebar_root.as_os_str().is_empty();
-        let pdf = self.active_tab_is_pdf();
-        let pdf_match_count = self
-            .active_tab_id
-            .as_ref()
-            .and_then(|id| self.pdf_search_counts.get(id))
-            .copied()
-            .unwrap_or(0);
         let mut require = |condition: bool, key: &'static str| {
             if !condition && state.reason.is_none() {
                 state.enabled = false;
@@ -642,7 +626,7 @@ impl EditorView {
             }
             C::NextTab | C::PreviousTab => require(self.tabs.len() > 1, "requires_other_tab"),
             C::FocusNextPane => require(self.visible_pane_ids().len() > 1, "requires_other_pane"),
-            C::Find => require(text || pdf, "requires_text"),
+            C::Find => require(text, "requires_text"),
             C::Bold
             | C::Italic
             | C::Underline
@@ -686,7 +670,7 @@ impl EditorView {
             C::ReopenClosedTab => {
                 require(!self.recently_closed_tabs.is_empty(), "command_unavailable")
             }
-            C::SelectAll => require(input || text || pdf, "requires_text"),
+            C::SelectAll => require(input || text, "requires_text"),
             C::SelectNextOccurrence
             | C::SelectAllOccurrences
             | C::Fold
@@ -704,7 +688,7 @@ impl EditorView {
                     require(writable && !input, "requires_editable");
                 }
                 match extra {
-                    E::Copy => require(input || text || pdf, "requires_text"),
+                    E::Copy => require(input || text, "requires_text"),
                     E::Paste => require(input || text, "requires_text"),
                     E::Cut | E::PastePlain => require(input || writable, "requires_editable"),
                     E::CopyPlain => require(markdown, "requires_markdown"),
@@ -717,7 +701,7 @@ impl EditorView {
                     | E::SelectLineStart
                     | E::SelectLineEnd => require(input || text, "requires_text"),
                     E::DocumentStart | E::DocumentEnd | E::PageDown => {
-                        require((text || pdf) && !input, "requires_text")
+                        require(text && !input, "requires_text")
                     }
                     E::SelectLine
                     | E::SelectDocumentStart
@@ -767,12 +751,7 @@ impl EditorView {
                     | E::CycleMode
                     | E::PreviousMode => require(text, "requires_text"),
                     E::FindNext | E::FindPrevious => require(
-                        self.search_visible
-                            && if pdf {
-                                pdf_match_count > 0
-                            } else {
-                                !self.search_matches.is_empty()
-                            },
+                        self.search_visible && !self.search_matches.is_empty(),
                         "requires_search",
                     ),
                     E::CloseSearch | E::SearchCase | E::SearchWord | E::SearchRegex => {
@@ -869,18 +848,6 @@ impl EditorView {
             C::Extra(E::OutlinePanel) => {
                 Some(self.utility_panel == Some(RightUtilityPanel::Outline))
             }
-            C::Extra(E::Minimap) => {
-                Some(self.app_settings.minimap_position != app_settings::MinimapPosition::Off)
-            }
-            C::Extra(E::MinimapLeft) => {
-                Some(self.app_settings.minimap_position == app_settings::MinimapPosition::Left)
-            }
-            C::Extra(E::MinimapRight) => {
-                Some(self.app_settings.minimap_position == app_settings::MinimapPosition::Right)
-            }
-            C::Extra(E::MinimapOff) => {
-                Some(self.app_settings.minimap_position == app_settings::MinimapPosition::Off)
-            }
             C::Extra(E::ThemeAuto) => {
                 Some(self.app_settings.theme_mode() == app_settings::ThemeMode::Auto)
             }
@@ -962,8 +929,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         use ExtraCommand as E;
-        if let Some((format, target)) = command.export() {
-            self.export_current(format, target, cx);
+        if let Some(target) = command.export() {
+            self.export_current(target, cx);
             return;
         }
         if let Some(level) = command.heading() {
@@ -1106,17 +1073,6 @@ impl EditorView {
             E::Indentation => self.open_indentation_picker(anchor, window, cx),
             E::FileList => self.toggle_file_list_visible(cx),
             E::OutlinePanel => self.toggle_outline_panel(cx),
-            E::Minimap => self.toggle_minimap_visibility(cx),
-            E::MinimapLeft | E::MinimapRight | E::MinimapOff => {
-                self.apply_settings_option_action(
-                    settings_panel::SettingsOptionAction::Minimap(match command {
-                        E::MinimapLeft => app_settings::MinimapPosition::Left,
-                        E::MinimapRight => app_settings::MinimapPosition::Right,
-                        _ => app_settings::MinimapPosition::Off,
-                    }),
-                    cx,
-                );
-            }
             E::StarredSection => self.toggle_starred_section(cx),
             E::CollapseDirectories => self.collapse_all_dirs(cx),
             E::ExpandDirectories => self.expand_all_dirs(cx),
@@ -1216,9 +1172,7 @@ impl EditorView {
             E::RuntimeProfile => dispatch!(ToggleRuntimeProfile),
             E::ProfileSnapshot => dispatch!(WriteRuntimeProfileSnapshot),
             E::ExportMarkdown
-            | E::ExportHtml
             | E::CopyMarkdown
-            | E::CopyHtml
             | E::Heading1
             | E::Heading2
             | E::Heading3
@@ -1308,9 +1262,7 @@ mod tests {
         // alone would pass when both accidentally dropped a feature.
         for key in [
             "export_markdown",
-            "export_html",
             "copy_markdown",
-            "copy_html",
             "open_workspace",
             "close_workspace",
             "reveal_file",
@@ -1362,9 +1314,6 @@ mod tests {
             "document_indentation",
             "toggle_file_list",
             "toggle_outline_panel",
-            "minimap_left",
-            "minimap_right",
-            "minimap_off",
             "filter_files",
             "file_sort",
             "collapse_directories",
@@ -1456,34 +1405,6 @@ mod tests {
     mod dispatch {
         use super::*;
         use gpui::{AppContext, IntoElement, Render, div, prelude::*};
-
-        #[gpui::test]
-        fn pdf_command_capabilities_keep_reader_read_only(cx: &mut gpui::TestAppContext) {
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("unchanged"), false))
-            });
-            editor.update(cx, |editor, _| {
-                editor.active_file_kind_cache = Some(FileKind::Pdf);
-                for command in [
-                    CommandId::Find,
-                    CommandId::SelectAll,
-                    CommandId::Extra(ExtraCommand::Copy),
-                ] {
-                    assert!(editor.command_state(command).enabled, "{command:?}");
-                }
-                for command in [
-                    CommandId::Save,
-                    CommandId::SaveAs,
-                    CommandId::Bold,
-                    CommandId::Undo,
-                    CommandId::Extra(ExtraCommand::Cut),
-                    CommandId::Extra(ExtraCommand::Paste),
-                ] {
-                    assert!(!editor.command_state(command).enabled, "{command:?}");
-                }
-                assert_eq!(editor.buffer.text(), "unchanged");
-            });
-        }
 
         #[gpui::test]
         fn command_declared_actions_have_coverage_or_an_explicit_exclusion(
@@ -2070,7 +1991,7 @@ mod tests {
                     .copied()
                     .filter(|command| command.export().is_some())
                     .collect::<Vec<_>>();
-                assert_eq!(export_commands.len(), 4);
+                assert_eq!(export_commands.len(), 2);
                 for command in &export_commands {
                     assert!(editor.command_state(CommandId::Extra(*command)).enabled);
                 }

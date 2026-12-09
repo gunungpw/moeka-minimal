@@ -1831,9 +1831,6 @@ impl EditorView {
     }
 
     pub(crate) fn on_up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scroll_pdf(-0.08, None, cx) {
-            return;
-        }
         if self.move_line_diff_selection_vertical(false, false, cx) {
             return;
         }
@@ -1917,9 +1914,6 @@ impl EditorView {
     }
 
     pub(crate) fn on_down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
-        if self.scroll_pdf(0.08, None, cx) {
-            return;
-        }
         if self.move_line_diff_selection_vertical(true, false, cx) {
             return;
         }
@@ -2176,12 +2170,6 @@ impl EditorView {
     }
 
     pub(crate) fn on_select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab_is_pdf() {
-            if let Some(view) = self.active_pdf_view().cloned() {
-                view.update(cx, |view, cx| view.select_all(cx));
-            }
-            return;
-        }
         if self.line_diff_selection.is_some() {
             self.move_line_diff_selection_document_edge(false, false, cx);
             self.move_line_diff_selection_document_edge(true, true, cx);
@@ -2799,15 +2787,6 @@ impl EditorView {
     }
 
     pub(crate) fn on_copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab_is_pdf() {
-            if let Some(text) = self
-                .active_pdf_view()
-                .and_then(|view| view.read(cx).selected_text())
-            {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            }
-            return;
-        }
         if self.copy_line_diff_selection_to_clipboard(cx) {
             return;
         }
@@ -3018,9 +2997,6 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.scroll_pdf(0.0, Some(false), cx) {
-            return;
-        }
         if self.move_line_diff_selection_document_edge(false, false, cx) {
             return;
         }
@@ -3042,9 +3018,6 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.scroll_pdf(0.0, Some(true), cx) {
-            return;
-        }
         if self.move_line_diff_selection_document_edge(true, false, cx) {
             return;
         }
@@ -3299,9 +3272,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.scroll_pdf(0.9, None, cx) {
-            return;
-        }
         if self.line_diff_selection.is_some() {
             let mut remaining = self.editor_visible_height();
             while remaining > 0.0 {

@@ -721,7 +721,6 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.prune_pdf_views();
         if !self.sidebar_root.as_os_str().is_empty() {
             self.ensure_sidebar_filter_input(cx);
         }
@@ -805,10 +804,6 @@ impl Render for EditorView {
         self.execute_pending_command(window, cx);
         self.sync_command_window(window, cx);
         if !window.is_window_active() {
-            self.minimap_state.cancel_drag();
-            for pane in &mut self.panes {
-                pane.state.minimap_state.cancel_drag();
-            }
             self.cancel_line_drag(cx);
             self.cancel_table_handle_press(cx);
             self.clear_table_handle_hover(cx);
@@ -849,31 +844,6 @@ impl Render for EditorView {
             canvas(
                 |_, _, _| (),
                 move |_, _, window, _cx| {
-                    window.on_mouse_event({
-                        let editor = editor.clone();
-                        move |event: &MouseMoveEvent, phase, _, cx| {
-                            if phase.capture()
-                                && editor.update(cx, |this, cx| {
-                                    this.update_minimap_drag(event.position, !event.dragging(), cx)
-                                })
-                            {
-                                cx.stop_propagation();
-                            }
-                        }
-                    });
-                    window.on_mouse_event({
-                        let editor = editor.clone();
-                        move |event: &MouseUpEvent, phase, _, cx| {
-                            if phase.capture()
-                                && event.button == MouseButton::Left
-                                && editor.update(cx, |this, cx| {
-                                    this.update_minimap_drag(event.position, true, cx)
-                                })
-                            {
-                                cx.stop_propagation();
-                            }
-                        }
-                    });
                     window.on_mouse_event({
                         let editor = editor.clone();
                         move |event: &MouseMoveEvent, phase, _, cx| {

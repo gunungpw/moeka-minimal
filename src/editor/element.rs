@@ -2117,8 +2117,6 @@ pub(crate) struct EditorElement {
 }
 
 pub(crate) struct EditorPrepaintState {
-    painted_scroll_offset: f32,
-    painted_viewport_top: f32,
     hitbox: Hitbox,
     line_diff_hitboxes: Vec<Hitbox>,
     line_diff_marker_hitboxes: Vec<Hitbox>,
@@ -2187,197 +2185,6 @@ pub(crate) struct EditorPrepaintState {
     preview_zoom_buttons: Vec<CodeBlockCopyButtonPaint>,
     preview_zoom_hitboxes: Vec<Hitbox>,
     tooltips: Vec<(Hitbox, Bounds<Pixels>, SharedString)>,
-}
-
-impl EditorPrepaintState {
-    fn minimap_snapshot(
-        &self,
-        bounds: Bounds<Pixels>,
-        background: Hsla,
-        rule_color: Hsla,
-        include_gutter: bool,
-        limit: usize,
-    ) -> super::minimap::Snapshot {
-        let mut snapshot = super::minimap::Snapshot::new(
-            bounds,
-            self.painted_scroll_offset as f64
-                + (f32::from(bounds.top()) - self.painted_viewport_top) as f64,
-            background,
-            limit,
-        );
-        // Preserve the document paint order, but omit transient editor chrome and selection.
-        let horizontal_clip = self
-            .horizontal_editor_clip_bounds
-            .map(|clip| horizontal_text_clip_bounds(clip, bounds));
-        for quad in self
-            .quote_block_bgs
-            .iter()
-            .chain(&self.code_block_bgs)
-            .chain(&self.table_bgs)
-        {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.quad(quad, None);
-        }
-        for quad in self
-            .indent_guide_quads
-            .iter()
-            .chain(&self.inline_decoration_quads)
-        {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.quad(quad, horizontal_clip);
-        }
-        for (clip, quads) in self
-            .clipped_code_block_decorations
-            .iter()
-            .chain(&self.clipped_table_decorations)
-        {
-            if snapshot.full() {
-                break;
-            }
-            for quad in quads {
-                if snapshot.full() {
-                    break;
-                }
-                snapshot.quad(quad, Some(*clip));
-            }
-        }
-        for quad in &self.folded_heading_indicators {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.quad(quad, horizontal_clip);
-        }
-        for quad in self.gutter_quads.iter().filter(|_| include_gutter) {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.quad(quad, None);
-        }
-        for (bounds, _, color) in self.gutter_svgs.iter().filter(|_| include_gutter) {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.icon(*bounds, *color);
-        }
-        for (clip, text, origin, height) in &self.front_matter_group_texts {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.wrapped(text, *origin, *height, Some(*clip), true);
-        }
-        for (bounds, _, color) in self.front_matter_type_icons.iter().chain(&self.inline_svgs) {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.icon(*bounds, *color);
-        }
-        for (text, origin, height) in self
-            .gutter_labels
-            .iter()
-            .filter(|_| include_gutter)
-            .chain(&self.inline_overlays)
-        {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.shaped(text, *origin, *height);
-        }
-        for (path, color) in &self.table_border_paths {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.path(path, *color);
-        }
-        for quad in &self.table_borders {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.quad(quad, None);
-        }
-        for (bounds, _, color) in &self.table_icons {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.icon(*bounds, *color);
-        }
-        for (text, origin, height) in &self.table_cell_texts {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.wrapped(text, *origin, *height, None, true);
-        }
-        for &(y, left, width, dashed) in &self.hr_lines {
-            if snapshot.full() {
-                break;
-            }
-            let mut x = left;
-            while x < left + width && !snapshot.full() {
-                let length = if dashed {
-                    (left + width - x).min(6.0)
-                } else {
-                    width
-                };
-                snapshot.quad(
-                    &fill(
-                        Bounds::new(point(px(x), px(y)), size(px(length), px(1.0))),
-                        rule_color,
-                    ),
-                    None,
-                );
-                x += if dashed { 10.0 } else { width };
-            }
-        }
-        for line in &self.lines {
-            if snapshot.full() {
-                break;
-            }
-            if line.is_table_block {
-                continue;
-            }
-            let clip = line
-                .clip_bounds
-                .map(|clip| horizontal_text_clip_bounds(clip, bounds));
-            if let Some(segments) = &line.segments {
-                for (text, origin) in segments {
-                    if snapshot.full() {
-                        break;
-                    }
-                    snapshot.wrapped(text, *origin, line.line_height, clip, line.punctuation_gaps);
-                }
-            } else {
-                snapshot.wrapped(
-                    &line.wrapped,
-                    line.origin,
-                    line.line_height,
-                    clip,
-                    line.punctuation_gaps,
-                );
-            }
-        }
-        for (text, origin, height) in &self.unordered_list_markers {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.wrapped(text, *origin, *height, None, false);
-        }
-        for (bounds, image, radius, clip) in &self.image_previews {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.media(*bounds, image, *radius, *clip);
-        }
-        for quad in &self.image_borders {
-            if snapshot.full() {
-                break;
-            }
-            snapshot.quad(quad, None);
-        }
-        snapshot
-    }
 }
 
 struct CodeBlockGroupBounds {
@@ -2484,7 +2291,6 @@ fn non_markdown_horizontal_extent_keeps_right_padding_and_caret_visible() {
 
 #[derive(Clone)]
 struct PrepaintLine {
-    punctuation_gaps: bool,
     wrapped: WrappedLine,
     /// Baseline-adjusted paint origin, never used for caret/IME/hit geometry.
     origin: Point<Pixels>,
@@ -2711,20 +2517,6 @@ fn horizontal_text_clip_bounds(
     clip_bounds.origin.y = viewport_bounds.origin.y;
     clip_bounds.size.height = viewport_bounds.size.height;
     clip_bounds
-}
-
-#[cfg(test)]
-#[test]
-fn minimap_code_clip_includes_code_below_the_editor_viewport() {
-    let editor_viewport = Bounds::new(point(px(0.0), px(20.0)), size(px(800.0), px(600.0)));
-    let code_row = Bounds::new(point(px(60.0), px(1400.0)), size(px(680.0), px(24.0)));
-    let editor_clip = horizontal_text_clip_bounds(code_row, editor_viewport);
-    assert!(!editor_clip.contains(&code_row.origin));
-    let minimap_range = Bounds::new(point(px(40.0), px(20.0)), size(px(720.0), px(6000.0)));
-    let snapshot_clip = horizontal_text_clip_bounds(editor_clip, minimap_range);
-    assert!(snapshot_clip.contains(&code_row.origin));
-    assert_eq!(snapshot_clip.left(), code_row.left());
-    assert_eq!(snapshot_clip.right(), code_row.right());
 }
 
 #[cfg(test)]
@@ -6221,9 +6013,6 @@ impl EditorElement {
                 .saturating_add(1);
             editor.ensure_lazy_markdown_decorations(start..end);
             editor.record_large_document_syntax_viewport(start..end);
-            if let Some(range) = editor.minimap_render_rows(bounds) {
-                editor.ensure_lazy_markdown_decorations(range);
-            }
         });
 
         // Preview creation may synchronously replace placeholder geometry. Do it
@@ -6343,7 +6132,6 @@ impl EditorElement {
                 .or_default()
                 .push(marker);
         }
-        let minimap_rows = editor.minimap_render_rows(bounds);
         let has_valid_cache = editor.line_display_info.len() == line_count
             && (editor.last_text_width - text_width).abs() < 0.5;
         let wrap_width_changed = (editor.last_text_width - text_width).abs() >= 0.5;
@@ -6369,10 +6157,6 @@ impl EditorElement {
             let mut end = editor
                 .line_at_y(scroll_offset + viewport_height + overscan_height)
                 .saturating_add(1);
-            if let Some(range) = &minimap_rows {
-                start = start.min(range.start);
-                end = end.max(range.end);
-            }
 
             if editor.editor_wraps_to_available_width() {
                 end = end.saturating_add(OFFSCREEN_WRAP_REFLOW_BUDGET_PER_FRAME);
@@ -7005,12 +6789,7 @@ impl EditorElement {
                         has_valid_cache && cached.visual_line_count > 0
                     };
 
-                    if is_offscreen
-                        && can_skip_offscreen
-                        && !minimap_rows
-                            .as_ref()
-                            .is_some_and(|range| range.contains(&line_idx))
-                    {
+                    if is_offscreen && can_skip_offscreen {
                         if should_defer_stale_offscreen_non_markdown_line {
                             deferred_offscreen_wrap_lines = true;
                         }
@@ -7094,9 +6873,6 @@ impl EditorElement {
                 && !line_has_block_preview
                 && cached_line.is_none()
                 && estimated_line_top > origin_y + viewport_height
-                && !minimap_rows
-                    .as_ref()
-                    .is_some_and(|range| range.contains(&line_idx))
                 && (!editor.editor_wraps_to_available_width()
                     || defer_offscreen_wrap_reflow
                     || remaining_offscreen_wrap_reflows == 0);
@@ -7494,11 +7270,7 @@ impl EditorElement {
                     }),
                 ));
 
-                if (line_bottom < origin_y || line_top > origin_y + viewport_height)
-                    && !minimap_rows
-                        .as_ref()
-                        .is_some_and(|range| range.contains(&line_idx))
-                {
+                if line_bottom < origin_y || line_top > origin_y + viewport_height {
                     y += total_line_height;
                     _last_line_height = total_line_height;
                     continue;
@@ -8124,7 +7896,6 @@ impl EditorElement {
                 }
 
                 lines.push(PrepaintLine {
-                    punctuation_gaps: matches!(editor.active_file_kind(), Some(FileKind::Text)),
                     wrapped: cached.wrapped_line.clone(),
                     origin: helpers::baseline_aligned_text_origin(
                         &cached.wrapped_line,
@@ -9265,10 +9036,7 @@ impl EditorElement {
                 line_top..line_bottom,
                 origin_y..origin_y + viewport_height,
                 is_cursor_table_anchor,
-            ) && !minimap_rows
-                .as_ref()
-                .is_some_and(|range| range.contains(&line_idx))
-            {
+            ) {
                 if editor.active_tab_is_non_markdown_text()
                     && editor.editor_wraps_to_available_width()
                     && cached_line.is_none()
@@ -9300,11 +9068,7 @@ impl EditorElement {
                 );
                 let viewport = bounds.intersect(&window.content_mask().bounds);
                 let hit_bounds = front_matter_type_hit_bounds(slot_bounds, viewport);
-                if hit_bounds.is_some()
-                    || minimap_rows
-                        .as_ref()
-                        .is_some_and(|range| range.contains(&line_idx))
-                {
+                if hit_bounds.is_some() {
                     let styles = &editor.styles.format_toolbar;
                     // The collapsed summary is not a property, so its icon never takes hover accent.
                     let color = if front_matter_summary.is_none()
@@ -12867,9 +12631,6 @@ impl EditorElement {
                     .is_some_and(|ti| !ti.is_separator);
 
             lines.push(PrepaintLine {
-                punctuation_gaps: !matches!(editor.active_file_kind(), Some(FileKind::Code { .. }))
-                    && !editor.source_mode
-                    && !matches!(block_type, BlockType::CodeBlock | BlockType::CodeBlockFence),
                 wrapped: wrapped.clone(),
                 origin: helpers::baseline_aligned_text_origin(
                     wrapped,
@@ -14147,9 +13908,6 @@ impl EditorElement {
             if editor.refresh_editor_scrollbar_drag_after_layout() {
                 cx.notify();
             }
-            if editor.refresh_minimap_drag_after_layout() {
-                cx.notify();
-            }
             let center_requested =
                 editor.pending_center_cursor_in_view || editor.center_cursor_confirm_frames > 0;
             // The animation epoch is shared, unlike the guards swapped into
@@ -14448,8 +14206,6 @@ impl EditorElement {
         }
 
         let mut prepaint_state = EditorPrepaintState {
-            painted_scroll_offset: scroll_offset,
-            painted_viewport_top: origin_y,
             hitbox,
             line_diff_hitboxes,
             line_diff_marker_hitboxes,
@@ -14642,7 +14398,6 @@ impl Element for EditorElement {
                 editor.document_mode_scroll_anchor_is_current()
                     || editor.fold_scroll_guard.is_some()
                     || editor.editor_scrollbar_drag.is_some()
-                    || editor.minimap_state.is_dragging()
                     || editor.center_cursor_confirm_frames > 0
                     || editor.pending_typing_scroll_guard.is_some()
                     || editor.pending_click_anchor.is_some()
@@ -14661,28 +14416,6 @@ impl Element for EditorElement {
         self.editor.update(cx, |editor, cx| {
             if editor.confirm_document_mode_scroll_anchor() {
                 cx.notify();
-            }
-            if editor.active_tab_supports_text_buffer()
-                && !editor.embedded_editor
-                && editor
-                    .pane_bounds
-                    .get(&self.pane_id)
-                    .is_some_and(|pane| editor.minimap_width(f32::from(pane.size.width)) > 0.0)
-            {
-                let started = Instant::now();
-                let snapshot = state.minimap_snapshot(
-                    editor.minimap_snapshot_bounds(bounds),
-                    editor.styles.editor.editor_bg,
-                    editor.theme.border_decorative,
-                    !editor.editor_uses_code_gutter(),
-                    editor.minimap_snapshot_limit(),
-                );
-                editor.publish_minimap_snapshot(snapshot);
-                if let Some(bench) = editor.large_document_frame_bench.as_mut() {
-                    bench.minimap_frame_times.push(started.elapsed());
-                }
-            } else {
-                editor.minimap_state.clear_snapshot();
             }
             if pane_swapped {
                 editor.end_pane_swap(self.pane_id);
@@ -15266,8 +14999,7 @@ impl Element for EditorElement {
             if line.is_table_block {
                 continue;
             }
-            // Minimap preparation includes offscreen rows, but only its snapshot
-            // should paint them. Allow room for tall fallback glyphs at the edges.
+            // Allow room for tall fallback glyphs at the edges.
             let margin = line.wrapped.font_size() * 2.0;
             if line.origin.y + line.wrapped.size(line.line_height).height + margin < bounds.top()
                 || line.origin.y - margin > bounds.bottom()

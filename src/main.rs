@@ -500,13 +500,6 @@ fn main() {
     install_panic_logger();
     i18n::runtime::set_language(editor::AppSettings::load().ui_language());
 
-    if let Some(directory) = std::env::var_os("MOEKA_EXPORT_SMOKE_DIR") {
-        Application::new().with_assets(FsAssets).run(move |cx| {
-            editor::export::run_native_smoke_test(PathBuf::from(&directory), cx);
-        });
-        return;
-    }
-
     let launch_paths = launch_paths_from_args();
     #[cfg(windows)]
     let (forwarded_open_paths, _primary_instance) =

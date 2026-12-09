@@ -555,7 +555,6 @@ impl EditorView {
             source_word_wrap: closed_tab.source_word_wrap,
             snapshot: closed_tab.snapshot,
             image_view: closed_tab.image_view,
-            pdf_view: closed_tab.pdf_view,
             is_preview: false,
             is_dirty: false,
             is_deleted: false,
@@ -720,7 +719,6 @@ impl EditorView {
             source_word_wrap: true,
             snapshot,
             image_view: ImageViewState::default(),
-            pdf_view: PdfViewState::default(),
             is_preview,
             is_dirty: false,
             is_deleted: false,
@@ -1126,8 +1124,6 @@ impl EditorView {
         let was_active = self.active_tab_id.as_deref() == Some(tab_id);
         // Save to recently closed (keep up to 20)
         let mut removed = self.tabs.remove(index);
-        self.pdf_views.remove(tab_id);
-        self.pdf_search_counts.remove(tab_id);
         self.outline_tab_states.remove(tab_id);
         self.code_block_display_overrides.remove(&removed.id);
         self.non_markdown_horizontal_scroll_states
@@ -1483,7 +1479,6 @@ impl EditorView {
                 extra_cursors: Vec::new(),
             },
             image_view: ImageViewState::default(),
-            pdf_view: PdfViewState::default(),
             is_preview: false,
             is_dirty: false,
             is_deleted: false,
@@ -1590,7 +1585,6 @@ impl EditorView {
                 extra_cursors: Vec::new(),
             },
             image_view: ImageViewState::default(),
-            pdf_view: PdfViewState::default(),
             is_preview: false,
             is_dirty: false,
             is_deleted: false,
@@ -2444,25 +2438,6 @@ impl EditorView {
                 },
             )
             .when(
-                self.active_tab_supports_text_buffer() && !self.embedded_editor,
-                |this| {
-                    this.child(self.render_tab_bar_action_button(
-                        "tab-bar-minimap-toggle",
-                        MINIMAP_TOGGLE_SVG_PATH,
-                        self.app_settings.minimap_position.is_visible(),
-                        true,
-                        None,
-                        crate::i18n::minimap_action_label(
-                            self.ui_language,
-                            self.app_settings.minimap_position.is_visible(),
-                        ),
-                        None,
-                        cx,
-                        |this, cx| this.toggle_minimap_visibility(cx),
-                    ))
-                },
-            )
-            .when(
                 self.app_settings.simple_mode && self.active_tab_uses_markdown_editor(),
                 |this| {
                     this.child(self.render_tab_bar_action_button(
@@ -3091,7 +3066,6 @@ mod tests {
                 ..Default::default()
             },
             image_view: ImageViewState::default(),
-            pdf_view: PdfViewState::default(),
             is_preview: false,
             is_dirty: false,
             is_deleted: false,

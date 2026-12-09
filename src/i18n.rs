@@ -656,35 +656,6 @@ pub(crate) fn sidebar_visibility_action_label(language: UiLanguage, visible: boo
     }
 }
 
-pub(crate) fn minimap_action_label(language: UiLanguage, visible: bool) -> &'static str {
-    match (language, visible) {
-        (UiLanguage::ChineseSimplified, false) => "显示 Minimap 导航",
-        (UiLanguage::ChineseSimplified, true) => "隐藏 Minimap 导航",
-        (UiLanguage::ChineseTraditional, false) => "顯示 Minimap 導覽",
-        (UiLanguage::ChineseTraditional, true) => "隱藏 Minimap 導覽",
-        (UiLanguage::Japanese, false) => "ミニマップを表示",
-        (UiLanguage::Japanese, true) => "ミニマップを非表示",
-        (UiLanguage::Korean, false) => "미니맵 표시",
-        (UiLanguage::Korean, true) => "미니맵 숨기기",
-        (UiLanguage::French, false) => "Afficher la minicarte",
-        (UiLanguage::French, true) => "Masquer la minicarte",
-        (UiLanguage::German, false) => "Minimap anzeigen",
-        (UiLanguage::German, true) => "Minimap ausblenden",
-        (UiLanguage::Spanish, false) => "Mostrar minimapa",
-        (UiLanguage::Spanish, true) => "Ocultar minimapa",
-        (UiLanguage::Portuguese, false) => "Mostrar minimapa",
-        (UiLanguage::Portuguese, true) => "Ocultar minimapa",
-        (UiLanguage::Russian, false) => "Показать миникарту",
-        (UiLanguage::Russian, true) => "Скрыть миникарту",
-        (UiLanguage::Arabic, false) => "إظهار الخريطة المصغرة",
-        (UiLanguage::Arabic, true) => "إخفاء الخريطة المصغرة",
-        (UiLanguage::Hindi, false) => "मिनिमैप दिखाएँ",
-        (UiLanguage::Hindi, true) => "मिनिमैप छिपाएँ",
-        (UiLanguage::English, false) => "Show Minimap",
-        (UiLanguage::English, true) => "Hide Minimap",
-    }
-}
-
 pub(crate) fn outline_action_label(language: UiLanguage, visible: bool) -> &'static str {
     match (language, visible) {
         (UiLanguage::ChineseSimplified, false) => "显示大纲",
@@ -1827,59 +1798,7 @@ pub(crate) fn format_extra_label(language: UiLanguage, key: &str) -> &'static st
 }
 
 pub(crate) fn settings_label(language: UiLanguage, key: &str) -> &'static str {
-    if key == "minimap" {
-        return match language {
-            UiLanguage::ChineseSimplified => "Minimap 导航",
-            UiLanguage::ChineseTraditional => "Minimap 導覽",
-            UiLanguage::Japanese => "ミニマップナビゲーション",
-            UiLanguage::Korean => "미니맵 탐색",
-            UiLanguage::French => "Navigation par minicarte",
-            UiLanguage::German => "Minimap-Navigation",
-            UiLanguage::Spanish => "Navegación por minimapa",
-            UiLanguage::Portuguese => "Navegação pelo minimapa",
-            UiLanguage::Russian => "Навигация по мини-карте",
-            UiLanguage::Arabic => "التنقل بالخريطة المصغرة",
-            UiLanguage::Hindi => "मिनिमैप नेविगेशन",
-            UiLanguage::English => "Minimap Navigation",
-        };
-    }
     match (language, key) {
-        (UiLanguage::English, "minimap_left") => "Left",
-        (UiLanguage::English, "minimap_right") => "Right",
-        (UiLanguage::English, "minimap_off") => "Off",
-        (UiLanguage::ChineseSimplified, "minimap_left") => "左侧",
-        (UiLanguage::ChineseSimplified, "minimap_right") => "右侧",
-        (UiLanguage::ChineseSimplified, "minimap_off") => "关闭",
-        (UiLanguage::ChineseTraditional, "minimap_left") => "左側",
-        (UiLanguage::ChineseTraditional, "minimap_right") => "右側",
-        (UiLanguage::ChineseTraditional, "minimap_off") => "關閉",
-        (UiLanguage::Japanese, "minimap_left") => "左側",
-        (UiLanguage::Japanese, "minimap_right") => "右側",
-        (UiLanguage::Japanese, "minimap_off") => "オフ",
-        (UiLanguage::Korean, "minimap_left") => "왼쪽",
-        (UiLanguage::Korean, "minimap_right") => "오른쪽",
-        (UiLanguage::Korean, "minimap_off") => "끄기",
-        (UiLanguage::French, "minimap_left") => "Gauche",
-        (UiLanguage::French, "minimap_right") => "Droite",
-        (UiLanguage::French, "minimap_off") => "Désactivé",
-        (UiLanguage::German, "minimap_left") => "Links",
-        (UiLanguage::German, "minimap_right") => "Rechts",
-        (UiLanguage::German, "minimap_off") => "Aus",
-        (UiLanguage::Spanish, "minimap_left") => "Izquierda",
-        (UiLanguage::Spanish, "minimap_right") => "Derecha",
-        (UiLanguage::Spanish, "minimap_off") => "Desactivado",
-        (UiLanguage::Portuguese, "minimap_left") => "Esquerda",
-        (UiLanguage::Portuguese, "minimap_right") => "Direita",
-        (UiLanguage::Portuguese, "minimap_off") => "Desligado",
-        (UiLanguage::Russian, "minimap_left") => "Слева",
-        (UiLanguage::Russian, "minimap_right") => "Справа",
-        (UiLanguage::Russian, "minimap_off") => "Выкл.",
-        (UiLanguage::Arabic, "minimap_left") => "يسار",
-        (UiLanguage::Arabic, "minimap_right") => "يمين",
-        (UiLanguage::Arabic, "minimap_off") => "إيقاف",
-        (UiLanguage::Hindi, "minimap_left") => "बायाँ",
-        (UiLanguage::Hindi, "minimap_right") => "दायाँ",
-        (UiLanguage::Hindi, "minimap_off") => "बंद",
         (UiLanguage::English, "ui_corners") => "Corners",
         (UiLanguage::English, "corners_square") => "Square",
         (UiLanguage::English, "corners_half") => "Rounded",
@@ -2390,122 +2309,6 @@ pub(crate) fn move_tab_to_pane_label(language: UiLanguage, pane_number: usize) -
         UiLanguage::Hindi => format!("पेन {pane_number} में ले जाएँ"),
         UiLanguage::English => format!("Move to Pane {pane_number}"),
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum PdfControlText {
-    Page,
-    Zoom,
-    FitWidth,
-    FitPage,
-    Rotate,
-    InvalidPage,
-    InvalidZoom,
-}
-
-pub(crate) fn pdf_control_label(language: UiLanguage, key: PdfControlText) -> &'static str {
-    use PdfControlText::*;
-    let labels = match key {
-        Page => [
-            "Page number",
-            "页码",
-            "頁碼",
-            "ページ番号",
-            "페이지 번호",
-            "Numéro de page",
-            "Seitenzahl",
-            "Número de página",
-            "Número da página",
-            "Номер страницы",
-            "رقم الصفحة",
-            "पृष्ठ संख्या",
-        ],
-        Zoom => [
-            "Zoom",
-            "缩放",
-            "縮放",
-            "ズーム",
-            "확대/축소",
-            "Zoom",
-            "Zoom",
-            "Zoom",
-            "Zoom",
-            "Масштаб",
-            "التكبير",
-            "ज़ूम",
-        ],
-        FitWidth => [
-            "Fit to width",
-            "适合窗口宽度",
-            "適合視窗寬度",
-            "幅に合わせる",
-            "너비에 맞추기",
-            "Ajuster à la largeur",
-            "An Breite anpassen",
-            "Ajustar al ancho",
-            "Ajustar à largura",
-            "По ширине окна",
-            "ملاءمة العرض",
-            "चौड़ाई में फ़िट करें",
-        ],
-        FitPage => [
-            "Fit page",
-            "适合页面",
-            "適合頁面",
-            "ページ全体を表示",
-            "페이지에 맞추기",
-            "Ajuster à la page",
-            "Ganze Seite",
-            "Ajustar página",
-            "Ajustar à página",
-            "Страница целиком",
-            "ملاءمة الصفحة",
-            "पृष्ठ फ़िट करें",
-        ],
-        Rotate => [
-            "Rotate counterclockwise",
-            "逆时针旋转",
-            "逆時針旋轉",
-            "反時計回りに回転",
-            "시계 반대 방향으로 회전",
-            "Pivoter vers la gauche",
-            "Gegen den Uhrzeigersinn drehen",
-            "Girar a la izquierda",
-            "Girar para a esquerda",
-            "Повернуть против часовой стрелки",
-            "تدوير عكس عقارب الساعة",
-            "वामावर्त घुमाएँ",
-        ],
-        InvalidPage => [
-            "Enter an existing page number",
-            "请输入有效页码",
-            "請輸入有效頁碼",
-            "有効なページ番号を入力してください",
-            "유효한 페이지 번호를 입력하세요",
-            "Saisissez un numéro de page valide",
-            "Gültige Seitenzahl eingeben",
-            "Introduzca un número de página válido",
-            "Insira um número de página válido",
-            "Введите существующий номер страницы",
-            "أدخل رقم صفحة صالحًا",
-            "मान्य पृष्ठ संख्या दर्ज करें",
-        ],
-        InvalidZoom => [
-            "Enter a zoom from 25% to 800%",
-            "请输入 25% 至 800% 的缩放比例",
-            "請輸入 25% 至 800% 的縮放比例",
-            "25%～800% の倍率を入力してください",
-            "25%~800% 배율을 입력하세요",
-            "Saisissez un zoom de 25 % à 800 %",
-            "Zoom von 25 % bis 800 % eingeben",
-            "Introduzca un zoom del 25 % al 800 %",
-            "Insira um zoom de 25% a 800%",
-            "Введите масштаб от 25% до 800%",
-            "أدخل نسبة تكبير من 25% إلى 800%",
-            "25% से 800% तक ज़ूम दर्ज करें",
-        ],
-    };
-    labels[command_label_index(language)]
 }
 
 pub(crate) fn preview_action_label(language: UiLanguage, key: &str) -> &'static str {

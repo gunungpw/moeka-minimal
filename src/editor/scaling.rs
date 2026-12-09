@@ -2086,7 +2086,6 @@ impl EditorView {
     }
 
     pub(crate) fn set_document_mode(&mut self, mode: DocumentMode, cx: &mut Context<Self>) {
-        self.minimap_state = Default::default();
         self.fold_scroll_guard = None;
         if self.document_mode() == mode || !self.active_tab_supports_text_buffer() {
             return;
@@ -2315,7 +2314,6 @@ impl EditorView {
             || self.pending_typing_scroll_guard.is_some()
             || self.fold_scroll_guard.is_some()
             || self.editor_scrollbar_drag.is_some()
-            || self.minimap_state.is_dragging()
             || super::outline::outline_navigation_in_progress(
                 self.outline_navigation_epoch,
                 self.scroll_anim_epoch,
@@ -2365,7 +2363,6 @@ impl EditorView {
             || self.pending_center_cursor_in_view
             || self.pending_scroll_to_cursor
             || self.editor_scrollbar_drag.is_some()
-            || self.minimap_state.is_dragging()
             || self.fold_scroll_guard.is_some()
             || self.center_cursor_confirm_frames > 0
             || super::outline::outline_navigation_in_progress(

@@ -162,7 +162,7 @@ mod filesystem_free_menu_tests {
     }
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
-    fn export_submenu_has_four_rows_and_reserves_their_height(cx: &mut gpui::TestAppContext) {
+    fn export_submenu_has_two_rows_and_reserves_their_height(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext;
         let editor = cx.update(|cx| {
             cx.new(|cx| super::EditorView::new_with_mode(cx, true, false, Some("draft"), false))
@@ -173,13 +173,13 @@ mod filesystem_free_menu_tests {
                 &super::ExportMenuSource::Resource(path.clone()),
                 cx,
             );
-            assert_eq!(rows.len(), 4);
+            assert_eq!(rows.len(), 2);
             assert_eq!(
                 editor.format_submenu_height(&super::ContextMenuKind::Export {
                     source: super::ExportMenuSource::Resource(path),
                 }),
                 editor.scaled(editor.styles.context_menu.menu_padding_y_px) * 2.0
-                    + editor.scaled(editor.styles.context_menu.menu_item_height_px) * 4.0,
+                    + editor.scaled(editor.styles.context_menu.menu_item_height_px) * 2.0,
             );
         });
     }
@@ -234,14 +234,14 @@ mod filesystem_free_menu_tests {
                     editor.context_submenu = Some(ContextMenuKind::Export {
                         source: ExportMenuSource::Tab(tab_id),
                     });
-                    for command in [ExtraCommand::ExportMarkdown, ExtraCommand::ExportHtml] {
+                    for command in [ExtraCommand::ExportMarkdown] {
                         assert!(editor.command_state(CommandId::Extra(command)).enabled);
                     }
                 })
             });
             cx.run_until_parked();
             assert!(cx.debug_bounds("export-menu-trigger").is_some());
-            for label in ["Markdown", "HTML"] {
+            for label in ["Markdown"] {
                 assert!(
                     cx.debug_bounds(Box::leak(format!("menu-item-{label}").into_boxed_str()))
                         .is_some(),
@@ -5655,7 +5655,7 @@ impl EditorView {
         match submenu_kind {
             ContextMenuKind::Export { .. } => {
                 self.scaled(self.styles.context_menu.menu_padding_y_px) * 2.0
-                    + self.scaled(self.styles.context_menu.menu_item_height_px) * 4.0
+                    + self.scaled(self.styles.context_menu.menu_item_height_px) * 2.0
             }
             ContextMenuKind::FormatHeading => self.format_heading_menu_height(),
             ContextMenuKind::FormatMore => self.format_more_menu_height(),
@@ -5735,25 +5735,14 @@ impl EditorView {
         source: &ExportMenuSource,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let formats = [
-            (
-                "Markdown",
-                "assets/icons/menu/markdown.svg",
-                super::export::ExportFormat::Markdown,
-            ),
-            (
-                "HTML",
-                "assets/icons/menu/html.svg",
-                super::export::ExportFormat::Html,
-            ),
-        ];
+        let formats = [("Markdown", "assets/icons/menu/markdown.svg")];
         [
             super::export::ExportTarget::File,
             super::export::ExportTarget::Clipboard,
         ]
         .into_iter()
         .flat_map(|target| formats.into_iter().map(move |entry| (target, entry)))
-        .map(|(target, (label, icon_path, format))| {
+        .map(|(target, (label, icon_path))| {
             let source = source.clone();
             let label = if target == super::export::ExportTarget::Clipboard {
                 format!(
@@ -5773,11 +5762,9 @@ impl EditorView {
                     this.close_context_menu(cx);
                     match &source {
                         ExportMenuSource::Resource(path) => {
-                            this.export_resource(path.clone(), format, target, cx)
+                            this.export_resource(path.clone(), target, cx)
                         }
-                        ExportMenuSource::Tab(tab_id) => {
-                            this.export_tab(tab_id, format, target, cx)
-                        }
+                        ExportMenuSource::Tab(tab_id) => this.export_tab(tab_id, target, cx),
                     }
                 },
             )
@@ -6270,101 +6257,6 @@ impl EditorView {
                     ));
                 }
                 (items, width)
-            }
-            ContextMenuKind::Pdf {
-                tab_id,
-                content_id,
-                image,
-            } => {
-                let reader = self
-                    .pdf_menu_view(tab_id, *content_id, cx)
-                    .map(|view| view.read(cx));
-                let has_text = reader.is_some_and(|view| {
-                    view.text
-                        .as_ref()
-                        .is_some_and(|pages| pages.iter().any(|page| !page.text.is_empty()))
-                });
-                let can_copy = reader.is_some_and(|view| view.has_selection()) && has_text;
-                let can_export = reader.is_some_and(|view| !view.image_exporting());
-                let entries = if image.is_some() {
-                    [
-                        (
-                            format!("{}...", self.t(crate::i18n::TextKey::SaveAs)),
-                            "pdf-menu-save-image",
-                            can_export,
-                        ),
-                        (
-                            self.t(crate::i18n::TextKey::CopyToClipboard).to_string(),
-                            "pdf-menu-copy-image",
-                            can_export,
-                        ),
-                    ]
-                } else {
-                    [
-                        (
-                            self.t(crate::i18n::TextKey::Copy).to_string(),
-                            "pdf-menu-copy",
-                            can_copy,
-                        ),
-                        (
-                            self.t(crate::i18n::TextKey::SelectAll).to_string(),
-                            "pdf-menu-select-all",
-                            has_text,
-                        ),
-                    ]
-                };
-                let mut items = Vec::new();
-                for (index, (label, id, enabled)) in entries.into_iter().enumerate() {
-                    let tab_id = tab_id.clone();
-                    let content_id = *content_id;
-                    let image = *image;
-                    items.push(
-                        crate::ui::list::list_item(
-                            self.styles.menu_item(false),
-                            crate::style::ControlState {
-                                disabled: !enabled,
-                                ..Default::default()
-                            },
-                            self.ui_scale,
-                        )
-                        .id(id)
-                        .debug_selector(move || id.to_string())
-                        .child(label)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |editor, _, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                if !enabled {
-                                    return;
-                                }
-                                editor.suppress_editor_mouse_up_for_current_menu_event(cx);
-                                editor.close_context_menu(cx);
-                                let Some(view) =
-                                    editor.pdf_menu_view(&tab_id, content_id, cx).cloned()
-                                else {
-                                    return;
-                                };
-                                if let Some((page, image)) = image {
-                                    view.update(cx, |view, cx| {
-                                        view.export_image(page, image, index == 0, cx)
-                                    });
-                                } else if index == 0 {
-                                    if let Some(text) = view.read(cx).selected_text() {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                                    }
-                                } else {
-                                    view.update(cx, |view, cx| view.select_all(cx));
-                                }
-                            }),
-                        )
-                        .into_any_element(),
-                    );
-                }
-                (
-                    items,
-                    self.scaled(self.styles.context_menu.menu_sidebar_width_px),
-                )
             }
             ContextMenuKind::Image => {
                 let mut items = Vec::new();

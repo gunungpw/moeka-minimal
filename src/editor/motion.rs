@@ -231,7 +231,6 @@ impl EditorView {
         self.workspace_search_disclosure.borrow_mut().take();
         self.outline_fold_motion.borrow_mut().take();
         self.sync_panel_display_state();
-        self.sync_minimap_motion(cx);
         self.sync_control_style_metrics(cx);
         self.sync_toolbar_opacity(cx);
         self.notifications

@@ -8,12 +8,8 @@ use crate::style::{ScrollbarStyles, Styles};
 
 use super::{EditorScrollbarDragState, EditorView};
 
-pub(super) fn editor_scrollbar_idle_fade_allowed(
-    hovered: bool,
-    scrollbar_dragging: bool,
-    minimap_dragging: bool,
-) -> bool {
-    !hovered && !scrollbar_dragging && !minimap_dragging
+pub(super) fn editor_scrollbar_idle_fade_allowed(hovered: bool, scrollbar_dragging: bool) -> bool {
+    !hovered && !scrollbar_dragging
 }
 
 impl EditorScrollbarDragState {
@@ -935,19 +931,10 @@ impl EditorView {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn editor_scrollbar_stays_visible_during_minimap_drag_and_can_fade_after_release() {
-        assert!(!super::editor_scrollbar_idle_fade_allowed(
-            false, false, true
-        ));
-        assert!(!super::editor_scrollbar_idle_fade_allowed(
-            true, false, false
-        ));
-        assert!(!super::editor_scrollbar_idle_fade_allowed(
-            false, true, false
-        ));
-        assert!(super::editor_scrollbar_idle_fade_allowed(
-            false, false, false
-        ));
+    fn editor_scrollbar_stays_visible_during_drag_and_can_fade_after_release() {
+        assert!(!super::editor_scrollbar_idle_fade_allowed(true, false));
+        assert!(!super::editor_scrollbar_idle_fade_allowed(false, true));
+        assert!(super::editor_scrollbar_idle_fade_allowed(false, false));
     }
 
     use gpui::{Bounds, point, px, size};
