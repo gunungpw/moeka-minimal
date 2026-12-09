@@ -497,10 +497,6 @@ fn dispatch_menu_without_window(action: &dyn Action, cx: &mut App) {
 }
 
 fn main() {
-    #[cfg(not(target_os = "macos"))]
-    if let Some(status) = platform::export::helper_main() {
-        std::process::exit(status);
-    }
     install_panic_logger();
     i18n::runtime::set_language(editor::AppSettings::load().ui_language());
 

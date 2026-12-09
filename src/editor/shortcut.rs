@@ -594,16 +594,11 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                 [
                     sub(
                         t(TextKey::ExportToFile),
-                        [e(&[
-                            E::ExportMarkdown,
-                            E::ExportHtml,
-                            E::ExportPdf,
-                            E::ExportPng,
-                        ])],
+                        [e(&[E::ExportMarkdown, E::ExportHtml])],
                     ),
                     sub(
                         t(TextKey::CopyToClipboard),
-                        [e(&[E::CopyMarkdown, E::CopyHtml, E::CopyPdf, E::CopyPng])],
+                        [e(&[E::CopyMarkdown, E::CopyHtml])],
                     ),
                     sub(
                         label("menu_file_location"),
@@ -1911,10 +1906,10 @@ mod native_menu_tests {
                     .iter()
                     .map(|item| match item {
                         gpui::MenuItem::Action { name, .. } => name.as_ref(),
-                        _ => panic!("export submenu should contain four formats"),
+                        _ => panic!("export submenu should contain only formats"),
                     })
                     .collect::<Vec<_>>(),
-                ["Markdown", "HTML", "PDF", "PNG"]
+                ["Markdown", "HTML"]
             );
         }
     }

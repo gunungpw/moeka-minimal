@@ -13,7 +13,7 @@ Moeka is a local-first Markdown editor built with Rust and GPUI for macOS, Windo
 - **Powerful editing**: multiple cursors, regex search, a command palette, tabs, split panes, outlines, and minimap navigation.
 - **Local-first knowledge**: organize workspaces, Wiki links, and attachments with full-text search, autosave, session recovery, and persistent undo.
 - **Multiple workspaces**: reorder workspace roots in one FileTree, with one workspace expanded at a time and the other roots kept above or below its scrolling file list. A shared starred-files section above all workspaces provides cross-workspace access. Switching preserves each workspace's FileTree selection, scroll position and loaded directories, as well as tabs, split panes, and unsaved edits; workspace layouts restore on restart.
-- **Beautiful exports**: share Markdown, HTML, PDF, and PNG with document formatting, code, formulas, and diagrams.
+- **Beautiful exports**: share Markdown and HTML with document formatting, code, formulas, and diagrams.
 - **PDF reading**: native previews with page thumbnails, document outlines, text selection, and full-text search.
 - **A personal writing space**: expressive themes, flexible typography, multilingual UI, and a focused minimal mode.
 
@@ -42,7 +42,7 @@ cd moeka
 cargo run --release --locked
 ```
 
-The first build downloads locked dependencies. PDF/PNG export uses system WebKit on macOS, WebView2 Runtime on Windows, and WebKitGTK on Linux.
+The first build downloads locked dependencies.
 
 See the [Windows](packaging/windows/README.md) and [Linux](packaging/linux/README.txt) guides for platform setup.
 

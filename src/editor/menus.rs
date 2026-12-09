@@ -162,7 +162,7 @@ mod filesystem_free_menu_tests {
     }
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
-    fn export_submenu_has_eight_rows_and_reserves_their_height(cx: &mut gpui::TestAppContext) {
+    fn export_submenu_has_four_rows_and_reserves_their_height(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext;
         let editor = cx.update(|cx| {
             cx.new(|cx| super::EditorView::new_with_mode(cx, true, false, Some("draft"), false))
@@ -173,13 +173,13 @@ mod filesystem_free_menu_tests {
                 &super::ExportMenuSource::Resource(path.clone()),
                 cx,
             );
-            assert_eq!(rows.len(), 8);
+            assert_eq!(rows.len(), 4);
             assert_eq!(
                 editor.format_submenu_height(&super::ContextMenuKind::Export {
                     source: super::ExportMenuSource::Resource(path),
                 }),
                 editor.scaled(editor.styles.context_menu.menu_padding_y_px) * 2.0
-                    + editor.scaled(editor.styles.context_menu.menu_item_height_px) * 10.0,
+                    + editor.scaled(editor.styles.context_menu.menu_item_height_px) * 4.0,
             );
         });
     }
@@ -234,19 +234,14 @@ mod filesystem_free_menu_tests {
                     editor.context_submenu = Some(ContextMenuKind::Export {
                         source: ExportMenuSource::Tab(tab_id),
                     });
-                    for command in [
-                        ExtraCommand::ExportMarkdown,
-                        ExtraCommand::ExportHtml,
-                        ExtraCommand::ExportPdf,
-                        ExtraCommand::ExportPng,
-                    ] {
+                    for command in [ExtraCommand::ExportMarkdown, ExtraCommand::ExportHtml] {
                         assert!(editor.command_state(CommandId::Extra(command)).enabled);
                     }
                 })
             });
             cx.run_until_parked();
             assert!(cx.debug_bounds("export-menu-trigger").is_some());
-            for label in ["Markdown", "HTML", "PDF", "PNG"] {
+            for label in ["Markdown", "HTML"] {
                 assert!(
                     cx.debug_bounds(Box::leak(format!("menu-item-{label}").into_boxed_str()))
                         .is_some(),
@@ -5660,7 +5655,7 @@ impl EditorView {
         match submenu_kind {
             ContextMenuKind::Export { .. } => {
                 self.scaled(self.styles.context_menu.menu_padding_y_px) * 2.0
-                    + self.scaled(self.styles.context_menu.menu_item_height_px) * 10.0
+                    + self.scaled(self.styles.context_menu.menu_item_height_px) * 4.0
             }
             ContextMenuKind::FormatHeading => self.format_heading_menu_height(),
             ContextMenuKind::FormatMore => self.format_more_menu_height(),
@@ -5750,16 +5745,6 @@ impl EditorView {
                 "HTML",
                 "assets/icons/menu/html.svg",
                 super::export::ExportFormat::Html,
-            ),
-            (
-                "PDF",
-                "assets/icons/menu/pdf.svg",
-                super::export::ExportFormat::Pdf,
-            ),
-            (
-                "PNG",
-                "assets/icons/menu/png.svg",
-                super::export::ExportFormat::Png,
             ),
         ];
         [

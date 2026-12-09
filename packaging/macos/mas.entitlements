@@ -4,8 +4,9 @@
     <dict>
         <key>com.apple.security.app-sandbox</key>
         <true />
-        <!-- Update checks are disabled in this channel; the network client is
-             still needed for the WKWebView used by PDF/HTML export. -->
+        <!-- Update checks are disabled in this channel; the network client
+             stays for user-opened links and remote images embedded in HTML
+             export. -->
         <key>com.apple.security.network.client</key>
         <true />
         <!-- Folders the user picks in the open panel, plus the bookmarks that

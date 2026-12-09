@@ -48,7 +48,7 @@ git diff --check
 - **Consistency**: menus and the palette share validation and dispatch. Controls use semantic styles, readable contrast, and system motion preferences; presentation animation stays separate from document updates. Preserve settings/session compatibility.
 - **Resource menus**: FileTree entries share menu order, selection rules and resource dispatch; tab menus share their resource section. Starred rows and FileList content/header controls share presentation. Retain accepted previews during refresh; a failed read must not trigger a render-driven retry loop.
 - **Localization**: use catalogs for UI and first-party runtime messages, including background/native helpers. Preserve external causes and document-controlled text; business logic uses stable identities rather than translated strings.
-- **Export**: HTML, PDF, and PNG share content and layout. Inspect text, images, formulas, and diagrams on each target platform.
+- **Export**: HTML shares the editor's content and layout; Markdown passes the source text through. Inspect text, images, formulas, and diagrams on each target platform.
 
 ## Data and performance safety
 

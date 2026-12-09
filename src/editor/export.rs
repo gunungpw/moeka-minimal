@@ -9,17 +9,11 @@ use pulldown_cmark::{
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 mod html;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExportFormat {
     Markdown,
     Html,
-    Pdf,
-    Png,
 }
 
 impl ExportFormat {
@@ -27,8 +21,6 @@ impl ExportFormat {
         match self {
             Self::Markdown => "Markdown",
             Self::Html => "HTML",
-            Self::Pdf => "PDF",
-            Self::Png => "PNG",
         }
     }
 
@@ -36,8 +28,6 @@ impl ExportFormat {
         match self {
             Self::Markdown => "md",
             Self::Html => "html",
-            Self::Pdf => "pdf",
-            Self::Png => "png",
         }
     }
 }
@@ -57,9 +47,6 @@ pub(crate) struct CopiedExport {
     path: Option<PathBuf>,
     format: ExportFormat,
 }
-
-#[cfg(any(target_os = "macos", test))]
-const CSS_PX_TO_PDF_PT: f64 = 72.0 / 96.0;
 
 struct ExportPermit;
 static EXPORT_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -108,16 +95,6 @@ impl ExportLayout {
             page_width_px,
             page_height_px: page_width_px * 297.0 / 210.0,
         }
-    }
-
-    #[cfg(any(target_os = "macos", test))]
-    fn content_height_px(self) -> f64 {
-        self.page_height_px - 2.0 * EXPORT_PAGE_MARGIN_PX
-    }
-
-    #[cfg(any(target_os = "macos", test))]
-    fn png_snapshot_width_pt(self, backing_scale: f64) -> f64 {
-        self.page_width_px * 2.0 / backing_scale.max(1.0)
     }
 }
 
@@ -1148,22 +1125,8 @@ impl EditorView {
         }
     }
 
-    fn export_layout_for_document(
-        &self,
-        format: ExportFormat,
-        source_is_active: bool,
-        text: &str,
-    ) -> ExportLayout {
-        if matches!(format, ExportFormat::Pdf | ExportFormat::Png)
-            && source_is_active
-            && self.buffer.text() == text
-            && self.last_text_width.is_finite()
-            && self.last_text_width > 0.0
-        {
-            ExportLayout::from_content_width(f64::from(self.last_text_width))
-        } else {
-            ExportLayout::from_settings(&self.app_settings)
-        }
+    fn export_layout_for_document(&self) -> ExportLayout {
+        ExportLayout::from_settings(&self.app_settings)
     }
 
     fn export_default_name_for_path(&self, source_path: Option<&Path>, extension: &str) -> String {
@@ -1337,7 +1300,7 @@ impl EditorView {
                 .then(|| self.export_copy_identity(format));
         #[cfg(not(target_os = "macos"))]
         let ui_language = self.ui_language;
-        let layout = self.export_layout_for_document(format, source_is_active, &text);
+        let layout = self.export_layout_for_document();
         let workspace_root = source_file_path
             .as_deref()
             .and_then(|path| self.workspace_for_document_path(path))
@@ -1401,69 +1364,6 @@ impl EditorView {
                 )
                 .await
                 .map(String::into_bytes),
-                ExportFormat::Pdf | ExportFormat::Png => {
-                    let html = render_html_export(
-                        title,
-                        text,
-                        source_file_path.clone(),
-                        layout,
-                        preview_font_families,
-                        workspace_root,
-                        workspace_roots,
-                        typography_css,
-                    )
-                    .await;
-                    #[cfg(target_os = "macos")]
-                    let export_result = match (html, format) {
-                        (Err(error), _) => Err(error),
-                        (Ok(html), ExportFormat::Png) => {
-                            build_png_document_from_html_macos(
-                                &html,
-                                source_file_path.as_deref(),
-                                layout,
-                                cx,
-                            )
-                            .await
-                        }
-                        (Ok(html), _) => {
-                            build_pdf_document_from_html_macos(
-                                &html,
-                                source_file_path.as_deref(),
-                                layout,
-                                cx,
-                            )
-                            .await
-                        }
-                    };
-
-                    #[cfg(not(target_os = "macos"))]
-                    let export_result = match html {
-                        Err(error) => Err(error),
-                        Ok(html) => crate::platform::fs_task::run_with_timeout(
-                            "Render native export",
-                            PathBuf::new(),
-                            std::time::Duration::from_secs(130),
-                            move || {
-                                let format = if matches!(format, ExportFormat::Png) {
-                                    crate::platform::export::NativeFormat::Png
-                                } else {
-                                    crate::platform::export::NativeFormat::Pdf
-                                };
-                                crate::platform::export::run(
-                                    &html,
-                                    format,
-                                    layout.page_width_px,
-                                    layout.page_height_px,
-                                    EXPORT_PAGE_MARGIN_PX,
-                                )
-                                .map_err(|error| std::io::Error::other(format!("{error:#}")))
-                            },
-                        )
-                        .await
-                        .map_err(Into::into),
-                    };
-                    export_result
-                }
             };
             let export_error = match export_result {
                 Ok(bytes) => {
@@ -1602,7 +1502,7 @@ pub(crate) fn run_native_smoke_test(directory: PathBuf, cx: &mut gpui::App) {
         let result = async {
             let layout = ExportLayout::from_settings(&AppSettings::default());
             let prepared_directory = directory.clone();
-            let html = cx
+            let _html = cx
                 .background_executor()
                 .spawn(async move {
                     fs::create_dir_all(&prepared_directory)?;
@@ -1628,56 +1528,8 @@ pub(crate) fn run_native_smoke_test(directory: PathBuf, cx: &mut gpui::App) {
                     Ok::<_, anyhow::Error>(html)
                 })
                 .await?;
-            for format in [ExportFormat::Pdf, ExportFormat::Png] {
-                #[cfg(target_os = "macos")]
-                let bytes = match format {
-                    ExportFormat::Pdf => {
-                        build_pdf_document_from_html_macos(&html, None, layout, cx).await?
-                    }
-                    _ => build_png_document_from_html_macos(&html, None, layout, cx).await?,
-                };
-                #[cfg(not(target_os = "macos"))]
-                let bytes = {
-                    let html = html.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            crate::platform::export::run(
-                                &html,
-                                if matches!(format, ExportFormat::Pdf) {
-                                    crate::platform::export::NativeFormat::Pdf
-                                } else {
-                                    crate::platform::export::NativeFormat::Png
-                                },
-                                layout.page_width_px,
-                                layout.page_height_px,
-                                EXPORT_PAGE_MARGIN_PX,
-                            )
-                        })
-                        .await?
-                };
-                let path = directory.join(format!("gallery.{}", format.extension()));
-                cx.background_executor()
-                    .spawn(async move {
-                        crate::platform::export::validate_output(
-                            &bytes,
-                            if matches!(format, ExportFormat::Pdf) {
-                                crate::platform::export::NativeFormat::Pdf
-                            } else {
-                                crate::platform::export::NativeFormat::Png
-                            },
-                        )?;
-                        file_ops::atomic_write(&path, &bytes)?;
-                        Ok::<_, anyhow::Error>(())
-                    })
-                    .await?;
-            }
             if std::env::var_os("MOEKA_EXPORT_CLIPBOARD_SMOKE").is_some() {
-                for format in [
-                    ExportFormat::Markdown,
-                    ExportFormat::Html,
-                    ExportFormat::Pdf,
-                    ExportFormat::Png,
-                ] {
+                for format in [ExportFormat::Markdown, ExportFormat::Html] {
                     let name = format!("gallery.{}", format.extension());
                     let source = directory.join(&name);
                     let prepare_name = name.clone();
@@ -1736,7 +1588,7 @@ pub(crate) fn run_native_smoke_test(directory: PathBuf, cx: &mut gpui::App) {
             eprintln!("Native export smoke test failed: {error:#}");
             std::process::exit(1);
         }
-        println!("Native export smoke test passed: HTML, PDF, PNG");
+        println!("Native export smoke test passed: HTML");
         cx.update(|cx| cx.quit()).ok();
     })
     .detach();
@@ -1745,44 +1597,6 @@ pub(crate) fn run_native_smoke_test(directory: PathBuf, cx: &mut gpui::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "gpui-test-support")]
-    #[gpui::test]
-    fn active_pdf_and_png_exports_use_visible_content_width(cx: &mut gpui::TestAppContext) {
-        use gpui::AppContext;
-        let editor = cx.update(|cx| {
-            cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("draft"), false))
-        });
-        editor.update(cx, |editor, _| {
-            editor.last_text_width = 412.5;
-            for format in [ExportFormat::Pdf, ExportFormat::Png] {
-                let layout = editor.export_layout_for_document(format, true, "draft");
-                assert_eq!(layout.content_width_px, 412.5);
-                assert_eq!(layout.page_width_px, 412.5 + 2.0 * EXPORT_PAGE_MARGIN_PX);
-                let html = build_html_document("Note", "body", None, layout);
-                assert!(html.contains("--export-content-width:412.5px;"));
-            }
-            for (format, is_active, text) in [
-                (ExportFormat::Pdf, false, "draft"),
-                (ExportFormat::Png, true, "another document"),
-                (ExportFormat::Html, true, "draft"),
-            ] {
-                assert_eq!(
-                    editor
-                        .export_layout_for_document(format, is_active, text)
-                        .content_width_px,
-                    700.0
-                );
-            }
-            editor.last_text_width = 220.0;
-            assert_eq!(
-                editor
-                    .export_layout_for_document(ExportFormat::Pdf, true, "draft")
-                    .content_width_px,
-                220.0
-            );
-        });
-    }
 
     #[test]
     fn busy_export_error_uses_the_interface_language_and_releases_the_permit() {
@@ -2042,100 +1856,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn pdf_pages_break_at_the_lowest_candidate_that_still_fits() {
-        use super::pdf_page_slices;
-
-        // Shorter than a page: one slice covering everything.
-        assert_eq!(
-            pdf_page_slices(300.0, &[100.0, 200.0], 740.0),
-            vec![(0.0, 300.0)]
-        );
-
-        // Snaps to the last line box that fits rather than cutting at 740.
-        let breaks = vec![200.0, 700.0, 730.0, 900.0, 1400.0, 1500.0];
-        assert_eq!(
-            pdf_page_slices(1500.0, &breaks, 740.0),
-            vec![(0.0, 730.0), (730.0, 670.0), (1400.0, 100.0)]
-        );
-
-        // Without any candidate in range the cut falls back to the page height.
-        assert_eq!(
-            pdf_page_slices(1000.0, &[], 400.0),
-            vec![(0.0, 400.0), (400.0, 400.0), (800.0, 200.0)]
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn composed_slices_use_the_selected_content_width() {
-        use super::cg_pdf::*;
-        use core_graphics::geometry::{CGPoint, CGRect, CGSize};
-        use objc::{class, msg_send, sel, sel_impl};
-
-        // A minimal one-page PDF standing in for a rendered slice.
-        fn slice_pdf(width: f64, height: f64) -> Vec<u8> {
-            unsafe {
-                let data: *mut objc::runtime::Object = msg_send![class!(NSMutableData), data];
-                let consumer = CGDataConsumerCreateWithCFData(data as CFMutableDataRef);
-                let media_box = CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(width, height));
-                let context = CGPDFContextCreate(consumer, &media_box, std::ptr::null());
-                CGDataConsumerRelease(consumer);
-                CGPDFContextBeginPage(context, std::ptr::null());
-                CGPDFContextEndPage(context);
-                CGPDFContextClose(context);
-                CGContextRelease(context);
-                let length: usize = msg_send![data, length];
-                let ptr: *const u8 = msg_send![data, bytes];
-                std::slice::from_raw_parts(ptr, length).to_vec()
-            }
-        }
-
-        let layout = super::ExportLayout::from_content_width(412.5);
-        let composed = super::compose_pdf_pages(
-            &[
-                slice_pdf(layout.content_width_px, 700.0),
-                slice_pdf(layout.content_width_px, 200.0),
-            ],
-            layout,
-        )
-        .unwrap();
-
-        unsafe {
-            let data: *mut objc::runtime::Object = msg_send![
-                class!(NSData),
-                dataWithBytes: composed.as_ptr() as *const std::ffi::c_void
-                length: composed.len()
-            ];
-            let provider = CGDataProviderCreateWithCFData(data as CFDataRef);
-            let document = CGPDFDocumentCreateWithProvider(provider);
-            CGDataProviderRelease(provider);
-            assert_eq!(CGPDFDocumentGetNumberOfPages(document), 2);
-            for index in 1..=2 {
-                let bounds = CGPDFPageGetBoxRect(CGPDFDocumentGetPage(document, index), 0);
-                assert!(
-                    (bounds.size.width - layout.page_width_px * super::CSS_PX_TO_PDF_PT).abs()
-                        < 0.01
-                );
-                assert!(
-                    (bounds.size.height - layout.page_height_px * super::CSS_PX_TO_PDF_PT).abs()
-                        < 0.01
-                );
-            }
-            CGPDFDocumentRelease(document);
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn pdf_html_drops_the_screen_padding_that_would_double_the_margins() {
-        let page =
-            super::pdf_page_html("<html><head><style>a{}</style></head><body></body></html>");
-        assert!(page.contains(".markdown-body{max-width:none!important;padding:0!important;"));
-        assert_eq!(page.matches("</head>").count(), 1);
-    }
-
     #[test]
     fn export_layout_tracks_content_width_and_separates_page_margins() {
         for width in [320.0, 700.0, 1200.0, 1600.0] {
@@ -2147,7 +1867,6 @@ mod tests {
                 layout.page_width_px - 2.0 * super::EXPORT_PAGE_MARGIN_PX,
                 layout.content_width_px
             );
-            assert!(layout.content_height_px() > 0.0);
             let html = build_html_document("Note", "body", None, layout);
             assert!(html.contains(&format!("--export-content-width:{width}px;")));
             assert!(html.contains(&format!("--export-page-width:{}px;", layout.page_width_px)));
@@ -2168,14 +1887,6 @@ mod tests {
             super::ExportLayout::from_settings(&settings).content_width_px,
             700.0
         );
-    }
-
-    #[test]
-    fn png_export_pixel_width_is_independent_of_backing_scale() {
-        let layout = super::ExportLayout::from_content_width(412.5);
-        for scale in [1.0, 1.5, 2.0] {
-            assert_eq!(layout.png_snapshot_width_pt(scale) * scale, 1029.0);
-        }
     }
 
     #[test]

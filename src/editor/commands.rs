@@ -65,12 +65,8 @@ macro_rules! commands {
 commands! {
     ExportMarkdown => ("export_markdown", "Export", "Export Markdown to a file"),
     ExportHtml => ("export_html", "Export", "Export HTML to a file"),
-    ExportPdf => ("export_pdf", "Export", "Export PDF to a file"),
-    ExportPng => ("export_png", "Export", "Export PNG to a file"),
     CopyMarkdown => ("copy_markdown", "Export", "Copy document as Markdown"),
     CopyHtml => ("copy_html", "Export", "Copy document as HTML"),
-    CopyPdf => ("copy_pdf", "Export", "Copy document as PDF"),
-    CopyPng => ("copy_png", "Export", "Copy document as PNG"),
     OpenWorkspace => ("open_workspace", "File", "Open a workspace folder"),
     ChooseWorkspace => ("switch_workspace", "File", "Switch workspace"),
     CloseWorkspace => ("close_workspace", "File", "Close the current workspace"),
@@ -336,12 +332,8 @@ impl ExtraCommand {
         Some(match self {
             ExportMarkdown => (F::Markdown, T::File),
             ExportHtml => (F::Html, T::File),
-            ExportPdf => (F::Pdf, T::File),
-            ExportPng => (F::Png, T::File),
             CopyMarkdown => (F::Markdown, T::Clipboard),
             CopyHtml => (F::Html, T::Clipboard),
-            CopyPdf => (F::Pdf, T::Clipboard),
-            CopyPng => (F::Png, T::Clipboard),
             _ => return None,
         })
     }
@@ -1225,12 +1217,8 @@ impl EditorView {
             E::ProfileSnapshot => dispatch!(WriteRuntimeProfileSnapshot),
             E::ExportMarkdown
             | E::ExportHtml
-            | E::ExportPdf
-            | E::ExportPng
             | E::CopyMarkdown
             | E::CopyHtml
-            | E::CopyPdf
-            | E::CopyPng
             | E::Heading1
             | E::Heading2
             | E::Heading3
@@ -1321,12 +1309,8 @@ mod tests {
         for key in [
             "export_markdown",
             "export_html",
-            "export_pdf",
-            "export_png",
             "copy_markdown",
             "copy_html",
-            "copy_pdf",
-            "copy_png",
             "open_workspace",
             "close_workspace",
             "reveal_file",
@@ -2086,17 +2070,12 @@ mod tests {
                     .copied()
                     .filter(|command| command.export().is_some())
                     .collect::<Vec<_>>();
-                assert_eq!(export_commands.len(), 8);
+                assert_eq!(export_commands.len(), 4);
                 for command in &export_commands {
                     assert!(editor.command_state(CommandId::Extra(*command)).enabled);
                 }
                 editor.reading_mode = true;
                 assert!(!editor.command_state(CommandId::Bold).enabled);
-                assert!(
-                    editor
-                        .command_state(CommandId::Extra(ExtraCommand::ExportPng))
-                        .enabled
-                );
                 assert!(
                     !editor
                         .command_state(CommandId::Extra(ExtraCommand::Replace))

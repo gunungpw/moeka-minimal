@@ -1107,14 +1107,11 @@ impl EditorView {
                     }
                 })
                 .children(
-                    [
-                        ExportFormat::Markdown,
-                        ExportFormat::Html,
-                        ExportFormat::Pdf,
-                        ExportFormat::Png,
-                    ]
-                    .into_iter()
-                    .map(|format| self.render_export_button(format, data.supports_text_export, cx)),
+                    [ExportFormat::Markdown, ExportFormat::Html]
+                        .into_iter()
+                        .map(|format| {
+                            self.render_export_button(format, data.supports_text_export, cx)
+                        }),
                 )
                 .into_any_element(),
             );
