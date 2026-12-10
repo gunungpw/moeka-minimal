@@ -1468,81 +1468,6 @@ fn table_group_expands_neighboring_rows(table: &TableLineInfo, cursor_line: usiz
     !table.is_front_matter && (table.table_start_line..table.table_end_line).contains(&cursor_line)
 }
 
-fn generated_preview_heights_changed(
-    decorations: &[crate::markdown::LineDecoration],
-    updates: &[(usize, Option<LineDisplayInfo>)],
-    previous_height: impl Fn(usize) -> f32,
-) -> bool {
-    updates.iter().any(|(line, info)| {
-        decorations.get(*line).is_some_and(|decoration| {
-            decoration.block_preview.is_some() || !decoration.inline_math_spans.is_empty()
-        }) && info
-            .as_ref()
-            .is_some_and(|info| (info.total_height() - previous_height(*line)).abs() > 0.01)
-    })
-}
-
-fn preview_height_anchor_delta(
-    previous_height: f32,
-    measured_height: f32,
-    previous_bottom: f64,
-    viewport_top: f64,
-) -> f32 {
-    if previous_bottom <= viewport_top {
-        measured_height - previous_height
-    } else {
-        0.0
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn preview_height_changes_above_viewport_keep_the_next_line_fixed() {
-    for measured_height in [20.0, 300.0] {
-        let delta = preview_height_anchor_delta(100.0, measured_height, -12.0, 0.0);
-        assert_eq!(-12.0 + measured_height - 100.0 - delta, -12.0);
-    }
-    assert_eq!(preview_height_anchor_delta(100.0, 300.0, 12.0, 0.0), 0.0);
-    // An uncached line still has an estimated height in the geometry index.
-    assert_eq!(preview_height_anchor_delta(24.0, 300.0, -12.0, 0.0), 276.0);
-}
-
-#[cfg(test)]
-#[test]
-fn preview_height_change_at_viewport_boundary_anchors_the_following_line() {
-    assert_eq!(
-        preview_height_anchor_delta(100.0, 300.0, 500.0, 500.0),
-        200.0
-    );
-}
-
-#[cfg(test)]
-#[test]
-fn preview_reflow_classifies_each_change_against_previous_document_geometry() {
-    fn measure(previous: &[f32], measured: &[f32], scroll: f64) -> (f32, f32) {
-        let mut previous_bottom = 0.0;
-        let mut painted_bottom = -(scroll as f32);
-        let mut compensation = 0.0;
-        for (&old, &new) in previous.iter().zip(measured) {
-            previous_bottom += old as f64;
-            compensation += preview_height_anchor_delta(old, new, previous_bottom, scroll);
-            painted_bottom += new;
-        }
-        (compensation, painted_bottom - compensation)
-    }
-    // A tall VISIBLE preview shrinks. The next preview was below the viewport,
-    // even though its new top is above it. Running painted-y classification
-    // incorrectly compensates its growth and fights the viewport's own reflow.
-    assert_eq!(measure(&[400.0, 20.0], &[20.0, 40.0], 250.0).0, 0.0);
-    // Several changes above the viewport, including collapsed source rows,
-    // compensate exactly once, preserving the next line's screen position.
-    let previous = [100.0, 0.0, 200.0, 0.0];
-    let measured = [200.0, 0.0, 50.0, 0.0];
-    assert_eq!(measure(&previous, &measured, 350.0), (-50.0, -50.0));
-    // Once committed, identical measurements cannot accumulate more movement.
-    assert_eq!(measure(&measured, &measured, 300.0), (0.0, -50.0));
-}
-
 fn line_format_trigger_left(
     content_left: f32,
     format_size: f32,
@@ -1728,29 +1653,6 @@ fn callout_icon_size(
         .min(available_width.max(0.0))
 }
 
-fn generated_preview_action_is_visible(action: GeneratedPreviewAction, read_only: bool) -> bool {
-    action != GeneratedPreviewAction::Code || !read_only
-}
-
-fn generated_preview_code_mode_active(
-    preview: &crate::markdown::BlockPreview,
-    cursor_line: usize,
-    cursor_offset: usize,
-    selection_ranges: &[Range<usize>],
-    syntax_expansion_allowed: bool,
-    search_reveal_range: Option<&Range<usize>>,
-) -> bool {
-    search_reveal_range.is_some_and(|range| {
-        range.start < preview.source_range.end && preview.source_range.start < range.end
-    }) || (syntax_expansion_allowed
-        && ((preview.start_line..=preview.end_line).contains(&cursor_line)
-            && preview.source_range.start <= cursor_offset
-            && cursor_offset <= preview.source_range.end
-            || selection_ranges.iter().any(|range| {
-                range.start < preview.source_range.end && range.end > preview.source_range.start
-            })))
-}
-
 fn uses_table_cell_selection(
     block_type: &BlockType,
     decoration: &crate::markdown::LineDecoration,
@@ -1780,93 +1682,6 @@ fn callout_icon_minimum_size_overrides_line_height_limit() {
         callout_icon_size(60.0, 15.0, 22.5, 2.175, 28.0, 1.5),
         32.625
     );
-}
-
-#[cfg(test)]
-#[test]
-fn read_only_generated_previews_hide_code_action() {
-    assert!(!generated_preview_action_is_visible(
-        GeneratedPreviewAction::Code,
-        true,
-    ));
-    assert!(generated_preview_action_is_visible(
-        GeneratedPreviewAction::Copy,
-        true,
-    ));
-    assert!(generated_preview_action_is_visible(
-        GeneratedPreviewAction::Code,
-        false,
-    ));
-}
-
-#[cfg(test)]
-#[test]
-fn reading_mode_selection_does_not_activate_preview_code_mode() {
-    let decorations = crate::markdown::parse_decorations("$$\nx + y\n$$\n");
-    let preview = decorations
-        .iter()
-        .find_map(|decoration| decoration.block_preview.as_ref())
-        .expect("generated preview");
-    let selection = [preview.source_range.clone()];
-
-    assert!(generated_preview_code_mode_active(
-        preview,
-        preview.start_line,
-        preview.source_range.start,
-        &selection,
-        true,
-        None,
-    ));
-    assert!(!generated_preview_code_mode_active(
-        preview,
-        preview.start_line,
-        preview.source_range.start,
-        &selection,
-        false,
-        None,
-    ));
-}
-
-#[cfg(test)]
-#[test]
-fn search_reveals_preview_source_without_enabling_read_only_selection_expansion() {
-    for source in ["$$\nx + needle\n$$\n"] {
-        let decorations = crate::markdown::parse_decorations(source);
-        let preview = decorations
-            .iter()
-            .find_map(|d| d.block_preview.as_ref())
-            .unwrap();
-        for range in [
-            preview.source_range.start..preview.source_range.start + 1,
-            preview.source_range.end - 1..preview.source_range.end,
-        ] {
-            assert!(generated_preview_code_mode_active(
-                preview,
-                usize::MAX,
-                0,
-                &[],
-                false,
-                Some(&range)
-            ));
-        }
-        let adjacent = preview.source_range.end..preview.source_range.end + 1;
-        assert!(!generated_preview_code_mode_active(
-            preview,
-            usize::MAX,
-            0,
-            &[],
-            false,
-            Some(&adjacent)
-        ));
-        assert!(!generated_preview_code_mode_active(
-            preview,
-            usize::MAX,
-            0,
-            &[],
-            false,
-            None
-        ));
-    }
 }
 
 #[cfg(test)]
@@ -2935,51 +2750,6 @@ fn push_inline_code_background_quads(
     }
 }
 
-#[cfg(test)]
-fn table_cell_trimmed_display_range(display_text: &str) -> Range<usize> {
-    helpers::table_cell_trimmed_display_range(display_text)
-}
-
-#[cfg(test)]
-#[test]
-fn table_cell_trim_preserves_inline_math_placeholder_and_never_reverses() {
-    let placeholder = "\u{a0}".repeat(10);
-    assert_eq!(
-        table_cell_trimmed_display_range(&placeholder),
-        0..placeholder.len()
-    );
-    assert_eq!(table_cell_trimmed_display_range("   \t"), 4..4);
-    assert_eq!(table_cell_trimmed_display_range("  value  "), 2..7);
-
-    let mut decoration = crate::markdown::LineDecoration::default();
-    decoration
-        .display_replacements
-        .push(crate::markdown::DisplayReplacement {
-            source_range: 0..5,
-            display_text: placeholder.clone(),
-            trigger_range: 0..5,
-        });
-    let (display, display_to_buffer, buffer_to_display, _) = helpers::build_display_text(
-        "$x+y$",
-        &decoration,
-        &[],
-        false,
-        None,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1.0,
-        1.0,
-        1.0,
-    );
-    let range = table_cell_trimmed_display_range(&display);
-    assert_eq!(&display[range.clone()], placeholder);
-    assert_eq!(display_to_buffer[range].len(), placeholder.len());
-    assert!(!buffer_to_display.is_empty());
-}
-
 fn build_precise_table_layout(
     window: &mut Window,
     buffer: &Buffer,
@@ -2992,7 +2762,7 @@ fn build_precise_table_layout(
     cell_padding_y: f32,
     base_char_width: f32,
     line_height: f32,
-    body_space_width: f32,
+    _body_space_width: f32,
     task_prefix_columns: usize,
     task_source_indent_step_chars: usize,
     body_font: &Font,
@@ -3103,14 +2873,8 @@ fn build_precise_table_layout(
                 cell.col,
             );
             cell.cell_range = range;
-            let mut decoration =
+            let decoration =
                 helpers::table_cell_decoration(row_decoration, &content, &cell.cell_range);
-            helpers::add_inline_math_display_replacements(
-                &mut decoration,
-                &content,
-                image_cache,
-                body_space_width,
-            );
             let (display, _, b2d, _, runs) =
                 prepare_cell(&content, &decoration, &[], layout.is_header[vi]);
             if let Ok(mut lines) = window.text_system().shape_wrapped(
@@ -3130,15 +2894,6 @@ fn build_precise_table_layout(
                     .zip(&decoration.table_cell_fragments)
                 {
                     helpers::apply_letter_spacing(line, letter_spacing);
-                    helpers::keep_inline_math_placeholders_unwrapped(
-                        line,
-                        &decoration,
-                        &content,
-                        &b2d,
-                        &[],
-                        image_cache,
-                        range.start,
-                    );
                     let measured_end = super::table_cell_render::intrinsic_line_end(
                         &content, fragment, &b2d, &range,
                     );
@@ -4686,19 +4441,6 @@ mod link_underline_tests {
     }
 }
 
-fn inline_math_image_bounds(
-    placeholder: Bounds<Pixels>,
-    natural_size: gpui::Size<Pixels>,
-) -> Bounds<Pixels> {
-    Bounds::new(
-        point(
-            placeholder.origin.x,
-            placeholder.origin.y + (placeholder.size.height - natural_size.height) / 2.0,
-        ),
-        natural_size,
-    )
-}
-
 fn expanded_link_url_range(
     decoration: &crate::markdown::LineDecoration,
     span: &crate::markdown::InlineSpan,
@@ -4792,114 +4534,6 @@ fn hovered_link_ranges(
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-#[test]
-fn inline_math_keeps_intrinsic_size_without_horizontal_padding() {
-    for (line_height, image_height, expected_y) in [
-        (24.0, 12.0, 106.0),
-        (60.0, 60.0, 100.0),
-        (80.0, 60.0, 110.0),
-    ] {
-        let bounds = inline_math_image_bounds(
-            Bounds::new(point(px(20.0), px(100.0)), size(px(66.0), px(line_height))),
-            size(px(61.0), px(image_height)),
-        );
-        assert_eq!(bounds.origin, point(px(20.0), px(expected_y)));
-        assert_eq!(bounds.size, size(px(61.0), px(image_height)));
-        assert!(bounds.bottom() <= px(100.0 + line_height));
-    }
-}
-
-fn push_inline_math_images(
-    decoration: &crate::markdown::LineDecoration,
-    line_content: &str,
-    display_text: &str,
-    buffer_to_display: &[usize],
-    active_ranges: &[Range<usize>],
-    display_offset: usize,
-    wrapped: &WrappedLine,
-    image_cache: &HashMap<String, Option<Arc<RenderImage>>>,
-    content_x: f32,
-    text_line_top: f32,
-    indent_px: f32,
-    line_height: f32,
-    clip_bounds: Option<Bounds<Pixels>>,
-    images: &mut Vec<(
-        Bounds<Pixels>,
-        Arc<RenderImage>,
-        Pixels,
-        Option<Bounds<Pixels>>,
-    )>,
-) {
-    for source_range in &decoration.inline_math_spans {
-        let trigger_range =
-            source_range.start.saturating_sub(1)..(source_range.end + 1).min(line_content.len());
-        if helpers::active_ranges_intersect(active_ranges, &trigger_range) {
-            continue;
-        }
-        let Some(source_text) = line_content.get(source_range.clone()) else {
-            continue;
-        };
-        let cache_key = helpers::inline_math_cache_key(source_text);
-        let Some(Some(image)) = image_cache.get(&cache_key) else {
-            continue;
-        };
-        let Some(display_range) =
-            helpers::inline_math_display_range(decoration, source_range, buffer_to_display)
-        else {
-            continue;
-        };
-        if display_range.start < display_offset
-            || display_range.end > display_offset + display_text.len()
-        {
-            continue;
-        }
-        let display_start = display_range.start - display_offset;
-        let display_end = display_range.end - display_offset;
-        let Some(start) =
-            downstream_wrap_boundary_position(wrapped, display_text, display_start, line_height)
-                .or_else(|| wrapped.position_for_index(display_start, px(line_height)))
-        else {
-            continue;
-        };
-        let source_width = f32::from(
-            wrapped.unwrapped_layout.x_for_index(display_end)
-                - wrapped.unwrapped_layout.x_for_index(display_start),
-        );
-        let image_size = image.size(0);
-        let (natural_width, natural_height) = helpers::intrinsic_generated_preview_size_for_kind(
-            image_size.width.0 as f32,
-            image_size.height.0 as f32,
-            crate::markdown::BlockPreviewKind::Math,
-        );
-        if source_width <= 0.0 || natural_width <= 0.0 || natural_height <= 0.0 {
-            continue;
-        }
-
-        let row_indent = helpers::indent_for_y(indent_px, start.y, line_height);
-        let source_x = content_x + row_indent + f32::from(start.x);
-        let source_y = text_line_top + f32::from(start.y);
-        images.push((
-            inline_math_image_bounds(
-                Bounds::new(
-                    point(px(source_x), px(source_y)),
-                    size(
-                        px(source_width),
-                        wrapped.row_height(
-                            wrapped.row_for_y(start.y, px(line_height)),
-                            px(line_height),
-                        ),
-                    ),
-                ),
-                size(px(natural_width), px(natural_height)),
-            ),
-            image.clone(),
-            px(0.0),
-            clip_bounds,
-        ));
-    }
-}
-
 pub(super) fn non_markdown_cached_line_can_reuse(
     cached: &LineDisplayInfo,
     current_wrap_width: Option<f32>,
@@ -4961,7 +4595,6 @@ struct EditorPrepaintFrame {
     pass: usize,
     previews_prepared: bool,
     offscreen_wrap_reflows: usize,
-    generated_preview_height_changed: bool,
     explicit_caret_reveal_requested: bool,
     cursor_reveal_requested: bool,
 }
@@ -4983,7 +4616,7 @@ impl EditorPrepaintFrame {
     }
 
     fn allows_fallback_caret_preservation(&self) -> bool {
-        !self.generated_preview_height_changed || self.explicit_caret_reveal_requested
+        self.explicit_caret_reveal_requested
     }
 
     fn should_retry(
@@ -5010,7 +4643,6 @@ fn reconciled_editor_prepaint<T>(
         pass: 0,
         previews_prepared: false,
         offscreen_wrap_reflows: EditorPrepaintFrame::OFFSCREEN_WRAP_REFLOW_BUDGET,
-        generated_preview_height_changed: false,
         explicit_caret_reveal_requested: false,
         cursor_reveal_requested: false,
     };
@@ -5028,21 +4660,6 @@ fn reconciled_editor_prepaint<T>(
 #[cfg(test)]
 mod passive_preview_reflow_tests {
     use super::*;
-    use crate::editor::tests::test_line_display_info;
-    use crate::markdown::parse_decorations;
-
-    fn anchor_line(decorations: &[crate::markdown::LineDecoration]) -> usize {
-        decorations
-            .iter()
-            .position(|decoration| {
-                decoration
-                    .block_preview
-                    .as_ref()
-                    .is_some_and(|p| p.is_anchor)
-                    || !decoration.inline_math_spans.is_empty()
-            })
-            .expect("generated preview or inline math")
-    }
 
     #[test]
     fn table_search_centers_the_painted_row_after_upstream_remeasurement() {
@@ -5160,137 +4777,12 @@ mod passive_preview_reflow_tests {
     }
 
     #[test]
-    fn wheel_offset_survives_passive_math_growth() {
-        for source in ["$$\nx + y\n$$\n", "text $x + y$\n"] {
-            let decorations = parse_decorations(source);
-            let line = anchor_line(&decorations);
-            let updates = [(line, Some(test_line_display_info(&[600.0], 0.0)))];
-            let scroll_before_wheel = 1_000.0;
-            let mut scroll = scroll_before_wheel - 100.0;
-            let viewport_height = 600.0;
-            let previous_caret_bottom = 1_474.0;
-            assert!(previous_caret_bottom <= scroll + viewport_height);
-            let measured_caret_bottom = previous_caret_bottom + 300.0;
-            let fallback_correction = measured_caret_bottom - (scroll + viewport_height);
-            assert_eq!(fallback_correction, 274.0);
-            assert_eq!(
-                preview_height_anchor_delta(300.0, 600.0, 1_200.0, scroll as f64),
-                0.0
-            );
-            reconciled_editor_prepaint(false, |frame| {
-                frame.generated_preview_height_changed =
-                    generated_preview_heights_changed(&decorations, &updates, |_| 300.0);
-                assert!(frame.generated_preview_height_changed);
-                // This is the final fallback's actual gate, not the explicit
-                // scroll-to-cursor/navigation path. It must never run here.
-                if frame.allows_fallback_caret_preservation() {
-                    scroll += fallback_correction;
-                }
-                Ok(())
-            });
-            assert_eq!(scroll, 900.0);
-            assert!(scroll < scroll_before_wheel);
-        }
-    }
-
-    #[test]
-    fn collapsed_math_source_rows_count_even_without_anchor_changes() {
-        for source in ["$$\nx + y\n$$\n"] {
-            let decorations = parse_decorations(source);
-            let line = decorations
-                .iter()
-                .position(|decoration| {
-                    decoration
-                        .block_preview
-                        .as_ref()
-                        .is_some_and(|p| !p.is_anchor)
-                })
-                .expect("collapsed source row");
-            // Only a non-anchor early-return row changes. Anchor-only detection
-            // or detection inside the normal line-height branch would miss it.
-            let updates = [(line, Some(test_line_display_info(&[], 0.0)))];
-            assert!(generated_preview_heights_changed(
-                &decorations,
-                &updates,
-                |_| 24.0
-            ));
-            assert!(!generated_preview_heights_changed(
-                &decorations,
-                &updates,
-                |_| 0.0
-            ));
-            let expanded = [(line, Some(test_line_display_info(&[24.0], 0.0)))];
-            assert!(generated_preview_heights_changed(
-                &decorations,
-                &expanded,
-                |_| 0.0
-            ));
-        }
-    }
-
-    #[test]
-    fn unchanged_previews_and_ordinary_text_reflow_keep_existing_caret_fallback() {
-        let decorations = parse_decorations("text $x$\n");
-        let line = anchor_line(&decorations);
-        let updates = [(line, Some(test_line_display_info(&[24.0], 0.0)))];
-        assert!(!generated_preview_heights_changed(
-            &decorations,
-            &updates,
-            |_| 24.0
-        ));
-        assert!(!generated_preview_heights_changed(
-            &decorations,
-            &updates,
-            |_| 24.001
-        ));
-        assert!(generated_preview_heights_changed(
-            &decorations,
-            &updates,
-            |_| 24.125
-        ));
-        assert!(!generated_preview_heights_changed(
-            &decorations,
-            &[(line, None)],
-            |_| 24.0
-        ));
-        let plain = parse_decorations("ordinary text\n");
-        assert!(!generated_preview_heights_changed(&plain, &updates, |_| {
-            600.0
-        }));
-        reconciled_editor_prepaint(false, |frame| {
-            assert!(frame.allows_fallback_caret_preservation());
-            Ok(())
-        });
-    }
-
-    #[test]
-    fn passive_preview_reflow_does_not_suppress_above_viewport_compensation() {
-        let mut scroll = 900.0;
-        let previous_caret_top = 1_450.0;
-        let previous_screen_y = previous_caret_top - scroll;
-        reconciled_editor_prepaint(false, |frame| {
-            frame.generated_preview_height_changed = true;
-            assert!(!frame.allows_fallback_caret_preservation());
-            // The anchor path remains independent of fallback caret policy.
-            scroll += preview_height_anchor_delta(300.0, 600.0, 850.0, scroll as f64);
-            assert_eq!(scroll, 1_200.0);
-            assert_eq!(previous_caret_top + 300.0 - scroll, previous_screen_y);
-            assert_eq!(
-                preview_height_anchor_delta(600.0, 600.0, 1_150.0, scroll as f64),
-                0.0
-            );
-            Ok(())
-        });
-    }
-
-    #[test]
     fn explicit_typing_and_caret_reveal_keep_fallback_after_guards_are_consumed() {
         let mut attempts = 0;
         reconciled_editor_prepaint(true, |frame| {
             attempts += 1;
             if frame.pass == 0 {
                 frame.explicit_caret_reveal_requested = true;
-                frame.generated_preview_height_changed = true;
                 return Err(());
             }
             // Even if a typing/reveal guard was consumed on the first attempt,
@@ -5300,34 +4792,6 @@ mod passive_preview_reflow_tests {
         });
         assert_eq!(attempts, 2);
     }
-
-    #[test]
-    fn passive_preview_flag_survives_retries_but_not_subsequent_frames() {
-        let mut attempts = 0;
-        reconciled_editor_prepaint(true, |frame| {
-            attempts += 1;
-            if frame.pass == 0 {
-                frame.generated_preview_height_changed = true;
-                return Err(());
-            }
-            // The next attempt may emit identical heights; that must not
-            // re-enable the fallback within this same accepted frame.
-            assert!(!frame.allows_fallback_caret_preservation());
-            Ok(())
-        });
-        assert_eq!(attempts, 2);
-        reconciled_editor_prepaint(false, |frame| {
-            assert!(!frame.generated_preview_height_changed);
-            assert!(!frame.explicit_caret_reveal_requested);
-            assert!(frame.allows_fallback_caret_preservation());
-            Ok(())
-        });
-    }
-}
-
-#[cfg(test)]
-mod mode_prepaint_tests {
-    use super::*;
 
     #[test]
     fn document_mode_prepaint_publishes_only_reconciled_paint_and_input_geometry() {
@@ -5555,10 +5019,9 @@ impl EditorElement {
         // Preview creation may synchronously replace placeholder geometry. Do it
         // before shaping, once per frame rather than once per retry.
         if frame.reconcile_scroll && !frame.previews_prepared {
-            self.editor.update(cx, |editor, cx| {
+            self.editor.update(cx, |editor, _cx| {
                 editor.last_viewport_height = bounds.size.height.into();
                 editor.last_viewport_width = bounds.size.width.into();
-                editor.ensure_visible_generated_block_previews(cx);
             });
             frame.previews_prepared = true;
         }
@@ -5760,18 +5223,6 @@ impl EditorElement {
                                 expanded = true;
                             }
                         }
-
-                        if let Some(preview) = decoration.block_preview.as_ref() {
-                            if preview.start_line < start {
-                                start = preview.start_line;
-                                expanded = true;
-                            }
-                            let preview_end = preview.end_line.saturating_add(1);
-                            if preview_end > end {
-                                end = preview_end;
-                                expanded = true;
-                            }
-                        }
                     }
                 }
             }
@@ -5822,7 +5273,6 @@ impl EditorElement {
             .map(|cursor| cursor.offset)
             .collect();
         let syntax_expansion_allowed = editor.markdown_syntax_expansion_allowed();
-        let search_reveal_range = editor.current_reveal_source_range();
         let table_syntax_focus = editor.table_cell_syntax_focus();
         let any_selection = all_sel_ranges.iter().any(|r| r.start != r.end);
         let mut active_line_numbers: HashSet<usize> = HashSet::new();
@@ -5853,14 +5303,6 @@ impl EditorElement {
 
         let mut checkbox_hit_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut image_hit_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
-        let mut generated_preview_hit_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
-        let mut generated_preview_image_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
-        let mut generated_preview_zoom_areas_local: Vec<(Bounds<Pixels>, usize)> = Vec::new();
-        let mut generated_preview_action_areas_local: Vec<(
-            Bounds<Pixels>,
-            usize,
-            GeneratedPreviewAction,
-        )> = Vec::new();
         let mut image_preview_zoom_areas_local: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut image_preview_fit_width_areas_local: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut display_info_updates: Vec<(usize, Option<LineDisplayInfo>)> =
@@ -5919,8 +5361,7 @@ impl EditorElement {
         let mut image_zoom_button_targets: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut preview_zoom_buttons: Vec<CodeBlockCopyButtonPaint> = Vec::new();
         let mut preview_zoom_hitboxes = Vec::new();
-        let mut generated_preview_tooltips: Vec<(Hitbox, Bounds<Pixels>, SharedString)> =
-            Vec::new();
+        let mut preview_tooltips: Vec<(Hitbox, Bounds<Pixels>, SharedString)> = Vec::new();
         let mut editor_icon_tooltips: Vec<(Bounds<Pixels>, SharedString)> = Vec::new();
         let mut unordered_list_markers: Vec<(WrappedLine, Point<Pixels>, Pixels)> = Vec::new();
         let mut inline_overlays: Vec<(ShapedLine, Point<Pixels>, Pixels)> = Vec::new();
@@ -6248,26 +5689,14 @@ impl EditorElement {
                 .as_ref()
                 .is_some_and(|table| table.start == line_idx);
             let is_cursor_line_early = line_idx == cursor_line || is_cursor_table_anchor;
-            let line_has_block_preview = decorations
-                .get(line_idx)
-                .and_then(|decoration| decoration.block_preview.as_ref())
-                .is_some();
             let cached_line = editor
                 .line_display_info
                 .get(line_idx)
                 .and_then(|info| info.as_ref());
             let mut cached_height_before_reflow = None;
             let mut cached_line_above_viewport = false;
-            if line_has_block_preview {
-                let previous_height = editor.visual_height_for_line(line_idx);
-                cached_height_before_reflow = Some(previous_height);
-                cached_line_above_viewport = editor.line_y_offset_precise(line_idx)
-                    + previous_height as f64
-                    <= scroll_offset as f64;
-            }
             let can_reuse_non_markdown_cached_line = editor.active_tab_is_non_markdown_text()
                 && !is_cursor_line_early
-                && !line_has_block_preview
                 && cached_line.is_some_and(|cached| {
                     non_markdown_cached_line_can_reuse(
                         cached,
@@ -6275,8 +5704,7 @@ impl EditorElement {
                         buffer.line_content(line_idx),
                     )
                 });
-            if !is_cursor_line_early && !line_has_block_preview && !hidden_lines.contains(&line_idx)
-            {
+            if !is_cursor_line_early && !hidden_lines.contains(&line_idx) {
                 if let Some(cached) = cached_line {
                     let cached_h = cached.total_height();
                     let est_top = y - scroll_anchor_delta;
@@ -6390,7 +5818,6 @@ impl EditorElement {
             let should_defer_uncached_offscreen_non_markdown_line = editor
                 .active_tab_is_non_markdown_text()
                 && !is_cursor_line
-                && !line_has_block_preview
                 && cached_line.is_none()
                 && estimated_line_top > origin_y + viewport_height
                 && (!editor.editor_wraps_to_available_width()
@@ -7031,16 +6458,14 @@ impl EditorElement {
                             );
                             let selection_spans_line =
                                 sr.start < line_start_offset || sr.end > line_end_offset;
-                            let selection_leading_padding_left_px =
-                                if matches!(
-                                    block_type,
-                                    BlockType::CodeBlock | BlockType::CodeBlockFence
-                                ) || decoration.block_preview.is_some()
-                                {
-                                    0.0
-                                } else {
-                                    cached.selection_padding_left_px
-                                };
+                            let selection_leading_padding_left_px = if matches!(
+                                block_type,
+                                BlockType::CodeBlock | BlockType::CodeBlockFence
+                            ) {
+                                0.0
+                            } else {
+                                cached.selection_padding_left_px
+                            };
                             if matches!(block_type, BlockType::Heading(_)) && selection_spans_line {
                                 push_cursor_aligned_highlight_quads(
                                     &mut selection_quads,
@@ -7461,124 +6886,12 @@ impl EditorElement {
                     || (is_front_matter_line
                         && helpers::front_matter_row_is_active(&active_ranges, line_content.len()))
             };
-            let cursor_in_preview_source = |preview: &crate::markdown::BlockPreview| {
-                (preview.start_line..=preview.end_line).contains(&cursor_line)
-                    && preview.source_range.start <= cursor.offset
-                    && cursor.offset <= preview.source_range.end
-            };
-            let selection_intersects_preview_source = |preview: &crate::markdown::BlockPreview| {
-                all_sel_ranges.iter().any(|range| {
-                    range.start < preview.source_range.end && range.end > preview.source_range.start
-                })
-            };
-
-            let block_preview_code_mode =
-                decoration.block_preview.as_ref().is_some_and(|preview| {
-                    generated_preview_code_mode_active(
-                        preview,
-                        cursor_line,
-                        cursor.offset,
-                        &all_sel_ranges,
-                        syntax_expansion_allowed,
-                        search_reveal_range.as_ref(),
-                    )
-                });
-            let block_preview_active = block_preview_code_mode;
-            let collapsed_block_preview = decoration
-                .block_preview
-                .as_ref()
-                .filter(|preview| !editor.folded_sections.contains(&preview.start_line))
-                .filter(|_| !block_preview_active);
-            let active_block_preview = decoration
-                .block_preview
-                .as_ref()
-                .filter(|preview| !editor.folded_sections.contains(&preview.start_line))
-                .filter(|_| block_preview_active)
-                .filter(|preview| {
-                    if block_preview_code_mode
-                        || cursor_in_preview_source(preview)
-                        || selection_intersects_preview_source(preview)
-                    {
-                        line_idx == preview.start_line
-                    } else {
-                        line_idx == preview.end_line
-                    }
-                });
-            if let Some(preview) = collapsed_block_preview
-                && !preview.is_anchor
-            {
-                if !suppress_scroll_anchor_compensation && cached_line_above_viewport {
-                    scroll_anchor_delta -= cached_height_before_reflow.unwrap_or(0.0);
-                }
-                let blank_run = TextRun {
-                    len: 1,
-                    font: body_font.clone(),
-                    color: gpui::transparent_black(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let wrapped_line = window
-                    .text_system()
-                    .shape_wrapped(" ".into(), px(font_size), &[blank_run], None, None)
-                    .ok()
-                    .and_then(|lines| lines.into_iter().next());
-                display_info_updates.push((
-                    line_idx,
-                    wrapped_line.map(|wrapped_line| {
-                        let unwrapped_width_px = f32::from(wrapped_line.unwrapped_layout.width);
-                        LineDisplayInfo {
-                            display_text: String::new(),
-                            display_to_buffer: Vec::new(),
-                            buffer_to_display: vec![0; line_content.len()],
-                            base_runs: Vec::new(),
-                            font_size,
-                            line_height: 0.0,
-                            visual_line_count: 0,
-                            wrapped_line,
-                            wrap_width_px: None,
-                            unwrapped_width_px,
-                            wrap_boundary_upstream_xs: HashMap::new(),
-                            extra_height: 0.0,
-                            indent_px: 0.0,
-                            content_x: editor_left + editor.padding_left(),
-                            horizontal_clip_right_x: None,
-                            selection_padding_left_px: 0.0,
-                        }
-                    }),
-                ));
-                continue;
-            }
-            let mut render_decoration_override = None;
-            if render_decoration_override.is_none()
-                && !decoration.inline_math_spans.is_empty()
-                && (*block_type != BlockType::Table)
-            {
-                let mut dynamic_decoration = decoration.clone();
-                let placeholder_unit_width =
-                    body_space_width * (font_size / editor.base_font_size()).max(0.1);
-                if helpers::add_inline_math_display_replacements(
-                    &mut dynamic_decoration,
-                    line_content,
-                    image_cache,
-                    placeholder_unit_width,
-                ) {
-                    render_decoration_override = Some(dynamic_decoration);
-                }
-            }
-            let render_decoration = render_decoration_override.as_ref().unwrap_or(&decoration);
+            let render_decoration = &decoration;
 
             let front_matter_summary = editor.front_matter_fold_summary(line_idx);
             let (mut display_text, display_to_buffer, buffer_to_display, prefix_collapsed) =
                 if let Some(summary) = front_matter_summary.as_deref() {
                     helpers::build_front_matter_fold_display(line_content, summary)
-                } else if collapsed_block_preview.is_some() {
-                    (
-                        String::new(),
-                        Vec::new(),
-                        vec![0; line_content.len()],
-                        false,
-                    )
                 } else {
                     helpers::build_display_text(
                         line_content,
@@ -7603,16 +6916,7 @@ impl EditorElement {
                 prefix_collapsed,
             );
 
-            let runs = if collapsed_block_preview.is_some() {
-                vec![TextRun {
-                    len: 1,
-                    font: body_font.clone(),
-                    color: gpui::transparent_black(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }]
-            } else {
+            let runs = {
                 let mut runs = helpers::build_text_runs_for_display_with_language(
                     &display_text,
                     line_content,
@@ -7805,8 +7109,6 @@ impl EditorElement {
                 0.0
             };
 
-            let code_mode_split_gap = editor.scaled(14.0);
-            let code_mode_text_width = ((text_width - code_mode_split_gap) * 0.5).max(80.0);
             let code_block_group = (*block_type == BlockType::CodeBlock)
                 .then(|| code_block_group_range(line_idx))
                 .flatten();
@@ -7837,11 +7139,7 @@ impl EditorElement {
             let code_block_right_padding =
                 editor.scaled(editor.styles.code_block.code_block_wrap_right_padding_px);
             let code_block_background_left = editor_left + editor.padding_left();
-            let code_block_background_width = if block_preview_code_mode {
-                code_mode_text_width
-            } else {
-                text_width
-            };
+            let code_block_background_width = text_width;
             let code_block_left_inset = quote_indent_px
                 + quote_inner_left_padding
                 + editor.scaled(editor.styles.code_block.code_block_text_padding_left_px)
@@ -7856,8 +7154,6 @@ impl EditorElement {
                 );
             let base_wrap_width = if is_front_matter_line {
                 front_matter_wrap_width
-            } else if block_preview_code_mode {
-                helpers::code_block_soft_wrap_width(code_block_viewport_width, base_char_width)
             } else if matches!(block_type, BlockType::CodeBlock | BlockType::CodeBlockFence) {
                 helpers::code_block_soft_wrap_width(code_block_viewport_width, base_char_width)
             } else if is_quote_line {
@@ -7917,27 +7213,6 @@ impl EditorElement {
                 }
             }
 
-            for wrapped in &mut wrapped_lines {
-                helpers::keep_inline_math_placeholders_unwrapped(
-                    wrapped,
-                    render_decoration,
-                    line_content,
-                    &buffer_to_display,
-                    &active_ranges,
-                    image_cache,
-                    0,
-                );
-                helpers::apply_inline_math_row_heights(
-                    wrapped,
-                    render_decoration,
-                    line_content,
-                    &buffer_to_display,
-                    &active_ranges,
-                    image_cache,
-                    line_height,
-                    0,
-                );
-            }
             let metadata_indent: Option<f32> = None;
             let Some(wrapped) = wrapped_lines.first() else {
                 display_info_updates.push((line_idx, None));
@@ -8023,40 +7298,6 @@ impl EditorElement {
             // image previews visibly jump as focus toggles the syntax row.
             let image_caption_hidden =
                 image_extra_height > 0.0 && !image_active && display_text.trim().is_empty();
-            let rendered_block_preview = if block_preview_code_mode {
-                None
-            } else if block_preview_active {
-                active_block_preview
-            } else {
-                collapsed_block_preview.filter(|preview| preview.is_anchor)
-            };
-            // Hoisted once so the background, layout (extra-height) and draw
-            // paths share identical geometry: (fitted_w, fitted_h, bg_w, bg_h).
-            let generated_preview_layout = rendered_block_preview.and_then(|preview| {
-                let Some(Some(img_data)) = image_cache.get(&preview.cache_key) else {
-                    return None;
-                };
-                let img_size = img_data.size(0);
-                let img_w = img_size.width.0 as f32;
-                let img_h = img_size.height.0 as f32;
-                if img_w <= 0.0 || img_h <= 0.0 {
-                    return None;
-                }
-                Some(helpers::fit_generated_preview_size(
-                    img_w,
-                    img_h,
-                    preview.kind,
-                    text_width,
-                    editor.scaled(editor.styles.code_block.generated_preview_min_height_px),
-                    editor.scaled(editor.styles.code_block.generated_preview_max_height_px),
-                    editor.scaled(editor.styles.code_block.generated_preview_padding_x_px),
-                    editor.scaled(editor.styles.code_block.generated_preview_padding_y_px),
-                ))
-            });
-            let generated_preview_extra_height = generated_preview_layout
-                .map(|(_, _, _, bg_h)| bg_h.max(text_line_height) - text_line_height)
-                .unwrap_or(0.0);
-
             // Compute table block extra height for header line (table rendered as block below)
             let table_extra_height = if *block_type == BlockType::Table {
                 if let Some(ref ti) = decoration.table_info {
@@ -8121,26 +7362,13 @@ impl EditorElement {
             let extra_height = block_padding_top
                 + block_padding_bottom
                 + image_extra_height
-                + generated_preview_extra_height
                 + table_extra_height
                 + line_diff_top_height
                 + line_diff_bottom_height;
             let total_line_height = text_line_height + extra_height;
 
             if !suppress_scroll_anchor_compensation {
-                if line_has_block_preview || !decoration.inline_math_spans.is_empty() {
-                    let previous_height = cached_height_before_reflow
-                        .unwrap_or_else(|| editor.visual_height_for_line(line_idx));
-                    scroll_anchor_delta += preview_height_anchor_delta(
-                        previous_height,
-                        total_line_height,
-                        // Classify against the OLD geometry, not the running
-                        // painted y: an earlier visible preview may have shrunk
-                        // and moved this row above the viewport during reflow.
-                        editor.line_y_offset_precise(line_idx) + previous_height as f64,
-                        scroll_offset as f64,
-                    );
-                } else if editor.active_tab_is_non_markdown_text()
+                if editor.active_tab_is_non_markdown_text()
                     && editor.editor_wraps_to_available_width()
                     && !can_reuse_non_markdown_cached_line
                     && cached_line_above_viewport
@@ -8554,15 +7782,6 @@ impl EditorElement {
                             if letter_spacing != 0.0 {
                                 helpers::apply_letter_spacing(&mut seg_wrapped, letter_spacing);
                             }
-                            helpers::keep_inline_math_placeholders_unwrapped(
-                                &mut seg_wrapped,
-                                render_decoration,
-                                line_content,
-                                &buffer_to_display,
-                                &active_ranges,
-                                image_cache,
-                                segment_range.start,
-                            );
                             let seg_x = if seg_idx == 0 {
                                 content_x
                             } else {
@@ -8728,9 +7947,7 @@ impl EditorElement {
             }
 
             // Code block-like background
-            if matches!(block_type, BlockType::CodeBlock | BlockType::CodeBlockFence)
-                || rendered_block_preview.is_some()
-            {
+            if matches!(block_type, BlockType::CodeBlock | BlockType::CodeBlockFence) {
                 let corner_r = px(editor.scaled(editor.styles.code_block.code_block_radius_px));
                 let side_inset = snap_pixel_width(
                     editor.scaled(editor.styles.code_block.code_block_fill_inset_px),
@@ -8749,7 +7966,7 @@ impl EditorElement {
                 let is_group_start = line_idx == group_start;
                 let is_group_end = line_idx == group_end;
                 let has_top_corner = is_group_start;
-                let has_bottom_corner = is_group_end || collapsed_block_preview.is_some();
+                let has_bottom_corner = is_group_end;
                 let background_left = editor_left + editor.padding_left();
                 let background_bottom = line_top + total_line_height;
                 let fill_left = background_left + side_inset;
@@ -8976,16 +8193,10 @@ impl EditorElement {
                                     let cell_source_end =
                                         buffer.line_start(source_line) + cell_layout.cell_range.end;
 
-                                    let mut cell_decoration = helpers::table_cell_decoration(
+                                    let cell_decoration = helpers::table_cell_decoration(
                                         &decorations[source_line],
                                         &cell_content,
                                         &cell_layout.cell_range,
-                                    );
-                                    helpers::add_inline_math_display_replacements(
-                                        &mut cell_decoration,
-                                        &cell_content,
-                                        image_cache,
-                                        body_space_width,
                                     );
 
                                     let mut cell_active_ranges = helpers::table_cell_active_ranges(
@@ -10028,29 +9239,6 @@ impl EditorElement {
                                                 );
                                             }
 
-                                            push_inline_math_images(
-                                                &cell_decoration,
-                                                &cell_content,
-                                                hard_display_text,
-                                                &cell_layout.buffer_to_display,
-                                                &cell_active_ranges,
-                                                hard_line_range.start,
-                                                &shaped,
-                                                image_cache,
-                                                cell_x,
-                                                hard_line_y,
-                                                indent_px,
-                                                line_height,
-                                                Some(Bounds::new(
-                                                    point(
-                                                        px(table_left + cell_layout.x),
-                                                        px(row_y),
-                                                    ),
-                                                    size(px(cell_layout.width), px(row_h)),
-                                                )),
-                                                &mut image_previews,
-                                            );
-
                                             let cell_baseline = helpers::stable_text_baseline(
                                                 &helpers::line_baseline_font(
                                                     &decorations[source_line],
@@ -10233,68 +9421,6 @@ impl EditorElement {
                 }
             }
 
-            if let Some(preview) = rendered_block_preview {
-                if let Some(Some(img_data)) = image_cache.get(&preview.cache_key) {
-                    let img_size = img_data.size(0);
-                    let img_w = img_size.width.0 as f32;
-                    let img_h = img_size.height.0 as f32;
-                    if img_w > 0.0
-                        && img_h > 0.0
-                        && let Some((fitted_w, fitted_h, _bg_width, bg_height)) =
-                            generated_preview_layout
-                    {
-                        let overlay_open = editor
-                            .preview_overlay_state()
-                            .is_some_and(|overlay| overlay.line_idx == Some(line_idx));
-                        let pad_x =
-                            editor.scaled(editor.styles.code_block.generated_preview_padding_x_px);
-                        let pad_y =
-                            editor.scaled(editor.styles.code_block.generated_preview_padding_y_px);
-                        let block_left = editor_left + editor.padding_left();
-                        let block_height = bg_height.max(text_line_height);
-                        let preview_top = line_top;
-                        let preview_left = block_left;
-                        let preview_width = text_width;
-                        let view = editor.generated_preview_view(&preview.cache_key);
-                        let zoom = view.zoom_factor.clamp(0.25, 6.0);
-                        let draw_w = fitted_w * zoom;
-                        let draw_h = fitted_h * zoom;
-                        // The background spans the full text column; the preview is
-                        // centred inside it with padding on both axes. Zooming in
-                        // overflows and the clip below keeps it within the padded
-                        // viewport.
-                        let img_left = preview_left + (preview_width - draw_w) * 0.5 + view.pan_x;
-                        let img_top = preview_top + (block_height - draw_h) * 0.5 + view.pan_y;
-                        let img_bounds = Bounds::new(
-                            point(px(img_left), px(img_top)),
-                            size(px(draw_w), px(draw_h)),
-                        );
-                        // Clip to the full background, not the padded inner box,
-                        // so the padding is just the default centred spacing and
-                        // the chart stays visible all the way to the background
-                        // edge while being dragged.
-                        let visible_img_bounds = Bounds::new(
-                            point(px(preview_left), px(preview_top)),
-                            size(px(preview_width.max(1.0)), px(block_height.max(1.0))),
-                        );
-                        let _ = (pad_x, pad_y);
-                        let hit_bounds = Bounds::new(
-                            point(px(preview_left), px(line_top)),
-                            size(px(preview_width.max(1.0)), px(block_height.max(1.0))),
-                        );
-                        // Generated math previews are cropped tightly to
-                        // their glyph ink, so a rounded-corner clip would cut into
-                        // real glyphs (e.g. the descenders and the `²` superscript
-                        // in E=mc²). Keep square corners for these previews.
-                        let clip_bounds = Some(visible_img_bounds);
-                        image_previews.push((img_bounds, img_data.clone(), px(0.0), clip_bounds));
-                        generated_preview_hit_areas.push((hit_bounds, preview.start_line));
-                        generated_preview_image_areas.push((hit_bounds, preview.start_line));
-                        let _ = overlay_open;
-                    }
-                }
-            }
-
             // Presentation can move the control, never the source fold anchor.
             let front_matter_fold_anchor =
                 (front_matter_fold_control_line == Some(line_idx)).then_some(0);
@@ -10427,25 +9553,6 @@ impl EditorElement {
                 }
             }
 
-            if *block_type != BlockType::Table {
-                push_inline_math_images(
-                    render_decoration,
-                    line_content,
-                    &display_text,
-                    &buffer_to_display,
-                    &active_ranges,
-                    0,
-                    wrapped,
-                    image_cache,
-                    content_x,
-                    text_line_top,
-                    indent_px,
-                    line_height,
-                    None,
-                    &mut image_previews,
-                );
-            }
-
             // Checkbox painting
             push_task_checkbox_paint(
                 editor,
@@ -10515,14 +9622,7 @@ impl EditorElement {
                 }
 
                 if fold_range.is_some() {
-                    let is_folded = decoration
-                        .block_preview
-                        .as_ref()
-                        .filter(|preview| preview.is_anchor)
-                        .is_some_and(|preview| {
-                            editor.folded_sections.contains(&preview.start_line)
-                        })
-                        || editor.folded_sections.contains(&fold_anchor);
+                    let is_folded = editor.folded_sections.contains(&fold_anchor);
                     let fold_icon_x = fold_icon_expanded_x;
                     let is_hovered = if code_block_fold {
                         editor.hovering_gutter_fold_area
@@ -10938,17 +10038,15 @@ impl EditorElement {
                             helpers::buffer_to_display_offset(&buffer_to_display, buf_end_col);
                         let selection_spans_line =
                             sr.start < line_start_offset || sr.end > line_end_offset;
-                        let selection_leading_padding_left_px =
-                            if matches!(
-                                block_type,
-                                BlockType::CodeBlock | BlockType::CodeBlockFence
-                            ) || decoration.block_preview.is_some()
-                                || is_front_matter_line
-                            {
-                                0.0
-                            } else {
-                                selection_padding_left_px
-                            };
+                        let selection_leading_padding_left_px = if matches!(
+                            block_type,
+                            BlockType::CodeBlock | BlockType::CodeBlockFence
+                        ) || is_front_matter_line
+                        {
+                            0.0
+                        } else {
+                            selection_padding_left_px
+                        };
                         if matches!(block_type, BlockType::Heading(_)) && selection_spans_line {
                             push_cursor_aligned_highlight_quads(
                                 &mut selection_quads,
@@ -11596,8 +10694,6 @@ impl EditorElement {
             editor.scaled(1.0),
             PaintedButtonRole::PreviewAction,
         );
-        let preview_button_gap =
-            editor.scaled(editor.styles.self_drawn.generated_preview_action_gap_px);
         let button_font_size = button_metrics.font_size;
         let button_padding_x = button_metrics.padding_x;
         let button_padding_y = button_metrics.padding_y;
@@ -11614,34 +10710,20 @@ impl EditorElement {
             window,
         );
         let overlay_active = editor.preview_overlay_state().is_some();
-        let preview_outer_button_padding_x = button_padding_x;
         let preview_inner_button_padding_x = action_metrics.padding_x;
         let preview_action_padding = editor
-            .scaled(editor.styles.self_drawn.generated_preview_action_padding_px)
+            .scaled(editor.styles.self_drawn.preview_action_padding_px)
             .round();
         let preview_action_button_size = editor
-            .scaled(
-                editor
-                    .styles
-                    .self_drawn
-                    .generated_preview_action_button_size_px,
-            )
+            .scaled(editor.styles.self_drawn.preview_action_button_size_px)
             .round();
         let preview_action_icon_size = editor
-            .scaled(
-                editor
-                    .styles
-                    .self_drawn
-                    .generated_preview_action_icon_size_px,
-            )
+            .scaled(editor.styles.self_drawn.preview_action_icon_size_px)
             .round();
         let preview_action_button_radius = action_metrics.radius;
         let preview_action_border_width = action_metrics.border_width;
-        let preview_action_border_color = editor
-            .styles
-            .self_drawn
-            .colors
-            .generated_preview_action_border_color;
+        let preview_action_border_color =
+            editor.styles.self_drawn.colors.preview_action_border_color;
         if non_markdown_nowrap {
             let max_horizontal_offset = non_markdown_horizontal_state
                 .max_offset
@@ -11828,136 +10910,6 @@ impl EditorElement {
                 .map(|language| language.to_uppercase())
                 .unwrap_or_else(|| "CODE".to_string());
 
-            let preview_anchor = editor
-                .decorations
-                .get(*start_line)
-                .and_then(|decoration| decoration.block_preview.as_ref())
-                .filter(|preview| preview.is_anchor);
-            if let Some(preview) = preview_anchor {
-                let code_mode = generated_preview_code_mode_active(
-                    preview,
-                    cursor_line,
-                    cursor.offset,
-                    &all_sel_ranges,
-                    syntax_expansion_allowed,
-                    search_reveal_range.as_ref(),
-                );
-                if code_mode && let Some(Some(img_data)) = image_cache.get(&preview.cache_key) {
-                    let img_size = img_data.size(0);
-                    let img_w = img_size.width.0 as f32;
-                    let img_h = img_size.height.0 as f32;
-                    if img_w > 0.0 && img_h > 0.0 {
-                        let (intrinsic_w, intrinsic_h) =
-                            helpers::intrinsic_generated_preview_size_for_kind(
-                                img_w,
-                                img_h,
-                                preview.kind,
-                            );
-                        let code_mode_text_width = ((group.width - 1.0) * 0.5).max(80.0);
-                        let preview_border_x = group.left + code_mode_text_width;
-                        let preview_left = preview_border_x + 1.0;
-                        let preview_width = (group.width - code_mode_text_width - 1.0).max(1.0);
-                        // `group` is measured from this frame's real line
-                        // geometry, so it is authoritative whenever the whole
-                        // block was laid out. The cached `line_y_offset` path
-                        // only covers blocks the windowed prepaint clipped;
-                        // using it while editing made the render (and its action
-                        // buttons) jump by one frame of stale line heights.
-                        let block_fully_rendered = preview.start_line >= render_start_line
-                            && preview.end_line < render_end_line;
-                        let (preview_top, preview_height) = if !block_fully_rendered
-                            && has_valid_cache
-                        {
-                            let block_scroll = scroll_offset + scroll_anchor_delta;
-                            let true_top =
-                                origin_y + editor.line_y_offset(preview.start_line) - block_scroll;
-                            let true_bottom = origin_y
-                                + editor
-                                    .line_y_offset((preview.end_line + 1).min(buffer.line_count()))
-                                - block_scroll;
-                            (true_top, (true_bottom - true_top).max(1.0))
-                        } else {
-                            (group.top, (group.bottom - group.top).max(1.0))
-                        };
-                        // Dashed divider between the source (left) and rendered
-                        // (right) panes; sizing/colour all come from style.rs.
-                        let split_styles = &editor.styles.code_block;
-                        let dash_w = editor.scaled(split_styles.code_block_split_border_width_px);
-                        let dash_len = editor
-                            .scaled(split_styles.code_block_split_border_dash_length_px)
-                            .max(0.5);
-                        let dash_gap =
-                            editor.scaled(split_styles.code_block_split_border_dash_gap_px);
-                        let dash_color = split_styles.code_block_split_border_color;
-                        let split_end_y = preview_top + preview_height;
-                        let mut dash_y = preview_top;
-                        while dash_y < split_end_y {
-                            let segment = dash_len.min(split_end_y - dash_y);
-                            code_block_bgs.push(fill(
-                                Bounds::new(
-                                    point(px(preview_border_x), px(dash_y)),
-                                    size(px(dash_w), px(segment)),
-                                ),
-                                dash_color,
-                            ));
-                            dash_y += dash_len + dash_gap;
-                        }
-
-                        let pad_x =
-                            editor.scaled(editor.styles.code_block.generated_preview_padding_x_px);
-                        let pad_y =
-                            editor.scaled(editor.styles.code_block.generated_preview_padding_y_px);
-                        let inner_width = (preview_width - 2.0 * pad_x).max(1.0);
-                        let inner_height = (preview_height - 2.0 * pad_y).max(1.0);
-                        let fit_scale = (inner_width / intrinsic_w.max(1.0))
-                            .min(inner_height / intrinsic_h.max(1.0))
-                            .min(1.0)
-                            .max(0.0);
-                        let fitted_w = intrinsic_w * fit_scale;
-                        let fitted_h = intrinsic_h * fit_scale;
-
-                        let view = editor.generated_preview_view(&preview.cache_key);
-                        let zoom = view.zoom_factor.clamp(0.25, 6.0);
-                        let draw_w = fitted_w * zoom;
-                        let draw_h = fitted_h * zoom;
-                        // Pin the chart to the pane's top-left in code (edit)
-                        // mode. Live re-rendering changes the chart's intrinsic
-                        // size; centring it made it drift both horizontally and
-                        // vertically on each rebuild. Anchoring the corner lets it
-                        // only grow right/down, keeping it steady while editing.
-                        let img_left = preview_left + pad_x + view.pan_x;
-                        let img_top = preview_top + pad_y + view.pan_y;
-                        let img_bounds = Bounds::new(
-                            point(px(img_left), px(img_top)),
-                            size(px(draw_w), px(draw_h)),
-                        );
-                        // Clip to the full render pane, not the padded inner box,
-                        // so the chart stays visible to the pane edge when dragged.
-                        let visible_img_bounds = Bounds::new(
-                            point(px(preview_left), px(preview_top)),
-                            size(px(preview_width), px(preview_height)),
-                        );
-                        let hit_bounds = Bounds::new(
-                            point(px(preview_left), px(preview_top)),
-                            size(px(preview_width), px(preview_height)),
-                        );
-                        image_previews.push((
-                            img_bounds,
-                            img_data.clone(),
-                            px(0.0),
-                            Some(visible_img_bounds),
-                        ));
-                        generated_preview_hit_areas.push((hit_bounds, preview.start_line));
-                        generated_preview_image_areas.push((hit_bounds, preview.start_line));
-                    }
-                }
-            }
-            let preview_is_folded = preview_anchor
-                .is_some_and(|preview| editor.folded_sections.contains(&preview.start_line));
-            let preview_is_active = preview_anchor.is_some_and(|preview| {
-                helpers::block_preview_is_active(preview, cursor_line, &all_sel_ranges)
-                    || editor.source_reveals_range(&preview.source_range)
-            });
             let group_syntax_active = editor.source_reveals_code_fence_group(*start_line)
                 || code_block_group_range(*start_line).is_some_and(|(group_start, group_end)| {
                     active_code_fence_group.is_some_and(|(active_start, active_end)| {
@@ -11966,220 +10918,15 @@ impl EditorElement {
                 });
 
             let is_copied = editor.copied_code_block_start == Some(*start_line);
-            let preview_action_anchor_bounds = preview_anchor.and_then(|_| {
-                generated_preview_hit_areas
-                    .iter()
-                    .find(|(_, line_idx)| *line_idx == *start_line)
-                    .map(|(bounds, _)| *bounds)
-            });
-            let preview_actions_visible = preview_anchor.is_some()
-                && !preview_is_folded
-                && preview_action_anchor_bounds.is_some()
-                && (preview_is_active
-                    || editor.generated_preview_actions_visible_line == Some(*start_line)
-                    || editor.hovering_code_block_start == Some(*start_line)
-                    || editor.hovering_generated_preview_line == Some(*start_line)
-                    || editor.hovering_code_block_copy_start == Some(*start_line)
-                    || editor.hovering_generated_preview_zoom_line == Some(*start_line)
-                    || is_copied);
-            let is_visible = if preview_anchor.is_some() {
-                preview_actions_visible
-            } else {
-                // A folded block hides its body, so the language label is the
-                // only remaining hint about its content: keep it pinned.
-                editor.folded_sections.contains(start_line)
-                    || group_syntax_active
-                    || editor.hovering_code_block_start == Some(*start_line)
-                    || editor.hovering_code_block_copy_start == Some(*start_line)
-                    || is_copied
-            };
+            let is_visible = editor.folded_sections.contains(start_line)
+                || group_syntax_active
+                || editor.hovering_code_block_start == Some(*start_line)
+                || editor.hovering_code_block_copy_start == Some(*start_line)
+                || is_copied;
             if !is_visible {
                 continue;
             }
 
-            let is_preview_action = preview_anchor.is_some();
-            if is_preview_action {
-                let Some(action_anchor_bounds) = preview_action_anchor_bounds else {
-                    continue;
-                };
-                let action_anchor_left = f32::from(action_anchor_bounds.origin.x);
-                let action_anchor_top = f32::from(action_anchor_bounds.origin.y);
-                let action_anchor_width = f32::from(action_anchor_bounds.size.width);
-                let action_button_size = preview_action_button_size;
-                let action_opacity = editor.generated_preview_actions_opacity.clamp(0.0, 1.0);
-                if action_opacity <= 0.01 {
-                    continue;
-                }
-                let actions = [
-                    (
-                        GeneratedPreviewAction::Fullscreen,
-                        PREVIEW_FULLSCREEN_SVG_PATH,
-                        "FULL".to_string(),
-                    ),
-                    (
-                        GeneratedPreviewAction::Restore,
-                        PREVIEW_RESTORE_SVG_PATH,
-                        "RESET".to_string(),
-                    ),
-                    (
-                        GeneratedPreviewAction::ZoomIn,
-                        PREVIEW_ZOOM_IN_SVG_PATH,
-                        "+".to_string(),
-                    ),
-                    (
-                        GeneratedPreviewAction::ZoomOut,
-                        PREVIEW_ZOOM_OUT_SVG_PATH,
-                        "-".to_string(),
-                    ),
-                    (
-                        GeneratedPreviewAction::Copy,
-                        PREVIEW_COPY_SVG_PATH,
-                        "COPY".to_string(),
-                    ),
-                    (
-                        GeneratedPreviewAction::Code,
-                        FMT_INLINE_CODE_SVG,
-                        "CODE".to_string(),
-                    ),
-                ]
-                .into_iter()
-                .filter(|(action, _, _)| {
-                    generated_preview_action_is_visible(*action, editor.active_tab_is_read_only())
-                })
-                .collect::<Vec<_>>();
-                let action_group_width = actions.len() as f32 * action_button_size
-                    + actions.len().saturating_sub(1) as f32 * preview_button_gap;
-                let action_group_x = (action_anchor_left + action_anchor_width
-                    - preview_action_padding
-                    - action_group_width)
-                    .max(action_anchor_left + preview_action_padding)
-                    .round();
-                let button_y = (action_anchor_top + preview_action_padding).round();
-                for (index, (action, icon_path, label_text)) in actions.into_iter().enumerate() {
-                    let button_x = (action_group_x
-                        + index as f32 * (action_button_size + preview_button_gap))
-                        .round();
-                    let button_bounds = Bounds::new(
-                        point(px(button_x), px(button_y)),
-                        size(px(action_button_size), px(action_button_size)),
-                    );
-                    let hovered =
-                        editor.hovering_generated_preview_action == Some((*start_line, action));
-                    let copy_copied = action == GeneratedPreviewAction::Copy && is_copied;
-                    let icon_path = if copy_copied {
-                        CHECK_SVG_PATH
-                    } else {
-                        icon_path
-                    };
-                    let (mut button_bg, mut icon_color, mut border_color) = if copy_copied {
-                        (
-                            editor
-                                .styles
-                                .self_drawn
-                                .colors
-                                .code_block_copy_button_copied_bg,
-                            editor
-                                .styles
-                                .self_drawn
-                                .colors
-                                .code_block_copy_button_copied_text_color,
-                            preview_action_border_color,
-                        )
-                    } else {
-                        (
-                            editor.styles.self_drawn.colors.code_block_copy_button_bg,
-                            editor
-                                .styles
-                                .self_drawn
-                                .colors
-                                .code_block_copy_button_text_color,
-                            preview_action_border_color,
-                        )
-                    };
-                    let hover = crate::ui::motion::hover_progress(
-                        "preview-action",
-                        button_bounds,
-                        hovered,
-                        editor
-                            .styles
-                            .ui
-                            .spec
-                            .motion_duration(editor.styles.ui.spec.hover_motion_duration),
-                        editor.styles.ui.spec.easing,
-                        window,
-                    );
-                    if !copy_copied {
-                        button_bg = crate::ui::motion::interpolate_color(
-                            button_bg,
-                            editor
-                                .styles
-                                .self_drawn
-                                .colors
-                                .code_block_copy_button_hover_bg,
-                            hover,
-                        );
-                    }
-                    button_bg.a *= action_opacity;
-                    icon_color.a *= action_opacity;
-                    border_color.a *= action_opacity;
-                    generated_preview_action_areas_local.push((button_bounds, *start_line, action));
-                    let hitbox = window.insert_hitbox(button_bounds, HitboxBehavior::Normal);
-                    let tooltip_title = match action {
-                        GeneratedPreviewAction::Fullscreen => {
-                            crate::i18n::preview_action_label(editor.ui_language, "fullscreen")
-                        }
-                        GeneratedPreviewAction::Restore => editor.t(crate::i18n::TextKey::Reset),
-                        GeneratedPreviewAction::ZoomIn => {
-                            crate::i18n::preview_action_label(editor.ui_language, "zoom_in")
-                        }
-                        GeneratedPreviewAction::ZoomOut => {
-                            crate::i18n::preview_action_label(editor.ui_language, "zoom_out")
-                        }
-                        GeneratedPreviewAction::Copy => editor.t(crate::i18n::TextKey::Copy),
-                        GeneratedPreviewAction::Code => {
-                            crate::i18n::preview_action_label(editor.ui_language, "edit_code")
-                        }
-                    };
-                    generated_preview_tooltips.push((
-                        hitbox.clone(),
-                        button_bounds,
-                        SharedString::from(tooltip_title),
-                    ));
-                    preview_zoom_hitboxes.push(hitbox);
-                    preview_zoom_buttons.push(CodeBlockCopyButtonPaint {
-                        quad: CodeBlockCopyButtonPaint::surface(
-                            button_bounds,
-                            Corners::all(preview_action_button_radius),
-                            button_bg,
-                            preview_action_border_width,
-                            border_color,
-                        ),
-                        label: None,
-                        origin: point(px(button_x), px(button_y)),
-                        line_height: px(button_text_line_height),
-                        icon: Some({
-                            let icon_left =
-                                button_x + (action_button_size - preview_action_icon_size) * 0.5;
-                            let icon_top =
-                                button_y + (action_button_size - preview_action_icon_size) * 0.5;
-                            (
-                                Bounds::new(
-                                    point(px(icon_left), px(icon_top)),
-                                    size(
-                                        px(preview_action_icon_size),
-                                        px(preview_action_icon_size),
-                                    ),
-                                ),
-                                icon_path,
-                                icon_color,
-                            )
-                        }),
-                        trailing_labels: Vec::new(),
-                    });
-                    let _ = label_text;
-                }
-                continue;
-            }
             let is_button_hovered = editor.hovering_code_block_copy_start == Some(*start_line);
             let (label_text, mut button_bg, button_text_color, button_border_color) = if is_copied {
                 (
@@ -12194,15 +10941,11 @@ impl EditorElement {
                         .self_drawn
                         .colors
                         .code_block_copy_button_copied_text_color,
-                    if is_preview_action {
-                        preview_action_border_color
-                    } else {
-                        editor
-                            .styles
-                            .self_drawn
-                            .colors
-                            .code_block_copy_button_copied_border_color
-                    },
+                    editor
+                        .styles
+                        .self_drawn
+                        .colors
+                        .code_block_copy_button_copied_border_color,
                 )
             } else {
                 (
@@ -12213,15 +10956,11 @@ impl EditorElement {
                         .self_drawn
                         .colors
                         .code_block_copy_button_text_color,
-                    if is_preview_action {
-                        preview_action_border_color
-                    } else {
-                        editor
-                            .styles
-                            .self_drawn
-                            .colors
-                            .code_block_copy_button_border_color
-                    },
+                    editor
+                        .styles
+                        .self_drawn
+                        .colors
+                        .code_block_copy_button_border_color,
                 )
             };
             let hover = crate::ui::motion::hover_progress_id(
@@ -12246,24 +10985,9 @@ impl EditorElement {
                     hover,
                 );
             }
-            let (copy_button_padding_left_x, copy_button_padding_right_x) = if is_preview_action {
-                (
-                    preview_inner_button_padding_x,
-                    preview_outer_button_padding_x,
-                )
-            } else {
-                (preview_inner_button_padding_x, button_padding_x)
-            };
-            let button_height_raw = (button_text_line_height + button_padding_y * 2.0).ceil();
-            let icon_size = preview_action_icon_size;
-            let icon_button_width = preview_action_button_size;
-            let (label, button_width, button_height) = if is_preview_action {
-                (
-                    None,
-                    icon_button_width,
-                    icon_button_width.max(button_height_raw),
-                )
-            } else {
+            let (copy_button_padding_left_x, copy_button_padding_right_x) =
+                (preview_inner_button_padding_x, button_padding_x);
+            let (label, button_width, button_height) = {
                 let Some((label, button_width_raw, button_height_raw)) = shape_preview_button(
                     window,
                     &button_font,
@@ -12283,101 +11007,23 @@ impl EditorElement {
                     button_height_raw.ceil(),
                 )
             };
-            let mut preview_zoom_button = None;
-            if editor
-                .decorations
-                .get(*start_line)
-                .and_then(|decoration| decoration.block_preview.as_ref())
-                .filter(|preview| preview.is_anchor)
-                .is_some_and(|preview| {
-                    image_cache
-                        .get(&preview.cache_key)
-                        .is_some_and(|entry| entry.is_some())
-                })
-            {
-                let is_zoom_hovered =
-                    editor.hovering_generated_preview_zoom_line == Some(*start_line);
-                let hover = crate::ui::motion::hover_progress_id(
-                    ("preview-zoom", *start_line),
-                    is_zoom_hovered,
-                    editor
-                        .styles
-                        .ui
-                        .spec
-                        .motion_duration(editor.styles.ui.spec.hover_motion_duration),
-                    editor.styles.ui.spec.easing,
-                    window,
-                );
-                let zoom_bg = crate::ui::motion::interpolate_color(
-                    editor.styles.self_drawn.colors.code_block_copy_button_bg,
-                    editor
-                        .styles
-                        .self_drawn
-                        .colors
-                        .code_block_copy_button_hover_bg,
-                    hover,
-                );
-                let zoom_text_color = editor
-                    .styles
-                    .self_drawn
-                    .colors
-                    .code_block_copy_button_text_color;
-                let zoom_border_color = preview_action_border_color;
-                preview_zoom_button = Some((
-                    icon_button_width,
-                    icon_button_width.max(button_height_raw),
-                    zoom_bg,
-                    zoom_border_color,
-                    zoom_text_color,
-                ));
-            }
-
-            let button_height = preview_zoom_button
-                .as_ref()
-                .map(|(_, zoom_height, _, _, _)| button_height.max(*zoom_height))
-                .unwrap_or(button_height);
-            let action_anchor_bounds = if is_preview_action {
-                let Some(bounds) = preview_action_anchor_bounds else {
-                    continue;
-                };
-                bounds
-            } else {
-                group_bounds
-            };
+            let action_anchor_bounds = group_bounds;
             let action_anchor_left = f32::from(action_anchor_bounds.origin.x);
             let action_anchor_top = f32::from(action_anchor_bounds.origin.y);
             let action_anchor_width = f32::from(action_anchor_bounds.size.width);
-            let action_group_width = preview_zoom_button
-                .as_ref()
-                .map(|(zoom_width, _, _, _, _)| zoom_width + preview_button_gap + button_width)
-                .unwrap_or(button_width);
-            let action_group_x = if is_preview_action {
-                (action_anchor_left + action_anchor_width
-                    - preview_action_padding
-                    - action_group_width)
-                    .max(action_anchor_left + preview_action_padding)
-                    .round()
-            } else {
+            let action_group_width = button_width;
+            let action_group_x =
                 ((action_anchor_left + action_anchor_width - button_right - action_group_width)
                     .max(action_anchor_left + button_min_left))
-                .round()
-            };
-            let button_x = preview_zoom_button
-                .as_ref()
-                .map(|(zoom_width, _, _, _, _)| action_group_x + zoom_width + preview_button_gap)
-                .unwrap_or(action_group_x)
                 .round();
-            let button_y = if is_preview_action {
-                (action_anchor_top + preview_action_padding).round()
-            } else {
-                (action_anchor_top + button_top).round()
-            };
+            let button_x = action_group_x;
+            let button_y = (action_anchor_top + button_top).round();
             let button_bounds = Bounds::new(
                 point(px(button_x), px(button_y)),
                 size(px(button_width), px(button_height)),
             );
 
-            if !is_preview_action {
+            {
                 let display_button_width = editor.scaled(
                     editor
                         .styles
@@ -12525,17 +11171,9 @@ impl EditorElement {
             code_block_copy_buttons.push(CodeBlockCopyButtonPaint {
                 quad: CodeBlockCopyButtonPaint::surface(
                     button_bounds,
-                    Corners::all(if is_preview_action {
-                        preview_action_button_radius
-                    } else {
-                        button_radius
-                    }),
+                    Corners::all(button_radius),
                     button_bg,
-                    if is_preview_action {
-                        preview_action_border_width
-                    } else {
-                        button_border_width
-                    },
+                    button_border_width,
                     button_border_color,
                 ),
                 label,
@@ -12544,59 +11182,9 @@ impl EditorElement {
                     px(button_y + button_padding_y),
                 ),
                 line_height: px(button_text_line_height),
-                icon: is_preview_action.then(|| {
-                    let icon_left = button_x + (button_width - icon_size) * 0.5;
-                    let icon_top = button_y + (button_height - icon_size) * 0.5;
-                    (
-                        Bounds::new(
-                            point(px(icon_left), px(icon_top)),
-                            size(px(icon_size), px(icon_size)),
-                        ),
-                        MENU_CLIP_SVG_PATH,
-                        button_text_color,
-                    )
-                }),
+                icon: None,
                 trailing_labels: Vec::new(),
             });
-
-            if let Some((zoom_button_width, _, zoom_bg, zoom_border_color, zoom_text_color)) =
-                preview_zoom_button
-            {
-                let zoom_x = action_group_x;
-                let zoom_bounds = Bounds::new(
-                    point(px(zoom_x), px(button_y)),
-                    size(px(zoom_button_width), px(button_height)),
-                );
-
-                generated_preview_zoom_areas_local.push((zoom_bounds, *start_line));
-                preview_zoom_hitboxes
-                    .push(window.insert_hitbox(zoom_bounds, HitboxBehavior::Normal));
-                preview_zoom_buttons.push(CodeBlockCopyButtonPaint {
-                    quad: CodeBlockCopyButtonPaint::surface(
-                        zoom_bounds,
-                        Corners::all(preview_action_button_radius),
-                        zoom_bg,
-                        preview_action_border_width,
-                        zoom_border_color,
-                    ),
-                    label: None,
-                    origin: point(px(zoom_x), px(button_y)),
-                    line_height: px(button_text_line_height),
-                    icon: Some({
-                        let icon_left = zoom_x + (zoom_button_width - icon_size) * 0.5;
-                        let icon_top = button_y + (button_height - icon_size) * 0.5;
-                        (
-                            Bounds::new(
-                                point(px(icon_left), px(icon_top)),
-                                size(px(icon_size), px(icon_size)),
-                            ),
-                            SEARCH2_SVG_PATH,
-                            zoom_text_color,
-                        )
-                    }),
-                    trailing_labels: Vec::new(),
-                });
-            }
         }
 
         for (hunk_index, hunk) in editor.line_diff.hunks.iter().enumerate() {
@@ -12702,7 +11290,7 @@ impl EditorElement {
                         image_preview_zoom_areas_local.push((button_bounds, *line_idx));
                     }
                     let hitbox = window.insert_hitbox(button_bounds, HitboxBehavior::Normal);
-                    generated_preview_tooltips.push((
+                    preview_tooltips.push((
                         hitbox.clone(),
                         button_bounds,
                         SharedString::from(crate::i18n::preview_action_label(
@@ -12765,7 +11353,7 @@ impl EditorElement {
 
         for (tooltip_bounds, tooltip_title) in editor_icon_tooltips {
             let hitbox = window.insert_hitbox(tooltip_bounds, HitboxBehavior::Normal);
-            generated_preview_tooltips.push((hitbox, tooltip_bounds, tooltip_title));
+            preview_tooltips.push((hitbox, tooltip_bounds, tooltip_title));
         }
         frame.offscreen_wrap_reflows -=
             initial_offscreen_wrap_reflows - remaining_offscreen_wrap_reflows;
@@ -12788,15 +11376,6 @@ impl EditorElement {
                 cx.notify();
             }
             editor.sync_code_block_horizontal_scrollbar(cx);
-            // Compare before committing measurements. Inspect all preview rows,
-            // not just anchors: collapsed source rows commit zero height via an
-            // early return, and inline math can change text-row height too.
-            frame.generated_preview_height_changed = frame.generated_preview_height_changed
-                || generated_preview_heights_changed(
-                    &editor.decorations,
-                    &display_info_updates,
-                    |line| editor.visual_height_for_line(line),
-                );
             editor.apply_line_display_info_updates(line_count, display_info_updates);
             editor.visible_line_geometry = visible_line_geometry.clone();
             editor.visible_geometry_viewport = Some((bounds.origin, scroll_offset));
@@ -12807,10 +11386,6 @@ impl EditorElement {
             editor.image_click_areas = image_hit_areas.clone();
             editor.image_preview_zoom_areas = image_preview_zoom_areas_local.clone();
             editor.image_preview_fit_width_areas = image_preview_fit_width_areas_local.clone();
-            editor.generated_preview_click_areas = generated_preview_hit_areas.clone();
-            editor.generated_preview_image_areas = generated_preview_image_areas.clone();
-            editor.generated_preview_zoom_areas = generated_preview_zoom_areas_local.clone();
-            editor.generated_preview_action_areas = generated_preview_action_areas_local.clone();
             editor.code_block_hover_areas = code_block_hover_areas_local.clone();
             editor.code_block_copy_areas = code_block_copy_areas_local.clone();
             editor.code_block_display_action_areas = code_block_display_action_areas_local.clone();
@@ -12877,9 +11452,7 @@ impl EditorElement {
             if deferred_offscreen_wrap_lines {
                 cx.notify();
             }
-            if !frame.reconcile_scroll {
-                editor.ensure_visible_generated_block_previews(cx);
-            }
+            if !frame.reconcile_scroll {}
             if (!frame.reconcile_scroll || frame.can_retry())
                 && editor.restore_document_mode_scroll_anchor(true)
             {
@@ -13006,29 +11579,6 @@ impl EditorElement {
                 editor.scroll_offset = scroll_offset;
             }
             editor.sync_slash_menu_anchor_after_layout(cx);
-            // A preview refresh may install a new scroll guard for a later
-            // frame; do not consume it as part of this frame's transaction.
-            let focused_code_mode = editor.focused_code_mode_preview_key();
-            if focused_code_mode != editor.code_mode_preview_key {
-                let leaving_code_view = editor.code_mode_preview_key.is_some();
-                if let Some(old_key) = editor.code_mode_preview_key.take() {
-                    editor.reset_generated_preview_view(&old_key);
-                }
-                if let Some(new_key) = focused_code_mode.clone() {
-                    editor.reset_generated_preview_view(&new_key);
-                }
-                editor.code_mode_preview_key = focused_code_mode;
-                if leaving_code_view {
-                    editor.generated_preview_rerender_task = None;
-                    editor.generated_preview_rerender_pending = false;
-                    editor.rerender_generated_block_previews();
-                }
-                cx.notify();
-            }
-            if editor.generated_preview_rerender_pending {
-                editor.generated_preview_rerender_pending = false;
-                editor.schedule_generated_preview_rerender(cx);
-            }
         });
 
         // Trigger loading for any image paths not yet in cache
@@ -13086,7 +11636,7 @@ impl EditorElement {
             .collect();
 
         // Tooltips must be requested during prepaint (gpui asserts the phase).
-        for (_, tooltip_bounds, tooltip_title) in &generated_preview_tooltips {
+        for (_, tooltip_bounds, tooltip_title) in &preview_tooltips {
             tooltip::request_tooltip_for_hitbox(
                 window,
                 cx,
@@ -13160,7 +11710,7 @@ impl EditorElement {
             format_trigger_hitboxes,
             preview_zoom_buttons,
             preview_zoom_hitboxes,
-            tooltips: generated_preview_tooltips,
+            tooltips: preview_tooltips,
             image_edit_icons,
             link_underlines,
             inline_overlays,
@@ -13365,10 +11915,7 @@ impl Element for EditorElement {
             {
                 CursorStyle::ClosedHand
             }
-            None if editor.generated_preview_drag_state.is_some() => CursorStyle::ClosedHand,
             None if editor.preview_overlay_state().is_some() => CursorStyle::OpenHand,
-            None if editor.hovering_generated_preview_zoom_line.is_some() => CursorStyle::Arrow,
-            None if editor.hovering_generated_preview_line.is_some() => CursorStyle::OpenHand,
             None if editor.code_block_horizontal_scrollbar_hovered.is_some()
                 || editor.code_block_horizontal_scrollbar_drag.is_some() =>
             {

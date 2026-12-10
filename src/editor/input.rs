@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{
     Bounds, Context, FontFallbacks, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollEvent, SharedString, TextRun, Window, point, px, size,
+    Pixels, Point, ScrollEvent, SharedString, TextRun, Window, point, px,
 };
 
 use crate::markdown::{BlockType, InlineKind};
@@ -667,51 +667,6 @@ impl EditorView {
             self.suppress_fold_for_empty_selection_drag = false;
             self.selection_drag_has_moved = false;
 
-            if let Some((_, line_idx, action)) = self
-                .generated_preview_action_areas
-                .iter()
-                .find(|(bounds, _, _)| bounds.contains(&event.position))
-                .copied()
-            {
-                match action {
-                    GeneratedPreviewAction::Fullscreen => {
-                        self.toggle_generated_preview_overlay(line_idx);
-                    }
-                    GeneratedPreviewAction::Restore => {
-                        if let Some(cache_key) = self.generated_preview_cache_key_for_line(line_idx)
-                        {
-                            self.reset_generated_preview_view(&cache_key);
-                        }
-                    }
-                    GeneratedPreviewAction::ZoomIn => {
-                        if let Some(cache_key) = self.generated_preview_cache_key_for_line(line_idx)
-                        {
-                            self.zoom_generated_preview_view(&cache_key, 1.25);
-                        }
-                    }
-                    GeneratedPreviewAction::ZoomOut => {
-                        if let Some(cache_key) = self.generated_preview_cache_key_for_line(line_idx)
-                        {
-                            self.zoom_generated_preview_view(&cache_key, 0.8);
-                        }
-                    }
-                    GeneratedPreviewAction::Copy => {
-                        self.copy_code_block_group_to_clipboard(line_idx, cx);
-                    }
-                    GeneratedPreviewAction::Code => {
-                        if !self.active_tab_is_read_only() {
-                            self.toggle_generated_preview_code_view(line_idx);
-                        }
-                    }
-                }
-                self.clear_wrap_boundary_affinity();
-                self.is_selecting = false;
-                self.selection_drag_position = None;
-                self.generated_preview_drag_state = None;
-                cx.notify();
-                return;
-            }
-
             if let Some(line_idx) = self
                 .image_preview_fit_width_areas
                 .iter()
@@ -741,51 +696,6 @@ impl EditorView {
                     cx.notify();
                     return;
                 }
-            }
-
-            if let Some(line_idx) = self
-                .generated_preview_zoom_areas
-                .iter()
-                .find(|(bounds, _)| bounds.contains(&event.position))
-                .map(|(_, line)| *line)
-            {
-                if self.toggle_generated_preview_overlay(line_idx) {
-                    self.clear_wrap_boundary_affinity();
-                    self.is_selecting = false;
-                    self.selection_drag_position = None;
-                    self.image_drag_state = None;
-                    cx.notify();
-                    return;
-                }
-            }
-
-            if let Some((_, line_idx)) = self
-                .generated_preview_image_areas
-                .iter()
-                .find(|(bounds, _)| bounds.contains(&event.position))
-                .copied()
-                && let Some(cache_key) = self.generated_preview_cache_key_for_line(line_idx)
-            {
-                if event.click_count >= 2 && self.toggle_generated_preview_overlay(line_idx) {
-                    self.clear_wrap_boundary_affinity();
-                    self.is_selecting = false;
-                    self.selection_drag_position = None;
-                    self.generated_preview_drag_state = None;
-                    cx.notify();
-                    return;
-                }
-                let view = self.generated_preview_view(&cache_key);
-                self.generated_preview_drag_state = Some(GeneratedPreviewDragState {
-                    cache_key,
-                    start_position: event.position,
-                    start_pan_x: view.pan_x,
-                    start_pan_y: view.pan_y,
-                });
-                self.clear_wrap_boundary_affinity();
-                self.is_selecting = false;
-                self.selection_drag_position = None;
-                cx.notify();
-                return;
             }
         }
 
@@ -843,13 +753,6 @@ impl EditorView {
         {
             if is_image_fold {
                 self.toggle_image_fold(line_idx, cx);
-            } else if self
-                .decorations
-                .get(line_idx)
-                .and_then(|decoration| decoration.block_preview.as_ref())
-                .is_some_and(|preview| preview.is_anchor)
-            {
-                self.toggle_generated_preview_fold(line_idx, cx);
             } else {
                 self.toggle_fold(line_idx, cx);
             }
@@ -996,10 +899,8 @@ impl EditorView {
 
         self.clear_extra_cursors();
         if event.modifiers.shift {
-            self.maybe_schedule_preview_reveal_for_click(prev_offset, offset, event.position);
             self.cursor.select_to(offset, &self.buffer);
         } else {
-            self.maybe_schedule_preview_reveal_for_click(prev_offset, offset, event.position);
             self.cursor.move_to(offset, &self.buffer);
             self.maybe_auto_select_link_url(prev_offset, true, cx);
         }
@@ -1013,80 +914,6 @@ impl EditorView {
 
         self.cursor.anchor = target.full_range.start.min(self.buffer.len());
         self.cursor.offset = target.full_range.end.min(self.buffer.len());
-        true
-    }
-
-    fn generated_preview_cache_key_for_line(&self, line_idx: usize) -> Option<String> {
-        self.decorations
-            .get(line_idx)
-            .and_then(|decoration| decoration.block_preview.as_ref())
-            .map(|preview| preview.cache_key.clone())
-    }
-
-    /// Toggles a generated preview between its rendered view and its source
-    /// (edit) view. When the cursor is already inside the preview's source it
-    /// moves out of the block so the chart/formula renders again; otherwise it
-    /// moves into the source to start editing.
-    fn toggle_generated_preview_code_view(&mut self, line_idx: usize) -> bool {
-        if self.active_tab_is_read_only() {
-            return false;
-        }
-        let Some(preview) = self
-            .decorations
-            .get(line_idx)
-            .and_then(|decoration| decoration.block_preview.as_ref())
-            .cloned()
-        else {
-            return false;
-        };
-        let cursor_line = self.buffer.offset_to_line_col(self.cursor.offset).0;
-        let in_source = (preview.start_line..=preview.end_line).contains(&cursor_line)
-            && preview.source_range.start <= self.cursor.offset
-            && self.cursor.offset <= preview.source_range.end;
-        let entering = !in_source;
-        let target_offset = if in_source {
-            // Exit edit view: move the cursor out of the block so it renders.
-            let line_count = self.buffer.line_count();
-            if preview.end_line + 1 < line_count {
-                self.buffer.line_start(preview.end_line + 1)
-            } else if preview.start_line > 0 {
-                self.buffer.line_end(preview.start_line - 1)
-            } else {
-                preview.source_range.start.min(self.buffer.len())
-            }
-        } else {
-            // Enter edit view.
-            preview.source_range.start.min(self.buffer.len())
-        };
-        self.folded_sections.remove(&preview.start_line);
-        self.folded_section_ends.remove(&preview.start_line);
-        self.clear_extra_cursors();
-        // Pin the block's TOP line (not the moving cursor line) so switching
-        // edit↔render keeps the chart/formula visually anchored in place. The
-        // cursor lands inside or just after the block, but anchoring its line
-        // would scroll the view by the block's height change; anchoring the
-        // block top leaves it put while the content below reflows. Capture the
-        // preserved scroll AFTER the anchor (mirrors the click path).
-        let block_top_offset = self.buffer.line_start(preview.start_line);
-        self.capture_focus_scroll_anchor(block_top_offset);
-        let preserve_scroll = self.scroll_offset;
-        self.cursor.anchor = target_offset;
-        self.cursor.offset = target_offset;
-        self.pending_scroll_to_cursor = false;
-        self.pending_center_cursor_in_view = false;
-        self.pending_center_cursor_in_view_immediately = false;
-        self.pending_preview_reveal = Some(PendingPreviewReveal {
-            scroll_offset: preserve_scroll,
-        });
-        // Entering edit view: pre-track this preview as the code-mode key (and
-        // reset its zoom/pan) now so the first prepaint already sees focused ==
-        // tracked and does not fire an extra reset+notify frame, which flashed
-        // the render on entry.
-        if entering {
-            self.reset_generated_preview_view(&preview.cache_key);
-            self.code_mode_preview_key = Some(preview.cache_key.clone());
-        }
-        self.clear_line_display_info();
         true
     }
 
@@ -1148,197 +975,17 @@ impl EditorView {
         true
     }
 
-    fn toggle_generated_preview_overlay(&mut self, line_idx: usize) -> bool {
-        if self
-            .preview_overlay_state()
-            .is_some_and(|overlay| overlay.line_idx == Some(line_idx))
-        {
-            self.close_preview_overlay();
-            return true;
-        }
-        let Some(preview) = self
-            .decorations
-            .get(line_idx)
-            .and_then(|decoration| decoration.block_preview.as_ref())
-        else {
-            return false;
-        };
-        if !self
-            .image_cache
-            .get(&preview.cache_key)
-            .is_some_and(|entry| entry.is_some())
-        {
-            return false;
-        }
-        self.open_preview_overlay(preview.cache_key.clone(), Some(line_idx));
-        true
-    }
-
     fn open_preview_overlay(&mut self, cache_key: String, line_idx: Option<usize>) {
-        let math = line_idx
-            .and_then(|line| self.decorations.get(line))
-            .and_then(|decoration| decoration.block_preview.as_ref())
-            .is_some_and(|preview| preview.kind == markdown::BlockPreviewKind::Math);
         self.line_format_toolbar_line = None;
         self.line_format_toolbar_bounds = None;
         self.preview_overlay = Some(PreviewOverlayState {
             cache_key,
             line_idx,
-            view: ImageViewState {
-                zoom_factor: if math { 2.0 } else { 1.0 },
-                ..ImageViewState::default()
-            },
+            view: ImageViewState::default(),
         });
         self.preview_overlay_press = None;
         self.preview_overlay_bounds = None;
         self.preview_overlay_image_bounds = None;
-    }
-
-    fn maybe_schedule_preview_reveal_for_click(
-        &mut self,
-        previous_offset: usize,
-        next_offset: usize,
-        position: Point<Pixels>,
-    ) {
-        let previous_preview = self.preview_cache_key_for_offset(previous_offset);
-        let next_preview = self.preview_cache_key_for_offset(next_offset);
-        if previous_preview == next_preview {
-            return;
-        }
-        if previous_preview.is_none() && next_preview.is_none() {
-            return;
-        }
-
-        self.pending_scroll_to_cursor = false;
-        self.pending_input_bounds = Some(self.provisional_input_bounds_for_click(position));
-        self.pending_preview_reveal = Some(PendingPreviewReveal {
-            scroll_offset: self.scroll_offset,
-        });
-    }
-
-    /// Records the focused line's current content-space top so an upcoming
-    /// focus-driven fold/expand of content above it can be compensated on the
-    /// next layout, keeping that line visually still. Used by both mouse clicks
-    /// and keyboard navigation. Skipped while the layout is dirty (geometry
-    /// cache unreliable) or when the line is currently off-screen, so that a
-    /// real scroll-into-view is never suppressed.
-    fn capture_focus_scroll_anchor(&mut self, offset: usize) {
-        self.fold_scroll_guard = None;
-        if self.layout_dirty {
-            return;
-        }
-        let line = self
-            .buffer
-            .offset_to_line_col(offset.min(self.buffer.len()))
-            .0;
-        let rel_y_before = self.text_y_offset_for_line(line);
-        let screen_y = f32::from(self.content_origin.y) + rel_y_before - self.scroll_offset;
-        let viewport_top = f32::from(self.content_origin.y);
-        let viewport_bottom = viewport_top + self.last_viewport_height;
-        if screen_y < viewport_top || screen_y > viewport_bottom {
-            return;
-        }
-        let scroll_before = self.scroll_offset;
-        // Pre-apply the predictable part of the compensation (a generated
-        // preview above the new cursor collapsing from edit mode to its rendered
-        // image) so the very first painted frame is already correct and the view
-        // does not flash. Other focus-driven height changes above the caret are
-        // compensated within the same frame by the markdown scroll-anchor delta
-        // in `element.rs`; the exact post-layout anchor below fixes any residual.
-        let predicted = self.predict_focus_fold_delta(line, offset);
-        if predicted.abs() > 0.5 {
-            self.scroll_offset = (scroll_before + predicted).max(0.0);
-        }
-        self.pending_click_anchor = Some(ClickScrollAnchor {
-            line,
-            rel_y_before,
-            scroll_before,
-        });
-    }
-
-    /// Predicts the content-height change above `anchor_line` caused by the
-    /// focus moving to `target_offset` — specifically a generated preview that
-    /// was in edit (code) mode collapsing to its rendered image. Returns the
-    /// signed delta (negative when content shrinks). Other focus changes are
-    /// left to the exact post-layout correction.
-    fn predict_focus_fold_delta(&self, anchor_line: usize, target_offset: usize) -> f32 {
-        let Some(old_key) = self.code_mode_preview_key.clone() else {
-            return 0.0;
-        };
-        // Still editing the same preview → no collapse.
-        if self
-            .focused_code_mode_preview_key_at(target_offset)
-            .as_deref()
-            == Some(old_key.as_str())
-        {
-            return 0.0;
-        }
-        let Some((start_line, end_line, kind, cache_key)) =
-            self.decorations.iter().find_map(|dec| {
-                dec.block_preview
-                    .as_ref()
-                    .filter(|preview| preview.is_anchor && preview.cache_key == old_key)
-                    .map(|preview| {
-                        (
-                            preview.start_line,
-                            preview.end_line,
-                            preview.kind,
-                            preview.cache_key.clone(),
-                        )
-                    })
-            })
-        else {
-            return 0.0;
-        };
-        // A collapse at or below the anchor does not shift it.
-        if start_line >= anchor_line {
-            return 0.0;
-        }
-        let line_count = self.buffer.line_count();
-        let old_height = self.line_y_offset((end_line + 1).min(line_count))
-            - self.line_y_offset(start_line.min(line_count));
-        let Some(Some(image)) = self.image_cache.get(&cache_key) else {
-            return 0.0;
-        };
-        let size = image.size(0);
-        let (img_w, img_h) = (size.width.0 as f32, size.height.0 as f32);
-        if img_w <= 0.0 || img_h <= 0.0 {
-            return 0.0;
-        }
-        let (_, _, _, bg_height) = helpers::fit_generated_preview_size(
-            img_w,
-            img_h,
-            kind,
-            self.last_text_width,
-            self.scaled(self.styles.code_block.generated_preview_min_height_px),
-            self.scaled(self.styles.code_block.generated_preview_max_height_px),
-            self.scaled(self.styles.code_block.generated_preview_padding_x_px),
-            self.scaled(self.styles.code_block.generated_preview_padding_y_px),
-        );
-        let (pad_top, pad_bottom) = self.block_padding_for_line(start_line);
-        let new_height = bg_height + pad_top + pad_bottom;
-        new_height - old_height
-    }
-
-    /// Like `focused_code_mode_preview_key`, but evaluated at an arbitrary
-    /// offset (used before the cursor has actually moved on click).
-    fn focused_code_mode_preview_key_at(&self, offset: usize) -> Option<String> {
-        if !self.markdown_syntax_expansion_allowed() {
-            return None;
-        }
-        let line = self
-            .buffer
-            .offset_to_line_col(offset.min(self.buffer.len()))
-            .0;
-        let preview = self.decorations.get(line)?.block_preview.as_ref()?;
-        if (preview.start_line..=preview.end_line).contains(&line)
-            && preview.source_range.start <= offset
-            && offset <= preview.source_range.end
-        {
-            Some(preview.cache_key.clone())
-        } else {
-            None
-        }
     }
 
     /// Scrolls to the cursor for keyboard navigation while preserving visual
@@ -1350,70 +997,6 @@ impl EditorView {
     pub(crate) fn navigate_scroll_to_cursor(&mut self) {
         self.cancel_pending_scroll_navigation();
         self.scroll_to_cursor();
-    }
-
-    fn preview_cache_key_for_offset(&self, offset: usize) -> Option<&str> {
-        let line = self
-            .buffer
-            .offset_to_line_col(offset.min(self.buffer.len()))
-            .0;
-        self.decorations
-            .get(line)
-            .and_then(|decoration| decoration.block_preview.as_ref())
-            .map(|preview| preview.cache_key.as_str())
-    }
-
-    fn provisional_input_bounds_for_click(&self, _position: Point<Pixels>) -> Bounds<Pixels> {
-        let anchor_offset = self.buffer.clamp_offset(self.cursor.offset);
-        let (line, col) = self.buffer.offset_to_line_col(anchor_offset);
-        let text_top_y = f32::from(self.content_origin.y) + self.text_y_offset_for_line(line)
-            - self.scroll_offset;
-
-        if let Some(info) = self
-            .line_display_info
-            .get(line)
-            .and_then(|info| info.as_ref())
-        {
-            let disp_col = helpers::buffer_to_display_offset(&info.buffer_to_display, col);
-            let affinity = self
-                .wrap_boundary_affinity
-                .and_then(|current| (current.offset == anchor_offset).then_some(current.kind));
-            let pos = Self::visual_position_for_wrapped_display(
-                &info.wrapped_line,
-                &info.display_text,
-                disp_col,
-                info.line_height,
-                info.indent_px,
-                &info.wrap_boundary_upstream_xs,
-                affinity,
-            )
-            .unwrap_or_default();
-            return Bounds::new(
-                point(
-                    px(info.content_x + f32::from(pos.x)),
-                    px(text_top_y + f32::from(pos.y)),
-                ),
-                size(
-                    px(info.font_size * 0.6),
-                    info.wrapped_line.row_height(
-                        info.wrapped_line.row_for_y(pos.y, px(info.line_height)),
-                        px(info.line_height),
-                    ),
-                ),
-            );
-        }
-
-        let block_type = if line < self.decorations.len() {
-            &self.decorations[line].block_type
-        } else {
-            &BlockType::Normal
-        };
-        let line_height = self.line_height_for_block(block_type);
-        let x = self.last_content_left + col as f32 * self.base_font_size() * 0.6;
-        Bounds::new(
-            point(px(x), px(text_top_y)),
-            size(px(self.base_font_size() * 0.6), px(line_height)),
-        )
     }
 
     pub(super) fn skip_folded_caret_navigation(&mut self, previous: &[Cursor]) {
@@ -1721,11 +1304,6 @@ impl EditorView {
             return;
         }
 
-        if self.generated_preview_drag_state.take().is_some() {
-            cx.notify();
-            return;
-        }
-
         let was_selecting = self.is_selecting;
         let had_selection = self.cursor.has_selection();
         self.is_selecting = false;
@@ -1837,19 +1415,6 @@ impl EditorView {
         if self.line_format_toolbar_hovered {
             self.set_line_format_toolbar_hovered(false, cx);
         }
-        if let Some(drag) = self.generated_preview_drag_state.clone() {
-            if event.dragging() {
-                let view = self.generated_preview_view_mut(&drag.cache_key);
-                view.pan_x = drag.start_pan_x
-                    + (f32::from(event.position.x) - f32::from(drag.start_position.x));
-                view.pan_y = drag.start_pan_y
-                    + (f32::from(event.position.y) - f32::from(drag.start_position.y));
-                self.generated_preview_drag_state = Some(drag);
-                cx.notify();
-                return;
-            }
-        }
-
         if self.active_tab_is_image() {
             if let Some(drag) = self.image_drag_state {
                 if let Some(image_view) = self.active_image_view_state_mut() {
@@ -1885,9 +1450,6 @@ impl EditorView {
             || !self.code_block_display_action_areas.is_empty()
             || !self.checkbox_areas.is_empty()
             || !self.image_click_areas.is_empty()
-            || !self.generated_preview_click_areas.is_empty()
-            || !self.generated_preview_action_areas.is_empty()
-            || !self.generated_preview_zoom_areas.is_empty()
             || !self.image_edit_areas.is_empty()
             || !self.gutter_fold_areas.is_empty();
         if !has_interactive_hover_targets && !self.is_selecting && !self.command_held {
@@ -1904,7 +1466,6 @@ impl EditorView {
             .map(|(_, start_line)| *start_line);
         if hovering_code_block != self.hovering_code_block_start {
             self.hovering_code_block_start = hovering_code_block;
-            self.sync_generated_preview_action_opacity(cx);
             self.sync_code_block_horizontal_scrollbar(cx);
             cx.notify();
         }
@@ -1972,37 +1533,6 @@ impl EditorView {
             cx.notify();
         }
 
-        let hovering_generated_preview = self
-            .generated_preview_click_areas
-            .iter()
-            .find(|(bounds, _)| bounds.contains(&event.position))
-            .map(|(_, line)| *line)
-            .or_else(|| {
-                let bounds = self.preview_overlay_bounds?;
-                if bounds.contains(&event.position) {
-                    self.preview_overlay_state()
-                        .and_then(|overlay| overlay.line_idx)
-                } else {
-                    None
-                }
-            });
-        if hovering_generated_preview != self.hovering_generated_preview_line {
-            self.hovering_generated_preview_line = hovering_generated_preview;
-            self.sync_generated_preview_action_opacity(cx);
-            cx.notify();
-        }
-
-        let hovering_generated_preview_action = self
-            .generated_preview_action_areas
-            .iter()
-            .find(|(bounds, _, _)| bounds.contains(&event.position))
-            .map(|(_, line, action)| (*line, *action));
-        if hovering_generated_preview_action != self.hovering_generated_preview_action {
-            self.hovering_generated_preview_action = hovering_generated_preview_action;
-            self.sync_generated_preview_action_opacity(cx);
-            cx.notify();
-        }
-
         let hovering_preview_overlay_action = self
             .preview_overlay_action_areas
             .iter()
@@ -2010,19 +1540,6 @@ impl EditorView {
             .map(|(_, action)| *action);
         if hovering_preview_overlay_action != self.hovering_preview_overlay_action {
             self.hovering_preview_overlay_action = hovering_preview_overlay_action;
-            cx.notify();
-        }
-
-        let hovering_generated_preview_zoom = hovering_generated_preview_action
-            .map(|(line, _)| line)
-            .or_else(|| {
-                self.generated_preview_zoom_areas
-                    .iter()
-                    .find(|(bounds, _)| bounds.contains(&event.position))
-                    .map(|(_, line)| *line)
-            });
-        if hovering_generated_preview_zoom != self.hovering_generated_preview_zoom_line {
-            self.hovering_generated_preview_zoom_line = hovering_generated_preview_zoom;
             cx.notify();
         }
 
@@ -2178,7 +1695,7 @@ impl EditorView {
         line_idx: usize,
         bounds: Bounds<Pixels>,
     ) -> Option<InlineLineDisplayInfo> {
-        let mut decoration = self.decorations.get(line_idx)?.clone();
+        let decoration = self.decorations.get(line_idx)?.clone();
         let front_matter_summary = self.front_matter_fold_summary(line_idx);
         if self.front_matter_line_is_hidden(line_idx) {
             return None;
@@ -2546,14 +2063,6 @@ impl EditorView {
                 || self.source_reveals_code_fence_group(line_idx)
                 || front_matter_row_active
         };
-        let placeholder_unit_width =
-            body_space_width * (font_size / self.base_font_size()).max(0.1);
-        helpers::add_inline_math_display_replacements(
-            &mut decoration,
-            line_content,
-            &self.image_cache,
-            placeholder_unit_width,
-        );
         let line_height = base_line_height;
         let (mut display_text, display_to_buffer, buffer_to_display, prefix_collapsed) =
             if let Some(summary) = front_matter_summary.as_deref() {
@@ -2714,26 +2223,7 @@ impl EditorView {
             }
         }
 
-        let mut wrapped_line = wrapped_lines.into_iter().next()?;
-        helpers::keep_inline_math_placeholders_unwrapped(
-            &mut wrapped_line,
-            &decoration,
-            line_content,
-            &buffer_to_display,
-            &active_ranges,
-            &self.image_cache,
-            0,
-        );
-        helpers::apply_inline_math_row_heights(
-            &mut wrapped_line,
-            &decoration,
-            line_content,
-            &buffer_to_display,
-            &active_ranges,
-            &self.image_cache,
-            line_height,
-            0,
-        );
+        let wrapped_line = wrapped_lines.into_iter().next()?;
         let metadata_indent: Option<f32> = None;
         let indent_px = if let Some(indent) = metadata_indent {
             indent
@@ -2951,7 +2441,7 @@ impl EditorView {
         let Some(decoration) = self.decorations.get(last) else {
             return false;
         };
-        if decoration.table_info.is_none() && decoration.block_preview.is_none() {
+        if decoration.table_info.is_none() {
             return false;
         }
         let y = f32::from(position.y);
@@ -3224,37 +2714,6 @@ mod tests {
             MouseUpEvent, Render, Subscription, Window, div, prelude::*, size,
         };
         use std::{path::PathBuf, sync::Arc};
-
-        #[gpui::test]
-        fn math_overlay_opens_at_double_zoom_without_changing_other_previews(
-            cx: &mut gpui::TestAppContext,
-        ) {
-            let source = "$$\nx^2 + y^2\n$$\n\n$$\na + b\n$$\n";
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(source), false))
-            });
-            editor.update(cx, |editor, _| {
-                for (line, expected) in [(0, 2.0), (4, 2.0)] {
-                    let key = editor.decorations[line]
-                        .block_preview
-                        .as_ref()
-                        .unwrap()
-                        .cache_key
-                        .clone();
-                    editor.open_preview_overlay(key, Some(line));
-                    assert_eq!(
-                        editor.preview_overlay.as_ref().unwrap().view.zoom_factor,
-                        expected
-                    );
-                    editor.close_preview_overlay();
-                }
-                editor.open_preview_overlay("image".into(), None);
-                assert_eq!(
-                    editor.preview_overlay.as_ref().unwrap().view.zoom_factor,
-                    1.0
-                );
-            });
-        }
 
         struct PaintedEditor {
             editor: Entity<EditorView>,
@@ -3573,11 +3032,7 @@ mod tests {
             });
         }
 
-        fn check_painted_double_click(
-            cx: &mut gpui::TestAppContext,
-            source: &'static str,
-            generated: bool,
-        ) {
+        fn check_painted_double_click(cx: &mut gpui::TestAppContext, source: &'static str) {
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
                     let mut editor =
@@ -3585,17 +3040,7 @@ mod tests {
                     let key = editor
                         .decorations
                         .iter()
-                        .find_map(|decoration| {
-                            if generated {
-                                decoration
-                                    .block_preview
-                                    .as_ref()
-                                    .filter(|preview| preview.is_anchor)
-                                    .map(|preview| preview.cache_key.clone())
-                            } else {
-                                decoration.image_path.clone()
-                            }
-                        })
+                        .find_map(|decoration| decoration.image_path.clone())
                         .expect("preview metadata");
                     editor.image_cache.insert(key, Some(image()));
                     editor
@@ -3608,13 +3053,8 @@ mod tests {
             });
             let position = cx.update(|_, cx| {
                 let editor = editor.read(cx);
-                let areas = if generated {
-                    &editor.generated_preview_image_areas
-                } else {
-                    &editor.image_click_areas
-                };
-                let (bounds, _) = areas.first().expect("painted preview");
-                if !generated && bounds.size.width >= px(60.0) {
+                let (bounds, _) = editor.image_click_areas.first().expect("painted preview");
+                if bounds.size.width >= px(60.0) {
                     let (zoom_bounds, _) = editor
                         .image_preview_zoom_areas
                         .first()
@@ -4870,18 +4310,11 @@ mod tests {
         fn clicking_after_final_rendered_blocks_creates_one_undoable_blank_line(
             cx: &mut gpui::TestAppContext,
         ) {
-            for source in ["| A | B |\n| --- | --- |\n| one | two |", "$$\nx+y\n$$"] {
+            for source in ["| A | B |\n| --- | --- |\n| one | two |"] {
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
-                        let mut editor =
+                        let editor =
                             EditorView::new_with_mode(cx, true, false, Some(source), false);
-                        if let Some(key) = editor.decorations.iter().find_map(|row| {
-                            row.block_preview
-                                .as_ref()
-                                .map(|preview| preview.cache_key.clone())
-                        }) {
-                            editor.image_cache.insert(key, Some(image()));
-                        }
                         editor
                     })
                 });
@@ -4933,12 +4366,7 @@ mod tests {
 
         #[gpui::test]
         fn double_click_survives_editor_repaint_between_clicks(cx: &mut gpui::TestAppContext) {
-            for (source, generated) in [
-                ("![image](image.png)", false),
-                ("before\n\n$$\nx+y\n$$\n\nafter", true),
-            ] {
-                check_painted_double_click(cx, source, generated);
-            }
+            check_painted_double_click(cx, "![image](image.png)");
         }
 
         #[gpui::test]
@@ -4949,7 +4377,7 @@ mod tests {
             let bounds = Bounds::new(point(px(10.0), px(10.0)), size(px(80.0), px(80.0)));
             let position = point(px(40.0), px(40.0));
             for read_only in [false, true] {
-                for (source, generated) in [("![image](image.png)", false), ("$$\nx+y\n$$", true)] {
+                for source in ["![image](image.png)"] {
                     let editor = cx.update(|_, cx| {
                         cx.new(|cx| {
                             EditorView::new_with_mode(cx, true, read_only, Some(source), false)
@@ -4962,23 +4390,11 @@ mod tests {
                                 .iter()
                                 .enumerate()
                                 .find_map(|(line, decoration)| {
-                                    if generated {
-                                        decoration
-                                            .block_preview
-                                            .as_ref()
-                                            .filter(|preview| preview.is_anchor)
-                                            .map(|preview| (line, preview.cache_key.clone()))
-                                    } else {
-                                        decoration.image_path.clone().map(|key| (line, key))
-                                    }
+                                    decoration.image_path.clone().map(|key| (line, key))
                                 })
                                 .expect("preview metadata");
                             editor.image_cache.insert(cache_key.clone(), Some(image()));
-                            if generated {
-                                editor.generated_preview_image_areas.push((bounds, line));
-                            } else {
-                                editor.image_click_areas.push((bounds, line));
-                            }
+                            editor.image_click_areas.push((bounds, line));
                             (line, cache_key)
                         })
                     });
@@ -5018,7 +4434,6 @@ mod tests {
                         let overlay = editor.preview_overlay.as_ref().expect("fullscreen preview");
                         assert_eq!(overlay.line_idx, Some(line));
                         assert_eq!(overlay.cache_key, cache_key);
-                        assert!(editor.generated_preview_drag_state.is_none());
                     });
                     mouse_up(
                         cx,

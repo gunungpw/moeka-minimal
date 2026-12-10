@@ -2720,12 +2720,6 @@ impl EditorView {
             }
             self.app_settings.save();
             self.clear_all_tab_layout_caches();
-            if matches!(picker.role, FontRole::CodeFont)
-                || matches!((picker.role, picker.option_index), (FontRole::BodyFont, 1))
-            {
-                self.invalidate_generated_block_preview_render_caches();
-                self.rerender_generated_block_previews();
-            }
             cx.notify();
         }
     }

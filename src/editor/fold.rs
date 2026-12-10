@@ -821,16 +821,6 @@ fn source_fold_range_for_line(
     {
         return (range.start == line && range.end > line + 1).then_some(line + 1..range.end);
     }
-    if let Some(preview) = decoration.block_preview.as_ref() {
-        if preview.start_line == line {
-            let end = preview.end_line.saturating_add(1).min(line_count);
-            return (end > line + 1).then_some(line + 1..end);
-        }
-        // Math is literal in Source but is not a programming-language block.
-        if preview.kind == crate::markdown::BlockPreviewKind::Math {
-            return None;
-        }
-    }
     if let Ok(index) = outline
         .code_ranges
         .binary_search_by_key(&line, |range| range.start)
@@ -873,11 +863,6 @@ fn search_fold_source_range(
     let decoration = decorations.get(anchor)?;
     if let Some(range) = front_matter_fold_range(decorations, anchor) {
         return Some(anchor..range.end);
-    }
-    if let Some(preview) = decoration.block_preview.as_ref()
-        && preview.start_line == anchor
-    {
-        return Some(anchor..preview.end_line.saturating_add(1).min(buffer.line_count()));
     }
     let heading_level = if let Some(headings) = headings {
         headings
@@ -1224,7 +1209,6 @@ pub(super) fn source_fold_structure(
     let mut code_fence: Option<SourceCodeFence> = None;
     let mut math: Option<(&str, usize, usize)> = None;
     let mut previous_text_line = None;
-    let mut preview_end = 0;
     let first_line = front_matter_fold_range(decorations, 0).map_or_else(
         || {
             // Line zero need not have been visited yet. Resolve only a closed
@@ -1291,9 +1275,6 @@ pub(super) fn source_fold_structure(
             previous_text_line = None;
             continue;
         }
-        if line < preview_end {
-            continue;
-        }
         let source = buffer.line_content(line);
         let structural = source_fold_structural_content(source);
         let content = if pending_tilde == Some(line) {
@@ -1301,22 +1282,6 @@ pub(super) fn source_fold_structure(
         } else {
             structural.map(|(content, _)| content)
         };
-        if code_fence.is_none()
-            && math.is_none()
-            && let Some(preview) = decorations
-                .get(line)
-                .and_then(|row| row.block_preview.as_ref())
-            && preview.start_line == line
-        {
-            preview_end = preview.end_line.saturating_add(1);
-            if preview.kind == crate::markdown::BlockPreviewKind::Math {
-                math_ranges.push(line..preview_end);
-            } else {
-                code_ranges.push(line..preview_end);
-            }
-            previous_text_line = None;
-            continue;
-        }
         if let Some(fence) = code_fence {
             let body = source_fold_quote_content(source, fence.quote_depth);
             let container_ended = body.is_none_or(|body| {
@@ -2195,34 +2160,6 @@ impl EditorView {
         self.finish_fold_change(cx);
     }
 
-    pub(crate) fn toggle_generated_preview_fold(&mut self, line: usize, cx: &mut Context<Self>) {
-        let Some(preview) = self
-            .decorations
-            .get(line)
-            .and_then(|decoration| decoration.block_preview.as_ref())
-            .cloned()
-            .filter(|preview| preview.is_anchor)
-        else {
-            self.toggle_fold(line, cx);
-            return;
-        };
-
-        if self
-            .preview_overlay_state()
-            .is_some_and(|overlay| overlay.line_idx == Some(preview.start_line))
-        {
-            self.close_preview_overlay();
-        }
-
-        if self.folded_sections.contains(&preview.start_line) {
-            self.folded_sections.remove(&preview.start_line);
-        } else if self.fold_range_for_line(preview.start_line).is_some() {
-            self.folded_sections.insert(preview.start_line);
-        }
-
-        self.finish_fold_change(cx);
-    }
-
     pub(crate) fn toggle_image_fold(&mut self, line: usize, cx: &mut Context<Self>) {
         if !self.folded_image_previews.remove(&line) {
             self.folded_image_previews.insert(line);
@@ -2984,22 +2921,15 @@ mod tests {
     }
 
     #[test]
-    fn search_unfold_preview_and_front_matter_use_source_ownership_without_fallback() {
+    fn search_unfold_front_matter_uses_source_ownership_without_fallback() {
         for source in [
-            "$$\nx + 中\n$$\n\noutside",
-            "\\[\nx + y\n\\]\n\noutside",
             "---\ntitle: 中🌸\n---\n\noutside",
             "---\n# comment only\n---\n\noutside",
         ] {
             let buffer = Buffer::from_text(source);
             let mut decorations = parse_decorations(source);
             decorate_empty_front_matter(&buffer, &mut decorations);
-            let end = decorations[0]
-                .block_preview
-                .as_ref()
-                .map(|preview| preview.end_line + 1)
-                .or_else(|| front_matter_fold_range(&decorations, 0).map(|range| range.end))
-                .unwrap();
+            let end = front_matter_fold_range(&decorations, 0).unwrap().end;
             for line in 0..end {
                 let unfold = super::search_fold_anchors_to_unfold(
                     &buffer,

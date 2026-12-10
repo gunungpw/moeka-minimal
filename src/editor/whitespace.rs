@@ -53,7 +53,6 @@ pub(super) fn force_line(
             BlockType::CodeBlock | BlockType::CodeBlockFence
         )
         || decoration.front_matter.is_some()
-        || decoration.block_preview.is_some()
 }
 
 fn marker_quads(
@@ -181,7 +180,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn generated_preview_source_and_yaml_force_markers_but_rendered_tables_do_not() {
+    fn code_block_source_and_yaml_force_markers_but_rendered_tables_do_not() {
         let rows = crate::markdown::parse_decorations(
             "---\nname: value\n---\n\n```mermaid\ngraph LR\nA --> B\n```\n\n$$\na + b\n$$\n\n| A | B |\n| --- | --- |\n| a | b |\n",
         );

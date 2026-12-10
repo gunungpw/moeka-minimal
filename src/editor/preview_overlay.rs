@@ -1,13 +1,14 @@
 use crate::ui::self_drawn::ImagePreviewChrome;
-use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, Corners, CursorStyle, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, canvas, div, fill, point,
     prelude::*, px, size,
 };
+#[cfg(test)]
+use std::sync::Arc;
 
-use super::{EditorView, GeneratedPreviewAction, ImageDragState, helpers};
+use super::{EditorView, ImageDragState, PreviewAction};
 
 #[derive(Clone, Copy)]
 pub(crate) enum PreviewOverlayPress {
@@ -230,14 +231,13 @@ impl EditorView {
         if let Some(action) = action {
             self.preview_overlay_press = Some(PreviewOverlayPress::Action);
             match action {
-                GeneratedPreviewAction::Fullscreen => self.close_preview_overlay(),
-                GeneratedPreviewAction::Restore => {
+                PreviewAction::Fullscreen => self.close_preview_overlay(),
+                PreviewAction::Restore => {
                     self.reset_preview_overlay_view();
                     self.clamp_preview_overlay_view();
                 }
-                GeneratedPreviewAction::ZoomIn => self.zoom_preview_overlay_view(1.25),
-                GeneratedPreviewAction::ZoomOut => self.zoom_preview_overlay_view(0.8),
-                GeneratedPreviewAction::Copy | GeneratedPreviewAction::Code => {}
+                PreviewAction::ZoomIn => self.zoom_preview_overlay_view(1.25),
+                PreviewAction::ZoomOut => self.zoom_preview_overlay_view(0.8),
             }
         } else if let Some(overlay) = self.preview_overlay_state() {
             self.image_drag_state = Some(ImageDragState {
@@ -405,7 +405,7 @@ impl EditorView {
             )
             .child(
                 canvas(
-                    move |bounds, window, cx| {
+                    move |bounds, _window, cx| {
                         editor.update(cx, |editor, _| {
                             let overlay = editor.preview_overlay_state()?.clone();
                             let base = editor
@@ -414,20 +414,8 @@ impl EditorView {
                                 .as_ref()?
                                 .clone();
                             let dimensions = base.size(0);
-                            let kind = overlay
-                                .line_idx
-                                .and_then(|line_idx| editor.decorations.get(line_idx))
-                                .and_then(|decoration| decoration.block_preview.as_ref())
-                                .map(|preview| preview.kind);
-                            let (width, height) = kind
-                                .map(|kind| {
-                                    helpers::intrinsic_generated_preview_size_for_kind(
-                                        dimensions.width.0 as f32,
-                                        dimensions.height.0 as f32,
-                                        kind,
-                                    )
-                                })
-                                .unwrap_or((dimensions.width.0 as f32, dimensions.height.0 as f32));
+                            let (width, height) =
+                                (dimensions.width.0 as f32, dimensions.height.0 as f32);
                             if width <= 0.0 || height <= 0.0 {
                                 return None;
                             }
@@ -452,48 +440,7 @@ impl EditorView {
                                 ),
                                 size(px(display_width), px(display_height)),
                             );
-                            let image = if let Some(kind) = kind {
-                                let minimum = helpers::generated_preview_raster_scale(kind);
-                                let raster_scale =
-                                    (scale * overlay.view.zoom_factor * window.scale_factor())
-                                        .max(minimum)
-                                        .min(16.0);
-                                let scale_key = (raster_scale * 100.0).round() as u16;
-                                if let Some((_, cached)) = editor
-                                    .generated_preview_overlay_cache
-                                    .get(&overlay.cache_key)
-                                    .filter(|(cached_scale, _)| *cached_scale == scale_key)
-                                {
-                                    cached.clone()
-                                } else if let Some(svg) =
-                                    editor.generated_preview_svg_cache.get(&overlay.cache_key)
-                                {
-                                    match helpers::load_generated_preview_overlay_image_from_svg(
-                                        svg,
-                                        kind,
-                                        scale_key as f32 / 100.0,
-                                    )
-                                    .map(Arc::new)
-                                    {
-                                        Ok(image) => {
-                                            if let Some((_, previous)) =
-                                                editor.generated_preview_overlay_cache.insert(
-                                                    overlay.cache_key.clone(),
-                                                    (scale_key, image.clone()),
-                                                )
-                                            {
-                                                editor.retired_images.push(previous);
-                                            }
-                                            image
-                                        }
-                                        Err(_) => base,
-                                    }
-                                } else {
-                                    base
-                                }
-                            } else {
-                                base
-                            };
+                            let image = base;
                             editor.preview_overlay_bounds = Some(bounds);
                             editor.preview_overlay_image_bounds = Some(image_bounds);
                             Some((

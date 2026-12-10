@@ -270,12 +270,6 @@ impl WrappedLine {
         }
     }
 
-    /// Installed per-row heights (empty when unset or invalid).
-    #[cfg(test)]
-    pub(crate) fn row_heights(&self) -> &[Pixels] {
-        &self.row_heights
-    }
-
     /// Swap in a new layout, clearing per-row heights that belonged to the old one.
     pub(crate) fn replace_layout(&mut self, layout: Arc<WrappedLineLayout>) {
         self.layout = layout;

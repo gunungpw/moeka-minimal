@@ -3595,6 +3595,7 @@ impl Theme {
     }
 }
 
+#[cfg(test)]
 pub fn hsla_to_hex_rgba(color: Hsla) -> String {
     let (r, g, b) = hsla_to_rgb(color.h, color.s, color.l);
     format!(
@@ -3606,10 +3607,12 @@ pub fn hsla_to_hex_rgba(color: Hsla) -> String {
     )
 }
 
+#[cfg(test)]
 fn channel_to_byte(channel: f32) -> u8 {
     (channel.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+#[cfg(test)]
 fn hsla_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
     if s <= f32::EPSILON {
         return (l, l, l);
@@ -3629,6 +3632,7 @@ fn hsla_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
     )
 }
 
+#[cfg(test)]
 fn hue_to_rgb(p: f32, q: f32, mut t: f32) -> f32 {
     if t < 0.0 {
         t += 1.0;
@@ -4239,7 +4243,7 @@ pub struct SelfDrawnPalette {
     pub code_block_copy_button_copied_bg: Hsla,
     pub code_block_copy_button_copied_text_color: Hsla,
     pub code_block_copy_button_copied_border_color: Hsla,
-    pub generated_preview_action_border_color: Hsla,
+    pub preview_action_border_color: Hsla,
     pub gutter_fold_folded_color: Hsla,
     pub folded_heading_indicator_color: Hsla,
     pub gutter_fold_hover_color: Hsla,
@@ -4260,7 +4264,7 @@ impl SelfDrawnPalette {
             code_block_copy_button_copied_bg: with_alpha(theme.text_accent, 0.14),
             code_block_copy_button_copied_text_color: theme.text_bright,
             code_block_copy_button_copied_border_color: with_alpha(theme.text_accent, 0.45),
-            generated_preview_action_border_color: with_alpha(theme.border_primary, 0.38),
+            preview_action_border_color: with_alpha(theme.border_primary, 0.38),
             gutter_fold_folded_color: theme.text_bright,
             folded_heading_indicator_color: with_alpha(theme.text_bright, 0.55),
             gutter_fold_hover_color: theme.text_secondary,

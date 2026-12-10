@@ -384,10 +384,10 @@ impl PaintedButtonMetrics {
             ),
             PaintedButtonRole::PreviewAction => (
                 style.code_block_copy_button_font_size_px,
-                style.generated_preview_action_inner_padding_x_px,
+                style.preview_action_inner_padding_x_px,
                 style.code_block_copy_button_padding_y_px,
-                style.generated_preview_action_button_radius_px,
-                style.generated_preview_action_border_width_px,
+                style.preview_action_button_radius_px,
+                style.preview_action_border_width_px,
             ),
         };
         Self {
@@ -589,9 +589,9 @@ mod tests {
         spec.self_drawn.code_block_copy_button_radius_px = 9.0;
         spec.self_drawn.code_block_copy_button_border_width_px = 2.0;
         spec.self_drawn.preview_button_line_height_factor = 1.5;
-        spec.self_drawn.generated_preview_action_inner_padding_x_px = 8.0;
-        spec.self_drawn.generated_preview_action_button_radius_px = 11.0;
-        spec.self_drawn.generated_preview_action_border_width_px = 3.0;
+        spec.self_drawn.preview_action_inner_padding_x_px = 8.0;
+        spec.self_drawn.preview_action_button_radius_px = 11.0;
+        spec.self_drawn.preview_action_border_width_px = 3.0;
         let styles = resolve(spec);
         for (role, font, x, y, radius, border) in [
             (PaintedButtonRole::Copy, 15.0, 13.0, 7.0, 9.0, 2.0),

@@ -40,12 +40,10 @@ pub(crate) const MENU_COPY_SVG_PATH: &str = "assets/icons/menu/copy.svg";
 pub(crate) const MENU_PASTE_SVG_PATH: &str = "assets/icons/menu/paste.svg";
 pub(crate) const MENU_FOLD_SVG_PATH: &str = "assets/icons/menu/fold.svg";
 pub(crate) const MENU_EXPAND_SVG_PATH: &str = "assets/icons/menu/expand.svg";
-pub(crate) const SEARCH2_SVG_PATH: &str = "assets/icons/workspace/search-assistant.svg";
 pub(crate) const PREVIEW_FULLSCREEN_SVG_PATH: &str = "assets/icons/preview/fullscreen.svg";
 pub(crate) const PREVIEW_FIT_WIDTH_SVG_PATH: &str = "assets/icons/preview/fit-width.svg";
 pub(crate) const PREVIEW_FULLSCREEN_EXIT_SVG_PATH: &str =
     "assets/icons/preview/fullscreen-exit.svg";
-pub(crate) const PREVIEW_COPY_SVG_PATH: &str = "assets/icons/preview/restore.svg";
 pub(crate) const PREVIEW_RESTORE_SVG_PATH: &str = "assets/icons/preview/reset.svg";
 pub(crate) const PREVIEW_ZOOM_IN_SVG_PATH: &str = "assets/icons/preview/zoom-in.svg";
 pub(crate) const PREVIEW_ZOOM_OUT_SVG_PATH: &str = "assets/icons/preview/zoom-out.svg";

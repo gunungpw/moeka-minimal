@@ -837,18 +837,8 @@ pub(super) fn source_outline_data(
                 _ => None,
             })
             .collect();
-        let math_ranges = decorations
-            .iter()
-            .filter_map(|decoration| decoration.block_preview.as_ref())
-            .filter(|preview| {
-                preview.is_anchor && preview.kind == crate::markdown::BlockPreviewKind::Math
-            })
-            .map(|preview| {
-                preview.start_line..preview.end_line.saturating_add(1).min(buffer.line_count())
-            })
-            .collect();
-        let code_ranges = fold::source_fold_structure(buffer, decorations).2;
-        (boundaries, math_ranges, code_ranges)
+        let structure = fold::source_fold_structure(buffer, decorations);
+        (boundaries, structure.1, structure.2)
     };
     let headings = boundaries
         .into_iter()
@@ -2490,23 +2480,14 @@ impl EditorView {
                             this.max_scroll_offset(),
                         );
                         this.clamp_scroll();
-                        let (start, end) = this.generated_preview_priority_line_range();
-                        let pending =
-                            this.decorations
-                                .get(start..=end)
-                                .is_some_and(|decorations| {
-                                    decorations.iter().any(|decoration| {
-                                        decoration.block_preview.as_ref().is_some_and(|preview| {
-                                            preview.is_anchor
-                                                && (!this
-                                                    .image_cache
-                                                    .contains_key(&preview.cache_key)
-                                                    || !this
-                                                        .generated_preview_svg_cache
-                                                        .contains_key(&preview.cache_key))
-                                        })
-                                    })
-                                });
+                        let (start, end) = this.visible_priority_line_range();
+                        let pending = this.decorations.get(start..=end).is_some_and(|rows| {
+                            rows.iter().any(|row| {
+                                row.image_path.as_ref().is_some_and(|path| {
+                                    this.image_cache.get(path).is_none_or(Option::is_none)
+                                })
+                            })
+                        });
                         cx.notify();
                         !pending
                     })

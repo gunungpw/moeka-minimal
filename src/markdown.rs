@@ -137,22 +137,6 @@ pub(crate) struct TableCellFragment {
     pub prefix_len: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockPreviewKind {
-    Math,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct BlockPreview {
-    pub kind: BlockPreviewKind,
-    pub cache_key: String,
-    pub source_text: String,
-    pub source_range: Range<usize>,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub is_anchor: bool,
-}
-
 fn merge_byte_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     if ranges.is_empty() {
         return ranges;
@@ -611,7 +595,6 @@ pub struct LineDecorationPayload {
     pub display_replacements: Vec<DisplayReplacement>,
     pub(crate) table_cell_fragments: Vec<TableCellFragment>,
     pub(crate) table_reference_definitions: Option<Arc<str>>,
-    pub block_preview: Option<BlockPreview>,
     pub highlight_spans: Vec<Range<usize>>,
     pub superscript_spans: Vec<Range<usize>>,
     pub subscript_spans: Vec<Range<usize>>,
@@ -636,7 +619,6 @@ impl LineDecorationPayload {
             && self.display_replacements.is_empty()
             && self.table_cell_fragments.is_empty()
             && self.table_reference_definitions.is_none()
-            && self.block_preview.is_none()
             && self.highlight_spans.is_empty()
             && self.superscript_spans.is_empty()
             && self.subscript_spans.is_empty()
@@ -1060,7 +1042,7 @@ fn parse_decorations_with_options(
                 }
                 in_fenced_code_block = false;
             }
-            Event::DisplayMath(content) => {
+            Event::DisplayMath(_) => {
                 if table_cell_math {
                     add_inline_math_span(
                         &mut decorations,
@@ -1073,16 +1055,6 @@ fn parse_decorations_with_options(
                     continue;
                 }
                 display_math_ranges.push(source_range.clone());
-                let start_line = offset_to_line(source_range.start);
-                let end_line = offset_to_line(source_range.end.saturating_sub(1));
-                assign_block_preview(
-                    &mut decorations,
-                    source_range.clone(),
-                    start_line,
-                    end_line,
-                    BlockPreviewKind::Math,
-                    content.trim().to_string(),
-                );
             }
             Event::InlineMath(_) => {
                 add_inline_math_span(
@@ -1539,13 +1511,12 @@ fn parse_decorations_with_options(
         }
     }
 
-    assign_fenced_math_block_previews(&mut decorations, text, &line_starts);
-    decorate_math_block_previews_as_code_blocks(&mut decorations, text, &line_starts);
-
     detect_callouts(&mut decorations, text, &line_starts);
 
+    tag_display_math_as_code_blocks(&mut decorations, text, &line_starts, &display_math_ranges);
+
     // Second pass: detect table lines
-    detect_tables(&mut decorations, text, &line_starts);
+    detect_tables(&mut decorations, text, &line_starts, &display_math_ranges);
     for source_range in display_math_ranges {
         let line = offset_to_line(source_range.start);
         let relative = source_range.start - line_starts[line]..source_range.end - line_starts[line];
@@ -1556,7 +1527,6 @@ fn parse_decorations_with_options(
                     .iter()
                     .any(|cell| relative.start >= cell.start && relative.end <= cell.end)
         }) {
-            decorations[line].block_preview = None;
             decorations[line].code_language = None;
             decorations[line]
                 .syntax_ranges
@@ -1892,180 +1862,6 @@ fn recover_table_cell_links(row: &mut LineDecoration) {
         }
     }
     row.inline_spans.sort_by_key(|span| span.range.start);
-}
-
-fn decorate_math_block_previews_as_code_blocks(
-    decorations: &mut [LineDecoration],
-    text: &str,
-    line_starts: &[usize],
-) {
-    let line_count = decorations.len();
-    if line_count == 0 {
-        return;
-    }
-
-    for anchor_line in 0..line_count {
-        let Some(preview) = decorations[anchor_line].block_preview.clone() else {
-            continue;
-        };
-        if !preview.is_anchor || preview.kind != BlockPreviewKind::Math {
-            continue;
-        }
-
-        let start_line = preview.start_line.min(line_count.saturating_sub(1));
-        let end_line = preview.end_line.min(line_count.saturating_sub(1));
-        let start_col = preview.source_range.start.saturating_sub(
-            *line_starts
-                .get(start_line)
-                .unwrap_or(&preview.source_range.start),
-        );
-        let end_line_start = line_starts
-            .get(end_line)
-            .copied()
-            .unwrap_or(preview.source_range.end);
-        let end_col = preview.source_range.end.saturating_sub(end_line_start);
-
-        for line in start_line..=end_line {
-            let line_len = get_line_content(text, line_starts, line, line_count).len();
-            decorations[line].code_language = Some("latex".to_string());
-
-            if start_line == end_line {
-                decorations[line].block_type = BlockType::CodeBlockFence;
-                let range_start = start_col.min(line_len);
-                let range_end = end_col.min(line_len).max(range_start);
-                decorations[line].syntax_ranges.push(SyntaxRange {
-                    range: range_start..range_end,
-                    trigger_range: range_start..range_end,
-                });
-            } else if line == start_line {
-                decorations[line].block_type = BlockType::CodeBlockFence;
-                let range_start = start_col.min(line_len);
-                decorations[line].syntax_ranges.push(SyntaxRange {
-                    range: range_start..line_len,
-                    trigger_range: range_start..line_len,
-                });
-            } else if line == end_line {
-                decorations[line].block_type = BlockType::CodeBlockFence;
-                let range_end = end_col.min(line_len);
-                decorations[line].syntax_ranges.push(SyntaxRange {
-                    range: 0..range_end,
-                    trigger_range: 0..range_end,
-                });
-            } else {
-                decorations[line].block_type = BlockType::CodeBlock;
-            }
-        }
-    }
-}
-
-fn assign_fenced_math_block_previews(
-    decorations: &mut [LineDecoration],
-    text: &str,
-    line_starts: &[usize],
-) {
-    let line_count = decorations.len();
-    if line_count == 0 {
-        return;
-    }
-
-    let mut line = 0;
-    while line < line_count {
-        let opener = get_line_content(text, line_starts, line, line_count);
-        let trimmed_opener = opener.trim();
-        if decorations[line].block_type != BlockType::Normal
-            || block_marker_is_protected(&decorations[line], opener)
-        {
-            line += 1;
-            continue;
-        }
-
-        if trimmed_opener.starts_with("\\[")
-            && trimmed_opener.ends_with("\\]")
-            && trimmed_opener.len() > 4
-        {
-            let start_col = opener.find("\\[").unwrap_or(0);
-            let end_col = opener.rfind("\\]").unwrap_or(start_col) + 2;
-            let source_text = opener[start_col + 2..end_col - 2].trim();
-            assign_block_preview(
-                decorations,
-                (line_starts[line] + start_col)..(line_starts[line] + end_col),
-                line,
-                line,
-                BlockPreviewKind::Math,
-                source_text.to_string(),
-            );
-            line += 1;
-            continue;
-        }
-
-        let (open_marker, close_marker) = match trimmed_opener {
-            "$$" => ("$$", "$$"),
-            "\\[" => ("\\[", "\\]"),
-            _ => {
-                line += 1;
-                continue;
-            }
-        };
-        if decorations[line]
-            .block_preview
-            .as_ref()
-            .is_some_and(|preview| preview.kind == BlockPreviewKind::Math)
-        {
-            line += 1;
-            continue;
-        }
-
-        let mut close_line = line + 1;
-        while close_line < line_count {
-            let closer = get_line_content(text, line_starts, close_line, line_count);
-            if closer.trim() == close_marker
-                && decorations[close_line].block_type == BlockType::Normal
-                && !block_marker_is_protected(&decorations[close_line], closer)
-            {
-                break;
-            }
-            close_line += 1;
-        }
-
-        if close_line >= line_count {
-            line += 1;
-            continue;
-        }
-
-        let already_has_math_preview = (line..=close_line).any(|idx| {
-            decorations[idx]
-                .block_preview
-                .as_ref()
-                .is_some_and(|preview| preview.kind == BlockPreviewKind::Math)
-        });
-
-        if !already_has_math_preview {
-            let source_text = if close_line > line + 1 {
-                ((line + 1)..close_line)
-                    .map(|idx| get_line_content(text, line_starts, idx, line_count))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else {
-                String::new()
-            };
-            let start_col = opener.find(open_marker).unwrap_or(0);
-            let end_col = get_line_content(text, line_starts, close_line, line_count)
-                .rfind(close_marker)
-                .unwrap_or(0)
-                + close_marker.len();
-            let source_range = (line_starts[line] + start_col)..(line_starts[close_line] + end_col);
-            assign_block_preview(
-                decorations,
-                source_range,
-                line,
-                close_line,
-                BlockPreviewKind::Math,
-                source_text.trim().to_string(),
-            );
-        }
-
-        line = close_line + 1;
-    }
 }
 
 fn detect_front_matter(decorations: &mut [LineDecoration], text: &str, line_starts: &[usize]) {
@@ -3095,22 +2891,207 @@ pub fn parse_table_cells_with_ranges(content: &str) -> Vec<(String, Range<usize>
     cells
 }
 
-fn table_row_has_cell_math(decoration: &LineDecoration, content: &str, line_start: usize) -> bool {
-    let Some(preview) = decoration.block_preview.as_ref() else {
-        return false;
-    };
-    if preview.kind != BlockPreviewKind::Math || preview.start_line != preview.end_line {
-        return false;
+/// Display math is literal text with no rendering, but its lines must not be
+/// re-parsed as prose blocks (tables, lists, headings) by later passes.
+/// Tag opener/closer lines as fences and interior lines as code-block rows,
+/// concealing only the delimiters, mirroring fenced-code presentation.
+fn tag_display_math_as_code_blocks(
+    decorations: &mut [LineDecoration],
+    text: &str,
+    line_starts: &[usize],
+    display_math_ranges: &[Range<usize>],
+) {
+    fn tag_range(
+        decorations: &mut [LineDecoration],
+        text: &str,
+        line_starts: &[usize],
+        start_line: usize,
+        end_line: usize,
+        start_col: usize,
+        end_col: usize,
+        open_len: usize,
+        close_len: usize,
+    ) {
+        for line in start_line..=end_line {
+            let line_len = get_line_content(text, line_starts, line, decorations.len()).len();
+            decorations[line].code_language = Some("latex".to_string());
+            let marker = |range: Range<usize>| SyntaxRange {
+                range: range.clone(),
+                trigger_range: range,
+            };
+            if start_line == end_line {
+                decorations[line].block_type = BlockType::CodeBlockFence;
+                let start = start_col.min(line_len);
+                let end = end_col.min(line_len).max(start);
+                if open_len > 0 {
+                    decorations[line]
+                        .syntax_ranges
+                        .push(marker(start..(start + open_len).min(end)));
+                }
+                if close_len > 0 && end > start + open_len {
+                    decorations[line]
+                        .syntax_ranges
+                        .push(marker((end - close_len).max(start)..end));
+                }
+            } else if line == start_line {
+                decorations[line].block_type = BlockType::CodeBlockFence;
+                let start = start_col.min(line_len);
+                if open_len > 0 {
+                    decorations[line]
+                        .syntax_ranges
+                        .push(marker(start..(start + open_len).min(line_len)));
+                }
+            } else if line == end_line {
+                decorations[line].block_type = BlockType::CodeBlockFence;
+                let end = end_col.min(line_len);
+                if close_len > 0 && end >= close_len {
+                    decorations[line]
+                        .syntax_ranges
+                        .push(marker(end - close_len..end));
+                }
+            } else {
+                decorations[line].block_type = BlockType::CodeBlock;
+            }
+        }
     }
-    parse_table_cells_with_ranges(content)
-        .iter()
-        .any(|(_, cell)| {
-            preview.source_range.start >= line_start + cell.start
-                && preview.source_range.end <= line_start + cell.end
-        })
+
+    let line_of = |offset: usize| {
+        line_starts
+            .partition_point(|&start| start <= offset)
+            .saturating_sub(1)
+    };
+    for range in display_math_ranges {
+        let start_line = line_of(range.start);
+        let end_line = line_of(range.end.saturating_sub(1));
+        if end_line >= decorations.len() || start_line > end_line {
+            continue;
+        }
+        let open_len =
+            if text[range.start..].starts_with("$$") || text[range.start..].starts_with("\\[") {
+                2
+            } else {
+                0
+            };
+        let close_len = if text[..range.end].ends_with("$$") || text[..range.end].ends_with("\\]") {
+            2
+        } else {
+            0
+        };
+        tag_range(
+            decorations,
+            text,
+            line_starts,
+            start_line,
+            end_line,
+            range.start - line_starts[start_line],
+            range.end - line_starts[end_line],
+            open_len,
+            close_len,
+        );
+    }
+
+    // Lexical $$ / \[ blocks pulldown does not surface as DisplayMath (for
+    // example a lone opener line followed by prose-looking rows).
+    let line_count = decorations.len();
+    let mut line = 0;
+    while line < line_count {
+        if decorations[line].code_language.as_deref() == Some("latex") {
+            line += 1;
+            continue;
+        }
+        let opener = get_line_content(text, line_starts, line, line_count);
+        let trimmed = opener.trim();
+        if decorations[line].block_type != BlockType::Normal
+            || block_marker_is_protected(&decorations[line], opener)
+        {
+            line += 1;
+            continue;
+        }
+        if trimmed.starts_with("\\[") && trimmed.ends_with("\\]") && trimmed.len() > 4 {
+            let start_col = opener.find("\\[").unwrap_or(0);
+            let end_col = opener.rfind("\\]").unwrap_or(start_col) + 2;
+            tag_range(
+                decorations,
+                text,
+                line_starts,
+                line,
+                line,
+                start_col,
+                end_col,
+                2,
+                2,
+            );
+            line += 1;
+            continue;
+        }
+        let (open_marker, close_marker) = match trimmed {
+            "$$" => ("$$", "$$"),
+            "\\[" => ("\\[", "\\]"),
+            _ => {
+                line += 1;
+                continue;
+            }
+        };
+        let mut close_line = line + 1;
+        while close_line < line_count {
+            let closer = get_line_content(text, line_starts, close_line, line_count);
+            if closer.trim() == close_marker
+                && decorations[close_line].block_type == BlockType::Normal
+                && !block_marker_is_protected(&decorations[close_line], closer)
+            {
+                break;
+            }
+            close_line += 1;
+        }
+        if close_line >= line_count {
+            line += 1;
+            continue;
+        }
+        let start_col = opener.find(open_marker).unwrap_or(0);
+        let end_col = get_line_content(text, line_starts, close_line, line_count)
+            .rfind(close_marker)
+            .unwrap_or(0)
+            + close_marker.len();
+        tag_range(
+            decorations,
+            text,
+            line_starts,
+            line,
+            close_line,
+            start_col,
+            end_col,
+            open_marker.len(),
+            close_marker.len(),
+        );
+        line = close_line + 1;
+    }
 }
 
-fn detect_tables(decorations: &mut [LineDecoration], text: &str, line_starts: &[usize]) {
+fn table_row_has_cell_math(
+    content: &str,
+    line_start: usize,
+    display_math_ranges: &[Range<usize>],
+) -> bool {
+    display_math_ranges.iter().any(|range| {
+        if range.start < line_start || range.end > line_start + content.len() {
+            return false;
+        }
+        let relative = range.start - line_start..range.end - line_start;
+        if content[relative.clone()].contains('\n') {
+            return false;
+        }
+        parse_table_cells_with_ranges(content)
+            .iter()
+            .any(|(_, cell)| relative.start >= cell.start && relative.end <= cell.end)
+    })
+}
+
+fn detect_tables(
+    decorations: &mut [LineDecoration],
+    text: &str,
+    line_starts: &[usize],
+    display_math_ranges: &[Range<usize>],
+) {
     let line_count = decorations.len();
     let mut line_idx = 0;
     let quote_depth = |content: &str| {
@@ -3127,11 +3108,7 @@ fn detect_tables(decorations: &mut [LineDecoration], text: &str, line_starts: &[
             || (matches!(
                 decorations[line_idx].block_type,
                 BlockType::CodeBlock | BlockType::CodeBlockFence
-            ) && !table_row_has_cell_math(
-                &decorations[line_idx],
-                content,
-                line_starts[line_idx],
-            ))
+            ) && !table_row_has_cell_math(content, line_starts[line_idx], display_math_ranges))
         {
             line_idx += 1;
             continue;
@@ -3182,7 +3159,7 @@ fn detect_tables(decorations: &mut [LineDecoration], text: &str, line_starts: &[
                 if !matches!(
                     decorations[line_idx].block_type,
                     BlockType::Normal | BlockType::Blockquote
-                ) && !table_row_has_cell_math(&decorations[line_idx], c, line_starts[line_idx])
+                ) && !table_row_has_cell_math(c, line_starts[line_idx], display_math_ranges)
                 {
                     break;
                 }
@@ -4023,40 +4000,6 @@ fn detect_subscript_spans(decorations: &mut [LineDecoration], text: &str, line_s
     );
 }
 
-fn assign_block_preview(
-    decorations: &mut [LineDecoration],
-    source_range: Range<usize>,
-    start_line: usize,
-    end_line: usize,
-    kind: BlockPreviewKind,
-    source_text: String,
-) {
-    if decorations.is_empty() || start_line >= decorations.len() {
-        return;
-    }
-
-    let end_line = end_line.min(decorations.len().saturating_sub(1));
-    let cache_key = format!(
-        "__generated_preview__:{}:{}",
-        match kind {
-            BlockPreviewKind::Math => "math",
-        },
-        source_text
-    );
-
-    for line in start_line..=end_line {
-        decorations[line].block_preview = Some(BlockPreview {
-            kind,
-            cache_key: cache_key.clone(),
-            source_text: source_text.clone(),
-            source_range: source_range.clone(),
-            start_line,
-            end_line,
-            is_anchor: line == start_line,
-        });
-    }
-}
-
 pub(crate) fn parse_local_link_targets(text: &str) -> Vec<LocalLinkTarget> {
     enum OpenLink {
         Markdown { start: usize, is_embed: bool },
@@ -4209,10 +4152,10 @@ mod tests {
     use std::ops::Range;
 
     use super::{
-        BlockContext, BlockPreviewKind, BlockType, CalloutKind, InlineKind, LineDecoration,
-        LocalLinkSyntax, TableAlign, blockquote_prefix_len, link_target_at_column,
-        parse_decorations, parse_local_link_targets, parse_table_cells_with_ranges,
-        raw_wiki_link_ranges, split_continuation_prefix, unclosed_code_fence_marker,
+        BlockContext, BlockType, CalloutKind, InlineKind, LineDecoration, LocalLinkSyntax,
+        TableAlign, blockquote_prefix_len, link_target_at_column, parse_decorations,
+        parse_local_link_targets, parse_table_cells_with_ranges, raw_wiki_link_ranges,
+        split_continuation_prefix, unclosed_code_fence_marker,
     };
 
     fn assert_cjk_inline(source: &str, decoration: &LineDecoration, delimiter: &str, inner: &str) {
@@ -5062,8 +5005,6 @@ mod tests {
     #[test]
     fn front_matter_literal_and_raw_rows_discard_markdown_previews_and_syntax() {
         for (kind, content) in [
-            ("math", "\\[\nx^2\n\\]"),
-            ("math", "$$\nx^2\n$$"),
             ("image", "![caption](literal.png)"),
             ("code", "```rust\nlet x = 1;\n```"),
             ("code", "```mermaid\ngraph TD; A-->B\n```"),
@@ -5087,7 +5028,6 @@ mod tests {
                 // Confirm the fixtures exercise state created before YAML conversion.
                 let markdown = super::parse_decorations_fragment(text);
                 let has_presentation = markdown.iter().any(|decoration| match kind {
-                    "math" => decoration.block_preview.is_some(),
                     "image" => decoration.image_path.is_some(),
                     "code" => decoration.code_language.is_some(),
                     "list" => !decoration.block_contexts.is_empty(),
@@ -5999,7 +5939,6 @@ mod tests {
                 let source = source.replace('\n', newline);
                 for row in parse_decorations(&source) {
                     assert!(row.table_info.is_none(), "{source:?}");
-                    assert!(row.block_preview.is_none(), "{source:?}");
                 }
             }
         }
@@ -6722,73 +6661,23 @@ mod tests {
     }
 
     #[test]
-    fn parse_decorations_detects_math_block_preview_and_treats_mermaid_as_code() {
+    fn parse_decorations_treats_math_and_mermaid_blocks_as_plain_text() {
         let text = "$$\na^2 + b^2 = c^2\n$$\n\n```mermaid\ngraph TD\nA-->B\n```\n";
         let decorations = parse_decorations(text);
 
-        let math_preview = decorations[0].block_preview.as_ref().expect("math preview");
-        assert_eq!(math_preview.kind, BlockPreviewKind::Math);
-        assert!(math_preview.is_anchor);
-        assert_eq!(math_preview.end_line, 2);
-
-        // A mermaid fence is an ordinary fenced code block: no preview.
-        assert_eq!(decorations[4].block_type, BlockType::CodeBlockFence);
-        assert_eq!(decorations[4].code_language.as_deref(), Some("mermaid"));
-        assert!(decorations[4..=7].iter().all(|d| d.block_preview.is_none()));
-    }
-
-    #[test]
-    fn inference_rule_inside_dollar_fence_becomes_math_preview() {
-        let text = "$$\n\\frac{t_1\\in T}{\\texttt{succ }t_1\\in T}\n$$\n";
-        let decorations = parse_decorations(text);
-        let preview = decorations
-            .iter()
-            .filter_map(|decoration| decoration.block_preview.as_ref())
-            .find(|preview| preview.is_anchor)
-            .expect("math preview");
-
-        assert_eq!(preview.kind, BlockPreviewKind::Math);
-        assert_eq!(
-            preview.source_text,
-            r"\frac{t_1\in T}{\texttt{succ }t_1\in T}"
-        );
-    }
-
-    #[test]
-    fn latex_display_brackets_become_math_previews() {
-        for text in ["\\[\\frac{a}{b}\\]\n", "\\[\n\\frac{a}{b}\n\\]\n"] {
-            let decorations = parse_decorations(text);
-            let preview = decorations
-                .iter()
-                .filter_map(|decoration| decoration.block_preview.as_ref())
-                .find(|preview| preview.is_anchor)
-                .expect("math preview");
-            assert_eq!(preview.kind, BlockPreviewKind::Math);
-            assert_eq!(preview.source_text, r"\frac{a}{b}");
-        }
-    }
-
-    #[test]
-    fn plain_square_brackets_do_not_become_math_preview() {
-        let decorations = parse_decorations(r"[ \frac{a}{b} ]");
-        assert!(
-            decorations
-                .iter()
-                .all(|decoration| decoration.block_preview.is_none())
-        );
-    }
-
-    #[test]
-    fn parse_decorations_treats_display_math_as_code_block_group() {
-        let text = "$$\n\\frac{a}{b} \\to c\n$$\n";
-        let decorations = parse_decorations(text);
-
+        // Display math is tagged as a literal code block (no rendering).
         assert_eq!(decorations[0].block_type, BlockType::CodeBlockFence);
         assert_eq!(decorations[1].block_type, BlockType::CodeBlock);
         assert_eq!(decorations[2].block_type, BlockType::CodeBlockFence);
-        assert_eq!(decorations[0].code_language.as_deref(), Some("latex"));
-        assert_eq!(decorations[1].code_language.as_deref(), Some("latex"));
-        assert_eq!(decorations[2].code_language.as_deref(), Some("latex"));
+        assert!(
+            decorations[0..=2]
+                .iter()
+                .all(|d| d.code_language.as_deref() == Some("latex"))
+        );
+
+        // A mermaid fence is an ordinary fenced code block.
+        assert_eq!(decorations[4].block_type, BlockType::CodeBlockFence);
+        assert_eq!(decorations[4].code_language.as_deref(), Some("mermaid"));
     }
 
     #[test]
@@ -6807,28 +6696,6 @@ mod tests {
                 .iter()
                 .any(|decoration| !decoration.footnote_references.is_empty())
         );
-    }
-
-    #[test]
-    fn parse_decorations_detects_all_editor_math_block_previews() {
-        let text = include_str!("../docs/help-zh-cn.md");
-        let decorations = parse_decorations(text);
-
-        let math_previews: Vec<_> = decorations
-            .iter()
-            .filter_map(|decoration| decoration.block_preview.as_ref())
-            .filter(|preview| preview.is_anchor && preview.kind == BlockPreviewKind::Math)
-            .collect();
-
-        assert_eq!(math_previews.len(), 1);
-        assert!(
-            math_previews
-                .iter()
-                .any(|preview| preview.source_text.contains(r"arg\,min"))
-        );
-        assert!(text.lines().zip(&decorations).any(|(line, decoration)| {
-            line.contains("E = mc^2") && !decoration.inline_math_spans.is_empty()
-        }));
     }
 }
 

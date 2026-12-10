@@ -285,10 +285,6 @@ impl EditorView {
     }
 
     fn sync_current_pane_control_style_metrics(&mut self, cx: &mut Context<Self>) {
-        self.generated_preview_actions_opacity_epoch =
-            self.generated_preview_actions_opacity_epoch.wrapping_add(1);
-        self.generated_preview_actions_opacity_task = None;
-        self.generated_preview_actions_opacity = self.generated_preview_actions_opacity_target;
         self.editor_scrollbar_opacity_epoch = self.editor_scrollbar_opacity_epoch.wrapping_add(1);
         self.editor_scrollbar_width_epoch = self.editor_scrollbar_width_epoch.wrapping_add(1);
         self.editor_scrollbar_opacity_task = None;

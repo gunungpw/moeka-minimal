@@ -166,14 +166,6 @@ impl DragBlocks {
                     }
                 }
             }
-            if let Some(preview) = &decoration.block_preview
-                && preview.is_anchor
-            {
-                result.add(
-                    preview.start_line..preview.end_line + 1,
-                    DragBlockKind::Atomic,
-                );
-            }
         }
         result
     }
@@ -410,14 +402,6 @@ impl EditorView {
                         } else {
                             info.table_end_line
                         };
-                    }
-                    if let Some(preview) = self
-                        .decorations
-                        .get(*line)
-                        .and_then(|dec| dec.block_preview.as_ref())
-                        && preview.is_anchor
-                    {
-                        after = preview.end_line + 1;
                     }
                     if let Some((_, next_line)) = self.format_line_areas[index + 1..].iter().find(
                         |(next_bounds, next_line)| {

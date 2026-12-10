@@ -128,33 +128,6 @@ fn typing_starts_undo_group(text: &str) -> bool {
         .next()
         .is_some_and(|character| character.is_whitespace() || character.is_ascii_punctuation())
 }
-const GENERATED_PREVIEW_RENDER_BUDGET: usize = 24;
-const GENERATED_PREVIEW_CACHE_RETAIN: usize = 96;
-/// Entry count alone says nothing about cost: one full-width retina diagram can
-/// outweigh dozens of small ones, so cap the decoded bytes as well.
-const GENERATED_PREVIEW_CACHE_BYTE_BUDGET: usize = 64 * 1024 * 1024;
-/// SVGs are much cheaper than decoded rasters and avoid rerunning the
-/// preview renderer when an evicted offscreen preview scrolls back.
-const GENERATED_PREVIEW_SVG_CACHE_RETAIN: usize = 512;
-const GENERATED_PREVIEW_SVG_CACHE_BYTE_BUDGET: usize = 32 * 1024 * 1024;
-
-#[derive(Default)]
-pub(crate) struct GeneratedPreviewTabCache {
-    keys: HashSet<String>,
-    images: HashMap<String, Option<Arc<RenderImage>>>,
-    svgs: HashMap<String, Arc<str>>,
-    overlays: HashMap<String, (u16, Arc<RenderImage>)>,
-    views: HashMap<String, ImageViewState>,
-    code_mode_preview_key: Option<String>,
-    rerender_pending: bool,
-}
-
-impl GeneratedPreviewTabCache {
-    fn invalidate_render_resources(&mut self, retired: &mut Vec<Arc<RenderImage>>) {
-        self.svgs.clear();
-        retired.extend(self.overlays.drain().map(|(_, (_, image))| image));
-    }
-}
 const LINE_DISPLAY_CACHE_TRIM_MIN_LINES: usize = 20_000;
 const LINE_DISPLAY_CACHE_MAX_CACHED_LINES: usize = 2_000;
 const LINE_DISPLAY_CACHE_VISIBLE_MARGIN_LINES: usize = 600;
@@ -162,23 +135,6 @@ const LINE_DISPLAY_CACHE_CURSOR_MARGIN_LINES: usize = 200;
 const LINE_DISPLAY_CACHE_TRIM_UPDATE_INTERVAL: usize = 64;
 const SPARSE_LINE_GEOMETRY_BLOCK_LINES: usize = 256;
 pub(super) const WELCOME_TAB_ID: &str = "welcome-1";
-
-fn generated_preview_intersects_range(
-    preview_start: usize,
-    preview_end: usize,
-    visible_start: usize,
-    visible_end: usize,
-) -> bool {
-    preview_start <= visible_end && preview_end >= visible_start
-}
-
-fn generated_preview_content_in_range(decorations: &[LineDecoration], range: Range<usize>) -> bool {
-    let start = range.start.min(decorations.len());
-    let end = range.end.min(decorations.len()).max(start);
-    decorations[start..end].iter().any(|decoration| {
-        decoration.block_preview.is_some() || !decoration.inline_math_spans.is_empty()
-    })
-}
 
 fn ease_in_out_cubic(t: f32) -> f32 {
     if t < 0.5 {
@@ -1212,13 +1168,12 @@ fn shift_line_after_transfer(
 /// Shifts the absolute line- and byte-offset fields stored in a
 /// `LineDecoration` by the given deltas. Every other range a decoration carries
 /// (inline spans, syntax ranges, display replacements, table cell ranges, …) is
-/// stored relative to its own line, so only `block_preview` (absolute line
-/// numbers and an absolute source byte range) and `table_info` (absolute line
-/// numbers) need adjusting when decorations are spliced incrementally.
+/// stored relative to its own line, so only `table_info` (absolute line
+/// numbers) needs adjusting when decorations are spliced incrementally.
 fn offset_decoration_positions(
     decoration: &mut LineDecoration,
     line_delta: isize,
-    byte_delta: isize,
+    _byte_delta: isize,
 ) {
     let shift_usize = |value: &mut usize, delta: isize| {
         if delta != 0 {
@@ -1228,12 +1183,6 @@ fn offset_decoration_positions(
     let Some(payload) = decoration.payload_mut() else {
         return;
     };
-    if let Some(preview) = payload.block_preview.as_mut() {
-        shift_usize(&mut preview.start_line, line_delta);
-        shift_usize(&mut preview.end_line, line_delta);
-        shift_usize(&mut preview.source_range.start, byte_delta);
-        shift_usize(&mut preview.source_range.end, byte_delta);
-    }
     if let Some(table_info) = payload.table_info.as_mut() {
         shift_usize(&mut table_info.table_start_line, line_delta);
         shift_usize(&mut table_info.table_end_line, line_delta);
@@ -1550,7 +1499,6 @@ fn markdown_decoration_is_plain_text(decoration: &LineDecoration) -> bool {
         && decoration.inline_spans.is_empty()
         && decoration.syntax_ranges.is_empty()
         && decoration.display_replacements.is_empty()
-        && decoration.block_preview.is_none()
         && decoration.highlight_spans.is_empty()
         && decoration.superscript_spans.is_empty()
         && decoration.subscript_spans.is_empty()
@@ -1660,41 +1608,9 @@ pub(crate) struct PendingLineDisplayTransfer {
     force_full_markdown_reparse: bool,
     /// Net change in buffer byte length caused by the edit
     /// (`inserted_text.len() - replaced_range.len()`). Used to shift the
-    /// absolute byte offsets stored in suffix `block_preview` ranges when
-    /// splicing decorations incrementally.
+    /// absolute offsets stored in suffix decorations when splicing
+    /// incrementally.
     byte_delta: isize,
-}
-
-fn stable_preview_layout_context(
-    before: &LineDecoration,
-    after: &LineDecoration,
-    old_line: usize,
-    new_line: usize,
-) -> bool {
-    let (Some(old_preview), Some(new_preview)) =
-        (before.block_preview.as_ref(), after.block_preview.as_ref())
-    else {
-        return false;
-    };
-    if old_preview.cache_key != new_preview.cache_key
-        || old_preview.kind != new_preview.kind
-        || old_preview.is_anchor != new_preview.is_anchor
-        || old_preview.start_line as isize - old_line as isize
-            != new_preview.start_line as isize - new_line as isize
-        || old_preview.end_line as isize - old_line as isize
-            != new_preview.end_line as isize - new_line as isize
-    {
-        return false;
-    }
-    // The parser shifts absolute source ranges after edits before the preview;
-    // that does not change the cached visual height or line-local layout.
-    let mut normalized = before.clone();
-    if let Some(preview) = normalized.block_preview.as_mut() {
-        preview.source_range = new_preview.source_range.clone();
-        preview.start_line = new_preview.start_line;
-        preview.end_line = new_preview.end_line;
-    }
-    normalized == *after
 }
 
 fn stable_markdown_layout_context(
@@ -1705,7 +1621,6 @@ fn stable_markdown_layout_context(
     if decoration.block_type != BlockType::Normal
         || !decoration.block_contexts.is_empty()
         || decoration.table_info.is_some()
-        || decoration.block_preview.is_some()
     {
         return None;
     }
@@ -2198,15 +2113,6 @@ pub struct EditorView {
     pub(crate) pending_click_anchor: Option<ClickScrollAnchor>,
     pub(crate) document_mode_scroll_anchor: Option<DocumentModeScrollAnchor>,
     pub(crate) pending_history_transaction: Option<PendingHistoryTransaction>,
-    /// Cache key of the generated preview currently shown in code (edit) mode,
-    /// tracked so the rendered view (zoom/pan) can be reset whenever the cursor
-    /// enters or leaves a preview's source, i.e. on every edit↔render switch.
-    pub(crate) code_mode_preview_key: Option<String>,
-    /// Debounced live re-raster of the chart/formula being edited in code view.
-    /// The in-edit raster is frozen on each keystroke; this rebuilds it once
-    /// typing settles so the render updates live without jittering per keystroke.
-    pub(crate) generated_preview_rerender_task: Option<Task<()>>,
-    pub(crate) generated_preview_rerender_pending: bool,
     pub(crate) last_viewport_height: f32,
     pub(crate) last_viewport_width: f32,
     // Cursor blink state
@@ -2225,22 +2131,9 @@ pub struct EditorView {
     pub(crate) active_image_bounds: Option<gpui::Bounds<Pixels>>,
     pub(crate) image_preview_zoom_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
     pub(crate) image_preview_fit_width_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
-    pub(crate) generated_preview_click_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
-    pub(crate) generated_preview_image_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
-    pub(crate) generated_preview_zoom_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
-    pub(crate) generated_preview_action_areas:
-        Vec<(gpui::Bounds<Pixels>, usize, GeneratedPreviewAction)>,
-    pub(crate) preview_overlay_action_areas: Vec<(gpui::Bounds<Pixels>, GeneratedPreviewAction)>,
+    pub(crate) preview_overlay_action_areas: Vec<(gpui::Bounds<Pixels>, PreviewAction)>,
     pub(crate) hovering_image_preview_line: Option<usize>,
-    pub(crate) hovering_generated_preview_line: Option<usize>,
-    pub(crate) hovering_generated_preview_zoom_line: Option<usize>,
-    pub(crate) hovering_generated_preview_action: Option<(usize, GeneratedPreviewAction)>,
-    pub(crate) hovering_preview_overlay_action: Option<GeneratedPreviewAction>,
-    pub(crate) generated_preview_actions_visible_line: Option<usize>,
-    pub(crate) generated_preview_actions_opacity: f32,
-    pub(crate) generated_preview_actions_opacity_target: f32,
-    pub(crate) generated_preview_actions_opacity_epoch: usize,
-    pub(crate) generated_preview_actions_opacity_task: Option<Task<()>>,
+    pub(crate) hovering_preview_overlay_action: Option<PreviewAction>,
     pub(crate) code_block_hover_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
     pub(crate) code_block_copy_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
     pub(crate) code_block_display_action_areas:
@@ -2272,10 +2165,6 @@ pub struct EditorView {
     pub(crate) table_source: Option<table_source::TableSource>,
     pub(crate) image_cache: HashMap<String, Option<Arc<RenderImage>>>,
     pub(crate) retired_images: Vec<Arc<RenderImage>>,
-    pub(crate) generated_preview_svg_cache: HashMap<String, Arc<str>>,
-    pub(crate) generated_preview_overlay_cache: HashMap<String, (u16, Arc<RenderImage>)>,
-    pub(crate) generated_preview_views: HashMap<String, ImageViewState>,
-    pub(crate) generated_preview_drag_state: Option<GeneratedPreviewDragState>,
     pub(crate) sidebar_root: PathBuf,
     pub(crate) expanded_dirs: HashSet<PathBuf>,
     /// All selected sidebar paths.
@@ -2284,7 +2173,6 @@ pub struct EditorView {
     pub(crate) sidebar_error: Option<sidebar_tree::SidebarFsError>,
     pub(crate) tabs: Vec<OpenTab>,
     pub(crate) tab_layout_cache: HashMap<String, (LineDisplayCache, f32)>,
-    pub(crate) tab_generated_preview_cache: HashMap<String, GeneratedPreviewTabCache>,
     pub(crate) active_tab_id: Option<String>,
     pub(crate) active_tab_index_cache: Cell<Option<usize>>,
     pub(crate) active_file_kind_cache: Option<FileKind>,
@@ -2380,7 +2268,6 @@ pub struct EditorView {
     pub(crate) folded_section_ends: HashMap<usize, usize>,
     pub(crate) folded_image_previews: HashSet<usize>,
     pub(crate) fit_width_image_previews: HashSet<usize>,
-    pub(crate) generated_preview_keys: HashSet<String>,
     pub(crate) gutter_fold_areas: Vec<(gpui::Bounds<Pixels>, usize, bool)>,
     pub(crate) code_block_fold_hover_areas: Vec<gpui::Bounds<Pixels>>,
     pub(crate) line_diff: line_diff::TextLineDiff,
@@ -2959,9 +2846,6 @@ impl EditorView {
             pending_click_anchor: None,
             document_mode_scroll_anchor: None,
             pending_history_transaction: None,
-            code_mode_preview_key: None,
-            generated_preview_rerender_task: None,
-            generated_preview_rerender_pending: false,
             last_viewport_height: 0.0,
             last_viewport_width: init_max_width,
             blink_epoch: 0,
@@ -2978,21 +2862,9 @@ impl EditorView {
             active_image_bounds: None,
             image_preview_zoom_areas: Vec::new(),
             image_preview_fit_width_areas: Vec::new(),
-            generated_preview_click_areas: Vec::new(),
-            generated_preview_image_areas: Vec::new(),
-            generated_preview_zoom_areas: Vec::new(),
-            generated_preview_action_areas: Vec::new(),
             preview_overlay_action_areas: Vec::new(),
             hovering_image_preview_line: None,
-            hovering_generated_preview_line: None,
-            hovering_generated_preview_zoom_line: None,
-            hovering_generated_preview_action: None,
             hovering_preview_overlay_action: None,
-            generated_preview_actions_visible_line: None,
-            generated_preview_actions_opacity: 0.0,
-            generated_preview_actions_opacity_target: 0.0,
-            generated_preview_actions_opacity_epoch: 0,
-            generated_preview_actions_opacity_task: None,
             code_block_hover_areas: Vec::new(),
             code_block_copy_areas: Vec::new(),
             code_block_display_action_areas: Vec::new(),
@@ -3021,10 +2893,6 @@ impl EditorView {
             table_source: None,
             image_cache: HashMap::new(),
             retired_images: Vec::new(),
-            generated_preview_svg_cache: HashMap::new(),
-            generated_preview_overlay_cache: HashMap::new(),
-            generated_preview_views: HashMap::new(),
-            generated_preview_drag_state: None,
             sidebar_root: sidebar_root.clone(),
             expanded_dirs,
             selected_sidebar_paths: HashSet::new(),
@@ -3032,7 +2900,6 @@ impl EditorView {
             sidebar_error,
             tabs: vec![welcome_tab],
             tab_layout_cache: HashMap::new(),
-            tab_generated_preview_cache: HashMap::new(),
             active_tab_id: Some(WELCOME_TAB_ID.to_string()),
             active_tab_index_cache: Cell::new(Some(0)),
             active_file_kind_cache: welcome_file_kind,
@@ -3114,7 +2981,6 @@ impl EditorView {
             folded_section_ends: HashMap::new(),
             folded_image_previews: HashSet::new(),
             fit_width_image_previews: HashSet::new(),
-            generated_preview_keys: HashSet::new(),
             gutter_fold_areas: Vec::new(),
             code_block_fold_hover_areas: Vec::new(),
             line_diff: line_diff::TextLineDiff::default(),
@@ -3612,7 +3478,6 @@ impl EditorView {
         self.refresh_builtin_tab_titles();
         self.refresh_welcome_tab_content(cx);
         shortcut::apply_application_menus(cx, shortcut::app_menus(language), language);
-        self.invalidate_generated_block_preview_render_caches();
         self.finalize_settings_change(cx);
     }
 
@@ -4544,7 +4409,6 @@ impl EditorView {
                 .take()
                 .is_some();
         if changed {
-            self.sync_generated_preview_action_opacity(cx);
             self.sync_code_block_horizontal_scrollbar(cx);
             cx.notify();
         }
@@ -5090,8 +4954,6 @@ impl EditorView {
     ) {
         self.resolve_theme_styles();
         self.clear_all_tab_layout_caches();
-        self.invalidate_generated_block_preview_render_caches();
-        self.rerender_generated_block_previews();
         self.sync_overlay_text_input_styles(cx);
         self.sync_control_style_metrics(cx);
         self.settle_disabled_motion(cx);
@@ -7351,49 +7213,6 @@ impl EditorView {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let stable_preview_layout_candidates = pending_line_display_transfer
-            .as_ref()
-            .filter(|_| file_kind.is_markdown())
-            .map(|transfer| {
-                transfer
-                    .cached_lines
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(old_line, info)| {
-                        if info.is_none()
-                            || (transfer.start_line..transfer.old_end_line_exclusive)
-                                .contains(&old_line)
-                        {
-                            return None;
-                        }
-                        let new_line = shift_line_after_transfer(
-                            old_line,
-                            transfer.start_line,
-                            transfer.old_end_line_exclusive,
-                            transfer.new_end_line_exclusive,
-                        );
-                        if !(transfer.dirty_start_line..transfer.dirty_end_line_exclusive)
-                            .contains(&new_line)
-                        {
-                            return None;
-                        }
-                        let decoration = self.decorations.get(old_line)?;
-                        decoration.block_preview.as_ref()?;
-                        Some((old_line, new_line, decoration.clone()))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let generated_preview_edit_range = pending_line_display_transfer.as_ref().map(|transfer| {
-            transfer.start_line
-                ..transfer
-                    .old_end_line_exclusive
-                    .max(transfer.new_end_line_exclusive)
-        });
-        let generated_preview_was_affected =
-            generated_preview_edit_range.as_ref().is_some_and(|range| {
-                generated_preview_content_in_range(&self.decorations, range.clone())
-            });
         if let Some(transfer) = pending_line_display_transfer.as_ref() {
             self.shift_active_code_block_display_overrides(transfer);
         }
@@ -7609,7 +7428,7 @@ impl EditorView {
         // fence toggles) do not queue a transfer and still fall back to a full
         // re-layout.
         if let Some(mut transfer) = pending_line_display_transfer {
-            let mut retained = stable_layout_candidates
+            let retained = stable_layout_candidates
                 .into_iter()
                 .filter_map(|(old_line, new_line, context)| {
                     if stable_markdown_layout_context(&self.decorations, new_line).as_ref()
@@ -7624,23 +7443,6 @@ impl EditorView {
                         .map(|info| (new_line, info))
                 })
                 .collect::<Vec<_>>();
-            retained.extend(stable_preview_layout_candidates.into_iter().filter_map(
-                |(old_line, new_line, decoration)| {
-                    if !stable_preview_layout_context(
-                        &decoration,
-                        self.decorations.get(new_line)?,
-                        old_line,
-                        new_line,
-                    ) {
-                        return None;
-                    }
-                    transfer
-                        .cached_lines
-                        .get_mut(old_line)?
-                        .take()
-                        .map(|info| (new_line, info))
-                },
-            ));
             let mut layout = transfer.apply(self.buffer.line_count());
             restore_stable_layout_lines(&mut layout, retained);
             self.set_line_display_info(layout);
@@ -7678,15 +7480,6 @@ impl EditorView {
             self.invalidate_line_display_info_for_line(0);
         }
         let finalize_started = Instant::now();
-        let generated_preview_is_affected =
-            generated_preview_edit_range.as_ref().is_none_or(|range| {
-                generated_preview_content_in_range(&self.decorations, range.clone())
-            });
-        if !self.generated_preview_keys.is_empty()
-            && (generated_preview_was_affected || generated_preview_is_affected)
-        {
-            self.refresh_generated_block_previews();
-        }
         self.retain_valid_active_code_block_display_overrides();
         self.layout_dirty = true;
         self.invalidate_info_panel_cache();
@@ -7945,98 +7738,8 @@ impl EditorView {
         cx.notify();
     }
 
-    fn refresh_generated_block_previews(&mut self) -> bool {
-        self.refresh_generated_block_previews_with_mode(false)
-    }
-
-    pub(crate) fn rerender_generated_block_previews(&mut self) {
-        self.preserve_scroll_for_preview_refresh();
-        self.refresh_generated_block_previews_with_mode(true);
-    }
-
-    fn preserve_scroll_for_preview_refresh(&mut self) {
-        // The pointer, not an offset captured before the new preview sizes,
-        // owns the viewport while the scrollbar is being dragged.
-        if self.editor_scrollbar_drag.is_some() {
-            return;
-        }
-        // A heading navigation already remeasures its target on each frame.
-        // Freezing the current offset here would cancel it when a chart becomes visible.
-        if outline::outline_navigation_in_progress(
-            self.outline_navigation_epoch,
-            self.scroll_anim_epoch,
-        ) {
-            return;
-        }
-        if self.document_mode_scroll_anchor_is_current() {
-            return;
-        }
-        self.scroll_anim_epoch = self.scroll_anim_epoch.wrapping_add(1);
-        self.pending_click_anchor = None;
-        self.pending_scroll_to_cursor = false;
-        self.pending_center_cursor_in_view = false;
-        self.pending_center_cursor_in_view_immediately = false;
-        self.center_cursor_confirm_frames = 0;
-        self.pending_preview_reveal = Some(PendingPreviewReveal {
-            scroll_offset: self.scroll_offset,
-        });
-    }
-
-    pub(crate) fn invalidate_generated_block_preview_render_caches(&mut self) {
-        for cache_key in self.generated_preview_keys.clone() {
-            if let Some((_, image)) = self.generated_preview_overlay_cache.remove(&cache_key) {
-                self.retired_images.push(image);
-            }
-            self.generated_preview_svg_cache.remove(&cache_key);
-        }
-        for cache in self.tab_generated_preview_cache.values_mut() {
-            cache.invalidate_render_resources(&mut self.retired_images);
-        }
-        let mut pane_generated_keys = Vec::new();
-        for pane in &mut self.panes {
-            for cache in pane.state.tab_generated_preview_cache.values_mut() {
-                cache.invalidate_render_resources(&mut self.retired_images);
-            }
-            pane_generated_keys.extend(pane.state.generated_preview_keys.iter().cloned());
-            pane.state.pending_click_anchor = None;
-            pane.state.pending_scroll_to_cursor = false;
-            pane.state.pending_center_cursor_in_view = false;
-            pane.state.pending_center_cursor_in_view_immediately = false;
-            pane.state.center_cursor_confirm_frames = 0;
-            pane.state.pending_preview_reveal = Some(PendingPreviewReveal {
-                scroll_offset: pane.state.scroll_offset,
-            });
-        }
-        for cache_key in pane_generated_keys {
-            if let Some((_, image)) = self.generated_preview_overlay_cache.remove(&cache_key) {
-                self.retired_images.push(image);
-            }
-            self.generated_preview_svg_cache.remove(&cache_key);
-        }
-    }
-
-    fn other_pane_generated_preview_keys(
-        panes: &[Pane],
-        focused_pane_id: PaneId,
-    ) -> HashSet<String> {
-        // The focused slot is always a placeholder. During with_pane, the
-        // swapped pane's slot holds the focused pane's live state, not its own.
-        panes
-            .iter()
-            .filter(|pane| pane.id != focused_pane_id)
-            .flat_map(|pane| pane.state.generated_preview_keys.iter().cloned())
-            .collect()
-    }
-
     pub(crate) fn retire_image_cache_entry(&mut self, cache_key: &str) {
         if let Some(Some(image)) = self.image_cache.remove(cache_key) {
-            self.retired_images.push(image);
-        }
-    }
-
-    fn retire_generated_preview_cache_entry(&mut self, cache_key: &str) {
-        self.retire_image_cache_entry(cache_key);
-        if let Some((_, image)) = self.generated_preview_overlay_cache.remove(cache_key) {
             self.retired_images.push(image);
         }
     }
@@ -8045,509 +7748,6 @@ impl EditorView {
         for image in std::mem::take(&mut self.retired_images) {
             cx.drop_image(image, None);
         }
-    }
-
-    fn visible_generated_previews_need_rendering(&self) -> bool {
-        if self.decorations.is_empty() {
-            return false;
-        }
-        let (visible_start, visible_end) = self.generated_preview_priority_line_range();
-        let visible_start = visible_start.min(self.decorations.len().saturating_sub(1));
-        let visible_end = visible_end.min(self.decorations.len().saturating_sub(1));
-        self.decorations[visible_start..=visible_end]
-            .iter()
-            .enumerate()
-            .any(|(relative_line, decoration)| {
-                let block_missing = decoration.block_preview.as_ref().is_some_and(|preview| {
-                    !self.image_cache.contains_key(&preview.cache_key)
-                        || !self
-                            .generated_preview_svg_cache
-                            .contains_key(&preview.cache_key)
-                });
-                let line = visible_start + relative_line;
-                let line_content = self.buffer.line_content(line);
-                let inline_missing = decoration.inline_math_spans.iter().any(|range| {
-                    line_content.get(range.clone()).is_some_and(|source| {
-                        let key = helpers::inline_math_cache_key(source);
-                        !self.image_cache.contains_key(&key)
-                            || !self.generated_preview_svg_cache.contains_key(&key)
-                    })
-                });
-                block_missing || inline_missing
-            })
-    }
-
-    pub(crate) fn ensure_visible_generated_block_previews(&mut self, cx: &mut Context<Self>) {
-        if self.visible_generated_previews_need_rendering() {
-            // Scrolling into an uncached preview must not queue a restoration of
-            // this frame's offset: a later wheel event may already have moved on.
-            // Prepaint compensates any newly measured height above the viewport.
-            if self.refresh_generated_block_previews() {
-                cx.notify();
-            }
-        }
-    }
-
-    /// Debounced live rebuild of the chart/formula being edited in code view: the
-    /// in-edit raster is frozen on each keystroke (see the freeze in
-    /// `refresh_generated_block_previews_with_mode`); this rebuilds it once
-    /// typing settles so the render updates live yet stays steady while typing.
-    /// Each call resets the timer.
-    pub(crate) fn schedule_generated_preview_rerender(&mut self, cx: &mut Context<Self>) {
-        let pane_id = self.current_pane_id();
-        self.generated_preview_rerender_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(350))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.with_pane_if_alive(pane_id, |this| {
-                    this.generated_preview_rerender_task = None;
-                    this.rerender_generated_block_previews();
-                    cx.notify();
-                });
-            });
-        }));
-    }
-
-    fn refresh_generated_block_previews_with_mode(&mut self, force: bool) -> bool {
-        let mut preview_entries = Vec::new();
-        let mut inline_math_entries = Vec::new();
-        for (line, decoration) in self.decorations.iter().enumerate() {
-            for range in &decoration.inline_math_spans {
-                if let Some(source) = self.buffer.line_content(line).get(range.clone())
-                    && !source.trim().is_empty()
-                {
-                    inline_math_entries.push((
-                        line,
-                        helpers::inline_math_cache_key(source),
-                        source.to_string(),
-                    ));
-                }
-            }
-            if let Some(preview) = decoration.block_preview.as_ref()
-                && preview.is_anchor
-                && !preview.source_text.is_empty()
-            {
-                preview_entries.push(preview.clone());
-            }
-        }
-        let next_generated_keys = preview_entries
-            .iter()
-            .map(|preview| preview.cache_key.clone())
-            .chain(inline_math_entries.iter().map(|(_, key, _)| key.clone()))
-            .collect::<HashSet<_>>();
-
-        // Freeze the chart/formula currently being edited in code view. Its cache
-        // key is content-derived, so each keystroke yields a new key with no
-        // cached image and forces an immediate re-raster — which made the render
-        // jitter on every keystroke. Carry the previous raster (and its SVG) onto
-        // the new key so the rebuild loop below skips it; a debounced rebuild
-        // (scheduled from prepaint) refreshes it live once typing settles, and an
-        // immediate rebuild runs when the cursor leaves code view.
-        if !force
-            && let Some(old_key) = self.code_mode_preview_key.clone()
-            && let Some(new_key) = self.focused_code_mode_preview_key()
-            && old_key != new_key
-            && !self.image_cache.contains_key(&new_key)
-        {
-            let frozen_image = match self.image_cache.get(&old_key) {
-                Some(Some(image)) => Some(image.clone()),
-                _ => None,
-            };
-            let frozen_svg = self.generated_preview_svg_cache.get(&old_key).cloned();
-            if let (Some(frozen_image), Some(frozen_svg)) = (frozen_image, frozen_svg) {
-                self.image_cache.insert(new_key.clone(), Some(frozen_image));
-                self.generated_preview_svg_cache.insert(new_key, frozen_svg);
-                self.generated_preview_rerender_pending = true;
-            }
-        }
-
-        let (priority_start, priority_end) = self.generated_preview_priority_line_range();
-        preview_entries.sort_by_key(|preview| {
-            let in_priority_range = generated_preview_intersects_range(
-                preview.start_line,
-                preview.end_line,
-                priority_start,
-                priority_end,
-            );
-            let cursor_distance = preview.start_line.abs_diff(
-                self.cursor_line()
-                    .min(self.buffer.line_count().saturating_sub(1)),
-            );
-            (!in_priority_range, cursor_distance, preview.start_line)
-        });
-
-        let mut rendered_count = 0usize;
-        for preview in preview_entries {
-            if !generated_preview_intersects_range(
-                preview.start_line,
-                preview.end_line,
-                priority_start,
-                priority_end,
-            ) {
-                continue;
-            }
-            let has_cached_image = self.image_cache.contains_key(&preview.cache_key);
-            if !force
-                && has_cached_image
-                && self
-                    .generated_preview_svg_cache
-                    .contains_key(&preview.cache_key)
-            {
-                continue;
-            }
-
-            if rendered_count >= GENERATED_PREVIEW_RENDER_BUDGET {
-                continue;
-            }
-
-            let svg: Arc<str> = (!force)
-                .then(|| {
-                    self.generated_preview_svg_cache
-                        .get(&preview.cache_key)
-                        .cloned()
-                })
-                .flatten()
-                .unwrap_or_else(|| {
-                    Arc::from(helpers::build_generated_block_preview_svg(
-                        preview.kind,
-                        &preview.source_text,
-                        &self.theme,
-                        helpers::GeneratedPreviewFontFamilies {
-                            monospace: self.styles.editor.editor_monospace_font_family,
-                            body_cjk: self.styles.editor.editor_body_cjk_font_family,
-                        },
-                    ))
-                });
-            // The SVG fully determines the rasterized image. On a forced refresh
-            // (theme/font/settings change) only re-rasterize when the SVG actually
-            // changed; settings that do not affect previews (line height, letter
-            // spacing, UI font) leave it identical, so the cached image is reused
-            // instead of rebuilding every chart/formula.
-            let svg_unchanged = self
-                .generated_preview_svg_cache
-                .get(&preview.cache_key)
-                .is_some_and(|cached| cached.as_ref() == svg.as_ref());
-            if force && has_cached_image && svg_unchanged {
-                continue;
-            }
-            self.generated_preview_svg_cache
-                .insert(preview.cache_key.clone(), svg.clone());
-            let image = helpers::load_generated_preview_image_from_svg_for_editor(
-                svg.as_ref(),
-                preview.kind,
-            )
-            .ok()
-            .map(Arc::new);
-            if let Some(Some(previous)) = self.image_cache.insert(preview.cache_key.clone(), image)
-            {
-                self.retired_images.push(previous);
-            }
-            if let Some((_, previous)) = self
-                .generated_preview_overlay_cache
-                .remove(&preview.cache_key)
-            {
-                self.retired_images.push(previous);
-            }
-            rendered_count += 1;
-        }
-
-        inline_math_entries.sort_by_key(|(line, _, _)| line.abs_diff(self.cursor_line()));
-        for (line, cache_key, source_text) in inline_math_entries {
-            if line < priority_start || line > priority_end {
-                continue;
-            }
-            let has_cached_image = self.image_cache.contains_key(&cache_key);
-            if !force
-                && has_cached_image
-                && self.generated_preview_svg_cache.contains_key(&cache_key)
-            {
-                continue;
-            }
-            if rendered_count >= GENERATED_PREVIEW_RENDER_BUDGET {
-                break;
-            }
-            let svg: Arc<str> = (!force)
-                .then(|| self.generated_preview_svg_cache.get(&cache_key).cloned())
-                .flatten()
-                .unwrap_or_else(|| {
-                    Arc::from(helpers::build_generated_block_preview_svg(
-                        markdown::BlockPreviewKind::Math,
-                        &source_text,
-                        &self.theme,
-                        helpers::GeneratedPreviewFontFamilies {
-                            monospace: self.styles.editor.editor_monospace_font_family,
-                            body_cjk: self.styles.editor.editor_body_cjk_font_family,
-                        },
-                    ))
-                });
-            let svg_unchanged = self
-                .generated_preview_svg_cache
-                .get(&cache_key)
-                .is_some_and(|cached| cached.as_ref() == svg.as_ref());
-            if force && has_cached_image && svg_unchanged {
-                continue;
-            }
-            self.generated_preview_svg_cache
-                .insert(cache_key.clone(), svg.clone());
-            let image = helpers::load_generated_preview_image_from_svg_for_editor(
-                svg.as_ref(),
-                markdown::BlockPreviewKind::Math,
-            )
-            .ok()
-            .map(Arc::new);
-            if let Some(Some(previous)) = self.image_cache.insert(cache_key, image) {
-                self.retired_images.push(previous);
-            }
-            rendered_count += 1;
-        }
-
-        // Preserve the zoom/pan of the preview currently being edited in code
-        // view across content changes: the cache key is content-derived, so each
-        // keystroke produces a new key. Carry the old key's view state onto the
-        // new key (before the prune below) so the render keeps the user's zoom
-        // and pan instead of snapping back to the default fit on every edit.
-        if let Some(old_key) = self.code_mode_preview_key.clone()
-            && !next_generated_keys.contains(&old_key)
-            && let Some(new_key) = self.focused_code_mode_preview_key()
-            && next_generated_keys.contains(&new_key)
-        {
-            let view = self
-                .generated_preview_views
-                .get(&old_key)
-                .copied()
-                .unwrap_or_default();
-            self.generated_preview_views.insert(new_key.clone(), view);
-            self.code_mode_preview_key = Some(new_key);
-        }
-
-        self.prune_generated_preview_caches(next_generated_keys);
-        rendered_count > 0
-    }
-
-    fn generated_preview_priority_line_range(&self) -> (usize, usize) {
-        let line_count = self.buffer.line_count();
-        if line_count == 0 {
-            return (0, 0);
-        }
-
-        if self.pending_preview_reveal.is_some()
-            && let (Some(first), Some(last)) = (
-                self.visible_line_geometry.first(),
-                self.visible_line_geometry.last(),
-            )
-        {
-            return (first.0.min(line_count - 1), last.0.min(line_count - 1));
-        }
-
-        let viewport_start = self
-            .line_at_y((self.scroll_offset - self.padding_top()).max(0.0))
-            .min(line_count.saturating_sub(1));
-        let viewport_end = self
-            .line_at_y(self.scroll_offset + self.editor_visible_height() + self.padding_bottom())
-            .min(line_count.saturating_sub(1));
-        (viewport_start, viewport_end)
-    }
-
-    fn prune_generated_preview_caches(&mut self, next_generated_keys: HashSet<String>) {
-        let shared_keys =
-            Self::other_pane_generated_preview_keys(&self.panes, self.focused_pane_id);
-        let previous_generated_keys =
-            std::mem::replace(&mut self.generated_preview_keys, next_generated_keys);
-        for stale_key in previous_generated_keys {
-            if self.generated_preview_keys.contains(&stale_key) || shared_keys.contains(&stale_key)
-            {
-                continue;
-            }
-            self.retire_generated_preview_cache_entry(&stale_key);
-            self.generated_preview_svg_cache.remove(&stale_key);
-        }
-        self.generated_preview_views.retain(|cache_key, _| {
-            self.generated_preview_keys.contains(cache_key) || shared_keys.contains(cache_key)
-        });
-        self.trim_generated_preview_render_caches();
-    }
-
-    fn generated_preview_raster_cache_bytes(&self, cache_key: &str) -> usize {
-        fn decoded_bytes(image: &RenderImage) -> usize {
-            let size = image.size(0);
-            let width = i32::from(size.width).max(0) as usize;
-            let height = i32::from(size.height).max(0) as usize;
-            width * height * 4
-        }
-
-        let mut bytes = 0;
-        if let Some(Some(image)) = self.image_cache.get(cache_key) {
-            bytes += decoded_bytes(image);
-        }
-        if let Some((_, image)) = self.generated_preview_overlay_cache.get(cache_key) {
-            bytes += decoded_bytes(image);
-        }
-        bytes
-    }
-
-    fn trim_generated_preview_render_caches(&mut self) {
-        let shared_keys =
-            Self::other_pane_generated_preview_keys(&self.panes, self.focused_pane_id);
-        let raster_entry_count = self
-            .generated_preview_keys
-            .iter()
-            .filter(|cache_key| {
-                self.image_cache.contains_key(*cache_key)
-                    || self
-                        .generated_preview_overlay_cache
-                        .contains_key(*cache_key)
-                    || self.generated_preview_views.contains_key(*cache_key)
-            })
-            .count();
-        let total_raster_bytes = self
-            .generated_preview_keys
-            .iter()
-            .map(|cache_key| self.generated_preview_raster_cache_bytes(cache_key))
-            .sum::<usize>();
-
-        let (priority_start, priority_end) = self.generated_preview_priority_line_range();
-        let cursor_line = self
-            .cursor_line()
-            .min(self.buffer.line_count().saturating_sub(1));
-        let mut ranked_keys = self
-            .decorations
-            .iter()
-            .filter_map(|decoration| decoration.block_preview.as_ref())
-            .filter(|preview| preview.is_anchor)
-            .filter(|preview| {
-                self.image_cache.contains_key(&preview.cache_key)
-                    || self
-                        .generated_preview_svg_cache
-                        .contains_key(&preview.cache_key)
-                    || self
-                        .generated_preview_overlay_cache
-                        .contains_key(&preview.cache_key)
-                    || self
-                        .generated_preview_views
-                        .contains_key(&preview.cache_key)
-            })
-            .map(|preview| {
-                let in_priority_range =
-                    preview.start_line <= priority_end && preview.end_line >= priority_start;
-                let cursor_distance = preview.start_line.abs_diff(cursor_line);
-                (
-                    !in_priority_range,
-                    cursor_distance,
-                    preview.cache_key.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
-
-        for (line, decoration) in self.decorations.iter().enumerate() {
-            for range in &decoration.inline_math_spans {
-                let Some(source) = self.buffer.line_content(line).get(range.clone()) else {
-                    continue;
-                };
-                let cache_key = helpers::inline_math_cache_key(source);
-                if self.image_cache.contains_key(&cache_key)
-                    || self.generated_preview_svg_cache.contains_key(&cache_key)
-                {
-                    ranked_keys.push((
-                        !(line >= priority_start && line <= priority_end),
-                        line.abs_diff(cursor_line),
-                        cache_key,
-                    ));
-                }
-            }
-        }
-
-        ranked_keys.sort();
-        let mut seen_keys = HashSet::new();
-        ranked_keys.retain(|(_, _, cache_key)| seen_keys.insert(cache_key.clone()));
-        let mut keep_raster_keys = HashSet::new();
-        let mut kept_raster_bytes = 0usize;
-        for (_, _, cache_key) in ranked_keys
-            .iter()
-            .filter(|(_, _, cache_key)| {
-                self.image_cache.contains_key(cache_key)
-                    || self.generated_preview_overlay_cache.contains_key(cache_key)
-                    || self.generated_preview_views.contains_key(cache_key)
-            })
-            .take(GENERATED_PREVIEW_CACHE_RETAIN)
-        {
-            let bytes = self.generated_preview_raster_cache_bytes(cache_key);
-            // Keep the closest preview even when it alone exceeds the budget,
-            // otherwise the one on screen would be dropped every frame.
-            if !keep_raster_keys.is_empty()
-                && kept_raster_bytes + bytes > GENERATED_PREVIEW_CACHE_BYTE_BUDGET
-            {
-                break;
-            }
-            kept_raster_bytes += bytes;
-            keep_raster_keys.insert(cache_key.clone());
-        }
-        if let Some(cache_key) = self.code_mode_preview_key.as_ref() {
-            keep_raster_keys.insert(cache_key.clone());
-        }
-        if let Some(overlay) = self.preview_overlay.as_ref() {
-            keep_raster_keys.insert(overlay.cache_key.clone());
-        }
-
-        if raster_entry_count > GENERATED_PREVIEW_CACHE_RETAIN
-            || total_raster_bytes > GENERATED_PREVIEW_CACHE_BYTE_BUDGET
-        {
-            let stale_keys = self
-                .generated_preview_keys
-                .iter()
-                .filter(|cache_key| {
-                    !keep_raster_keys.contains(*cache_key) && !shared_keys.contains(*cache_key)
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            for cache_key in stale_keys {
-                self.retire_generated_preview_cache_entry(&cache_key);
-            }
-        }
-
-        let svg_entry_count = self
-            .generated_preview_svg_cache
-            .keys()
-            .filter(|cache_key| self.generated_preview_keys.contains(*cache_key))
-            .count();
-        let total_svg_bytes = self
-            .generated_preview_svg_cache
-            .iter()
-            .filter(|(cache_key, _)| self.generated_preview_keys.contains(*cache_key))
-            .map(|(_, svg)| svg.len())
-            .sum::<usize>();
-        if svg_entry_count <= GENERATED_PREVIEW_SVG_CACHE_RETAIN
-            && total_svg_bytes <= GENERATED_PREVIEW_SVG_CACHE_BYTE_BUDGET
-        {
-            return;
-        }
-
-        let mut keep_svg_keys = HashSet::new();
-        let mut kept_svg_bytes = 0usize;
-        for (_, _, cache_key) in ranked_keys
-            .into_iter()
-            .take(GENERATED_PREVIEW_SVG_CACHE_RETAIN)
-        {
-            let bytes = self
-                .generated_preview_svg_cache
-                .get(&cache_key)
-                .map_or(0, |svg| svg.len());
-            if bytes == 0 {
-                continue;
-            }
-            if !keep_svg_keys.is_empty()
-                && kept_svg_bytes + bytes > GENERATED_PREVIEW_SVG_CACHE_BYTE_BUDGET
-            {
-                break;
-            }
-            kept_svg_bytes += bytes;
-            keep_svg_keys.insert(cache_key);
-        }
-        self.generated_preview_svg_cache.retain(|cache_key, _| {
-            !self.generated_preview_keys.contains(cache_key)
-                || shared_keys.contains(cache_key)
-                || keep_svg_keys.contains(cache_key)
-        });
     }
 
     pub(crate) fn active_file_kind(&self) -> Option<&FileKind> {
@@ -8856,132 +8056,6 @@ impl EditorView {
         self.image_drag_state = None;
     }
 
-    pub(crate) fn generated_preview_view(&self, cache_key: &str) -> ImageViewState {
-        self.generated_preview_views
-            .get(cache_key)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    pub(crate) fn generated_preview_view_mut(&mut self, cache_key: &str) -> &mut ImageViewState {
-        self.generated_preview_views
-            .entry(cache_key.to_string())
-            .or_default()
-    }
-
-    pub(crate) fn reset_generated_preview_view(&mut self, cache_key: &str) {
-        self.generated_preview_views
-            .insert(cache_key.to_string(), ImageViewState::default());
-    }
-
-    /// The cache key of the preview whose source currently contains the cursor
-    /// (i.e. the one shown in code/edit mode), or None when the cursor is not
-    /// editing any preview.
-    pub(crate) fn focused_code_mode_preview_key(&self) -> Option<String> {
-        if let Some(range) = self.current_reveal_source_range() {
-            let first = self.buffer.offset_to_line_col(range.start).0;
-            let last = self.buffer.offset_to_line_col(range.end - 1).0;
-            if let Some(preview) = self.decorations.get(first..=last).and_then(|decorations| {
-                decorations
-                    .iter()
-                    .filter_map(|d| d.block_preview.as_ref())
-                    .find(|preview| {
-                        range.start < preview.source_range.end
-                            && preview.source_range.start < range.end
-                    })
-            }) {
-                return Some(preview.cache_key.clone());
-            }
-        }
-        if !self.markdown_syntax_expansion_allowed() {
-            return None;
-        }
-        let cursor_line = self.buffer.offset_to_line_col(self.cursor.offset).0;
-        let preview = self.decorations.get(cursor_line)?.block_preview.as_ref()?;
-        if (preview.start_line..=preview.end_line).contains(&cursor_line)
-            && preview.source_range.start <= self.cursor.offset
-            && self.cursor.offset <= preview.source_range.end
-        {
-            Some(preview.cache_key.clone())
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn zoom_generated_preview_view(&mut self, cache_key: &str, factor: f32) {
-        let view = self.generated_preview_view_mut(cache_key);
-        view.zoom_factor = (view.zoom_factor * factor).clamp(0.25, 6.0);
-        view.pan_x = view.pan_x.clamp(-5000.0, 5000.0);
-        view.pan_y = view.pan_y.clamp(-5000.0, 5000.0);
-    }
-
-    pub(crate) fn sync_generated_preview_action_opacity(&mut self, cx: &mut Context<Self>) {
-        let visible_line = self
-            .hovering_generated_preview_action
-            .map(|(line, _)| line)
-            .or(self.hovering_generated_preview_line)
-            .or(self.hovering_code_block_start);
-        if visible_line.is_some() {
-            self.generated_preview_actions_visible_line = visible_line;
-        }
-        let target = if visible_line.is_some() { 1.0 } else { 0.0 };
-        if !self.animations_enabled() {
-            if self.generated_preview_actions_opacity != target {
-                cx.notify();
-            }
-            self.generated_preview_actions_opacity_epoch =
-                self.generated_preview_actions_opacity_epoch.wrapping_add(1);
-            self.generated_preview_actions_opacity_task = None;
-            self.generated_preview_actions_opacity = target;
-            self.generated_preview_actions_opacity_target = target;
-            self.generated_preview_actions_visible_line = visible_line;
-            return;
-        }
-        if (self.generated_preview_actions_opacity_target - target).abs() <= 0.001 {
-            return;
-        }
-
-        self.generated_preview_actions_opacity_target = target;
-        self.generated_preview_actions_opacity_epoch += 1;
-        let epoch = self.generated_preview_actions_opacity_epoch;
-        let pane_id = self.current_pane_id();
-        self.generated_preview_actions_opacity_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let done = this
-                    .update(cx, |this, cx| {
-                        this.with_pane_if_alive(pane_id, |this| {
-                            if this.generated_preview_actions_opacity_epoch != epoch {
-                                return true;
-                            }
-                            let diff = this.generated_preview_actions_opacity_target
-                                - this.generated_preview_actions_opacity;
-                            if diff.abs() <= 0.01 {
-                                this.generated_preview_actions_opacity =
-                                    this.generated_preview_actions_opacity_target;
-                                if this.generated_preview_actions_opacity <= 0.01 {
-                                    this.generated_preview_actions_visible_line = None;
-                                }
-                                this.generated_preview_actions_opacity_task = None;
-                                cx.notify();
-                                return true;
-                            }
-                            this.generated_preview_actions_opacity += diff * 0.22;
-                            cx.notify();
-                            false
-                        })
-                        .unwrap_or(true)
-                    })
-                    .unwrap_or(true);
-                if done {
-                    return;
-                }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-            }
-        }));
-    }
-
     pub(crate) fn reset_preview_overlay_view(&mut self) {
         if let Some(overlay) = self.preview_overlay_state_mut() {
             overlay.view = ImageViewState::default();
@@ -9040,20 +8114,7 @@ impl EditorView {
 
         let viewport_width = f32::from(bounds.size.width).max(1.0);
         let viewport_height = f32::from(bounds.size.height).max(1.0);
-        let preview_kind = overlay
-            .line_idx
-            .and_then(|line_idx| self.decorations.get(line_idx))
-            .and_then(|decoration| decoration.block_preview.as_ref())
-            .map(|preview| preview.kind);
-        let (intrinsic_width, intrinsic_height) = if let Some(preview_kind) = preview_kind {
-            helpers::intrinsic_generated_preview_size_for_kind(
-                image_width,
-                image_height,
-                preview_kind,
-            )
-        } else {
-            (image_width, image_height)
-        };
+        let (intrinsic_width, intrinsic_height) = (image_width, image_height);
         let chrome = crate::ui::self_drawn::ImagePreviewChrome::new(&self.styles.self_drawn);
         let fit_scale = chrome.fit_scale(
             intrinsic_width,
@@ -12760,8 +11821,7 @@ impl EditorView {
     /// the window would start inside a multi-line code block, and (3) bail on
     /// constructs whose parse depends on out-of-window content (reference
     /// links/footnotes, block math, front matter). Per-line ranges are stored
-    /// line-relative, so only absolute line numbers and the suffix
-    /// `block_preview` byte ranges need shifting (see
+    /// line-relative, so only absolute line numbers need shifting (see
     /// `offset_decoration_positions`).
     fn try_incremental_markdown_decorations(
         &mut self,
@@ -12957,18 +12017,6 @@ impl EditorView {
                     }
                     if table_info.table_end_line > dirty_end_old {
                         dirty_end_old = table_info.table_end_line;
-                        expanded = true;
-                    }
-                }
-
-                if let Some(preview) = decoration.block_preview.as_ref() {
-                    if preview.start_line < dirty_start_old {
-                        dirty_start_old = preview.start_line;
-                        expanded = true;
-                    }
-                    let preview_end = preview.end_line.saturating_add(1);
-                    if preview_end > dirty_end_old {
-                        dirty_end_old = preview_end;
                         expanded = true;
                     }
                 }
@@ -13574,48 +12622,6 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_previews_keep_measured_layout_across_nearby_edits() {
-        for source in ["$$\nx + y\n$$\n\ntext\n"] {
-            let old = markdown::parse_decorations(source);
-            let edited_after = source.replace("text", "text!");
-            let new = markdown::parse_decorations(&edited_after);
-            let preview_line = old
-                .iter()
-                .position(|decoration| {
-                    decoration
-                        .block_preview
-                        .as_ref()
-                        .is_some_and(|p| p.is_anchor)
-                })
-                .unwrap();
-            assert!(super::stable_preview_layout_context(
-                &old[preview_line],
-                &new[preview_line],
-                preview_line,
-                preview_line,
-            ));
-            let shifted = format!("intro\n{source}");
-            let shifted_dec = markdown::parse_decorations(&shifted);
-            assert!(super::stable_preview_layout_context(
-                &old[preview_line],
-                &shifted_dec[preview_line + 1],
-                preview_line,
-                preview_line + 1,
-            ));
-            let changed = source
-                .replace("x + y", "x - y")
-                .replace("graph LR", "graph TD");
-            let changed_dec = markdown::parse_decorations(&changed);
-            assert!(!super::stable_preview_layout_context(
-                &old[preview_line],
-                &changed_dec[preview_line],
-                preview_line,
-                preview_line,
-            ));
-        }
-    }
-
-    #[test]
     fn stable_layout_restore_ignores_candidate_at_new_line_count() {
         let mut layout = vec![None, None];
         super::restore_stable_layout_lines(&mut layout, [(1, "kept"), (2, "stale")]);
@@ -13635,8 +12641,7 @@ mod tests {
     use super::{
         EditorView, LazyMarkdownDecorations, SparseLineGeometry, classify_file_kind_for_bytes,
         compute_incremental_markdown_decorations, edit_may_change_leading_indent,
-        editor_can_start_content_edit, editor_is_read_only, generated_preview_content_in_range,
-        generated_preview_intersects_range, heading_matches_anchor,
+        editor_can_start_content_edit, editor_is_read_only, heading_matches_anchor,
         line_display_transfer_line_bounds, markdown_plain_structural_edit_is_safe,
         markdown_syntax_expansion_allowed, markdown_table_cell_from_paste, markdown_table_from_tsv,
         new_lazy_markdown_decorations, normalize_ordered_list_numbers_in_buffer,
@@ -13646,45 +12651,6 @@ mod tests {
     };
     use crate::buffer::Buffer;
     use crate::markdown::{BlockType, parse_decorations};
-
-    #[test]
-    fn generated_preview_theme_refresh_keeps_tab_views_and_layout_images() {
-        let mut cache = super::GeneratedPreviewTabCache::default();
-        let key = "preview".to_string();
-        let image = std::sync::Arc::new(gpui::RenderImage::new([image::Frame::new(
-            image::RgbaImage::new(8, 4),
-        )]));
-        cache.keys.insert(key.clone());
-        cache.images.insert(key.clone(), Some(image.clone()));
-        cache
-            .svgs
-            .insert(key.clone(), std::sync::Arc::from("old svg"));
-        cache.overlays.insert(key.clone(), (100, image.clone()));
-        cache.views.insert(
-            key.clone(),
-            super::ImageViewState {
-                zoom_factor: 2.5,
-                pan_x: -30.0,
-                pan_y: 44.0,
-            },
-        );
-        cache.code_mode_preview_key = Some(key.clone());
-        let mut retired = Vec::new();
-        cache.invalidate_render_resources(&mut retired);
-        assert!(cache.svgs.is_empty());
-        assert!(cache.overlays.is_empty());
-        assert_eq!(retired.len(), 1);
-        assert!(std::sync::Arc::ptr_eq(
-            cache.images[&key].as_ref().unwrap(),
-            &image
-        ));
-        let view = cache.views[&key];
-        assert_eq!(
-            (view.zoom_factor, view.pan_x, view.pan_y),
-            (2.5, -30.0, 44.0)
-        );
-        assert_eq!(cache.code_mode_preview_key, Some(key));
-    }
 
     #[test]
     fn pasted_text_normalizes_all_newline_conventions() {
@@ -13704,14 +12670,6 @@ mod tests {
         assert!(!ordered_list_near_line(&decorations, 1));
         assert!(ordered_list_near_line(&decorations, 2));
         assert!(ordered_list_near_line(&decorations, 3));
-    }
-
-    #[test]
-    fn generated_preview_refresh_is_limited_to_the_edited_range() {
-        let decorations = parse_decorations("$$\nx + y\n$$\n\nplain text\n");
-
-        assert!(generated_preview_content_in_range(&decorations, 0..3));
-        assert!(!generated_preview_content_in_range(&decorations, 4..5));
     }
 
     #[test]
@@ -13771,13 +12729,11 @@ mod tests {
             if matches!(
                 rendered[line].block_type,
                 BlockType::CodeBlock | BlockType::CodeBlockFence | BlockType::Table
-            ) || rendered[line].block_preview.is_some()
-            {
+            ) {
                 assert_eq!(decoration.block_type, BlockType::Normal);
             }
             assert!(decoration.table_info.is_none());
             assert!(decoration.front_matter.is_none());
-            assert!(decoration.block_preview.is_none());
             assert!(decoration.image_path.is_none());
             let text = buffer.line_content(line);
             let mut active_ranges = vec![1..1];
@@ -13816,11 +12772,6 @@ mod tests {
             rendered
                 .iter()
                 .any(|decoration| decoration.table_info.is_some())
-        );
-        assert!(
-            rendered
-                .iter()
-                .any(|decoration| decoration.block_preview.is_some())
         );
         assert_eq!(buffer.text(), source);
         assert!(
@@ -13931,7 +12882,6 @@ mod tests {
         assert_eq!(presentation[0].inline_spans.as_ptr(), spans);
         assert_eq!(canonical[code_line].block_type, BlockType::CodeBlock);
         assert_eq!(presentation[code_line].block_type, BlockType::Normal);
-        assert!(presentation[code_line].block_preview.is_none());
         assert!(
             parse_lazy_markdown_range(&buffer, &mut canonical, &mut lazy, code_line..code_line + 1)
                 .is_none()
@@ -14047,15 +12997,6 @@ mod tests {
             ["note.md", "guide.MARKDOWN", "page.mdx"].map(PathBuf::from)
         );
         assert_eq!(attachments, ["image.png", "data.pdf"].map(PathBuf::from));
-    }
-
-    #[test]
-    fn generated_previews_render_only_when_they_intersect_the_viewport() {
-        assert!(generated_preview_intersects_range(10, 14, 12, 20));
-        assert!(generated_preview_intersects_range(12, 20, 10, 14));
-        assert!(generated_preview_intersects_range(10, 20, 10, 20));
-        assert!(!generated_preview_intersects_range(1, 9, 10, 20));
-        assert!(!generated_preview_intersects_range(21, 30, 10, 20));
     }
 
     #[test]

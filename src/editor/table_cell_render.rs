@@ -226,8 +226,8 @@ pub(super) fn prepare_cell(
     inner_width: f32,
     font_size: f32,
     tracking: f32,
-    line_height: f32,
-    image_cache: &HashMap<String, Option<Arc<RenderImage>>>,
+    _line_height: f32,
+    _image_cache: &HashMap<String, Option<Arc<RenderImage>>>,
     build: impl Fn(&[Range<usize>]) -> CellDisplay,
 ) -> anyhow::Result<PreparedCell> {
     let inner_width = inner_width.max(1.0);
@@ -262,42 +262,13 @@ pub(super) fn prepare_cell(
         }
         let mut wraps = Vec::with_capacity(lines.len());
         for (index, (line, range)) in lines.iter_mut().zip(&hard_ranges).enumerate() {
-            helpers::keep_inline_math_placeholders_unwrapped(
-                line,
-                decoration,
-                content,
-                &display.2,
-                active_ranges,
-                image_cache,
-                range.start,
-            );
             let prefix = decoration
                 .table_cell_fragments
                 .get(index)
                 .map_or(0, |fragment| {
                     display_prefix_end(fragment, &display.2, range)
                 });
-            let wrap = wrap_fragment(line, prefix, inner_width, |body, prefix| {
-                helpers::keep_inline_math_placeholders_unwrapped(
-                    body,
-                    decoration,
-                    content,
-                    &display.2,
-                    active_ranges,
-                    image_cache,
-                    range.start + prefix,
-                );
-            });
-            helpers::apply_inline_math_row_heights(
-                line,
-                decoration,
-                content,
-                &display.2,
-                active_ranges,
-                image_cache,
-                line_height,
-                range.start,
-            );
+            let wrap = wrap_fragment(line, prefix, inner_width, |_, _| {});
             wraps.push(wrap);
         }
         return Ok(PreparedCell {
@@ -1140,139 +1111,6 @@ mod tests {
                 assert_hanging_geometry(&line, hanging, width, 24.0);
             }
         }
-    }
-
-    #[test]
-    fn hanging_wrap_tall_math_after_break_uses_atomic_width_and_real_row_heights() {
-        use super::RenderImage;
-        use std::collections::HashMap;
-        let source = "1. first words before $x$ after words<br>  - [x] next words before $y$ after words<br>tail";
-        let mut cell = render_cell(source, &[], None);
-        let cache = [("x", 90, 216), ("y", 120, 288)]
-            .into_iter()
-            .map(|(formula, width, height)| {
-                (
-                    helpers::inline_math_cache_key(formula),
-                    Some(Arc::new(RenderImage::new([image::Frame::new(
-                        image::RgbaImage::new(width, height),
-                    )]))),
-                )
-            })
-            .collect::<HashMap<_, _>>();
-        helpers::add_inline_math_display_replacements(&mut cell.decoration, source, &cache, 8.0);
-        let (display, _, b2d, _) = helpers::build_display_text(
-            source,
-            &cell.decoration,
-            &[],
-            false,
-            None,
-            0,
-            3,
-            3,
-            2,
-            0,
-            1.0,
-            1.0,
-            1.0,
-        );
-        let ranges = helpers::hard_line_byte_ranges(&display);
-        let mut hard_top = 0.0;
-        for (index, range) in ranges.iter().enumerate() {
-            let run = TextRun {
-                len: range.len(),
-                font: font("Test Mono"),
-                color: gpui::transparent_black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let mut line = measured_line(
-                &display[range.clone()],
-                &[run],
-                [8.0, 8.0, 16.0],
-                1.0,
-                1.25,
-                false,
-            );
-            helpers::keep_inline_math_placeholders_unwrapped(
-                &mut line,
-                &cell.decoration,
-                source,
-                &b2d,
-                &[],
-                &cache,
-                range.start,
-            );
-            let prefix = super::display_prefix_end(
-                &cell.decoration.table_cell_fragments[index],
-                &b2d,
-                range,
-            );
-            let hanging = super::wrap_fragment(&mut line, prefix, 150.0, |body, prefix| {
-                helpers::keep_inline_math_placeholders_unwrapped(
-                    body,
-                    &cell.decoration,
-                    source,
-                    &b2d,
-                    &[],
-                    &cache,
-                    range.start + prefix,
-                )
-            });
-            helpers::apply_inline_math_row_heights(
-                &mut line,
-                &cell.decoration,
-                source,
-                &b2d,
-                &[],
-                &cache,
-                24.0,
-                range.start,
-            );
-            assert_hanging_geometry(&line, hanging, 150.0, 24.0);
-            for formula in &cell.decoration.inline_math_spans {
-                let Some(mapped) =
-                    helpers::inline_math_display_range(&cell.decoration, formula, &b2d)
-                else {
-                    continue;
-                };
-                if mapped.start < range.start || mapped.end > range.end {
-                    continue;
-                }
-                let start = mapped.start - range.start;
-                let end = mapped.end - range.start;
-                assert!(
-                    !helpers::wrap_boundary_byte_indices(&line, &line.text)
-                        .iter()
-                        .any(|&boundary| start < boundary && boundary < end)
-                );
-                let position = hanging.position(
-                    &line,
-                    &line.text,
-                    start,
-                    24.0,
-                    Some(super::WrapBoundaryAffinityKind::Downstream),
-                );
-                let formula_row = line.row_for_y(position.y, px(24.0));
-                let height = f32::from(line.row_height(formula_row, px(24.0)));
-                let expected_height = if index == 0 { 72.0 } else { 96.0 };
-                assert_eq!(height, expected_height);
-                assert!(hard_top + f32::from(position.y) >= hard_top);
-                let highlight = hanging.selection_bounds(
-                    &line,
-                    &line.text,
-                    start..end,
-                    point(px(0.0), px(hard_top)),
-                    24.0,
-                );
-                assert_eq!(highlight.len(), 1);
-                assert_eq!(highlight[0].origin.x, position.x);
-                assert_eq!(highlight[0].origin.y, px(hard_top) + position.y);
-                assert_eq!(highlight[0].size.height, px(expected_height));
-            }
-            hard_top += f32::from(line.size(px(24.0)).height);
-        }
-        assert!(hard_top > 72.0 + 96.0 + 24.0);
     }
 
     #[test]

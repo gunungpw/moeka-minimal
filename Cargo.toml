@@ -59,7 +59,6 @@ pinyin = "0.10"
 trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 emojis = "0.6"
-mathjax-svg-rs = "0.4"
 resvg = { version = "0.45", default-features = false, features = [
   "text",
   "system-fonts",
@@ -148,15 +147,6 @@ strip = false
 lto = false
 codegen-units = 16
 
-
-# mathjax-svg-rs (via boa_engine) pins icu_normalizer ~2.0.0, conflicting with
-# GPUI 0.3.0's icu_segmenter 2.3 family (icu_collections ~2.3.0 vs ~2.0.0).
-# The vendored boa_engine copy raises only that requirement to ^2.3.0; boa's
-# other ICU4X deps are optional (Intl) and stay off. Remove once
-# mathjax-svg-rs moves to a boa with newer icu4x pins.
-[patch.crates-io]
-boa_engine = { path = "vendor/boa_engine" }
-boa_parser = { path = "vendor/boa_parser" }
 
 # Upstream gpui_platform enables gpui/windows-manifest on Windows, which
 # would embed a second application manifest next to Moeka's own (UTF-8

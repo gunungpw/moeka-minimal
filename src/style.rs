@@ -2037,10 +2037,6 @@ pub struct CodeBlockStyles {
     pub code_block_line_number_padding_left_px: f32,
     pub code_block_wrap_right_padding_px: f32,
     pub code_block_fence_clip_px: f32,
-    pub generated_preview_min_height_px: f32,
-    pub generated_preview_max_height_px: f32,
-    pub generated_preview_padding_x_px: f32,
-    pub generated_preview_padding_y_px: f32,
 }
 
 // ── Quote Block ─────────────────────────────────────────────────────
@@ -3278,10 +3274,6 @@ impl Styles {
                 code_block_line_number_padding_left_px: 23.0,
                 code_block_wrap_right_padding_px: 20.0,
                 code_block_fence_clip_px: 15.0,
-                generated_preview_min_height_px: 50.0,
-                generated_preview_max_height_px: 300.0,
-                generated_preview_padding_x_px: 16.0,
-                generated_preview_padding_y_px: 12.0,
             },
             quote_block: QuoteBlockStyles {
                 quote_block_border_width_px: 4.0,
@@ -4134,20 +4126,10 @@ mod tests {
             theme.border_primary
         );
         assert_eq!(
-            styles
-                .self_drawn
-                .colors
-                .generated_preview_action_border_color,
+            styles.self_drawn.colors.preview_action_border_color,
             crate::theme::with_alpha(theme.border_primary, 0.38)
         );
-        assert!(
-            styles
-                .self_drawn
-                .colors
-                .generated_preview_action_border_color
-                .a
-                < 0.5
-        );
+        assert!(styles.self_drawn.colors.preview_action_border_color.a < 0.5);
     }
 
     #[test]
@@ -4555,13 +4537,13 @@ pub struct SelfDrawnSpec {
     pub code_block_display_action_button_size_px: f32,
     pub code_block_display_action_icon_size_px: f32,
     pub code_block_display_action_gap_px: f32,
-    pub generated_preview_action_padding_px: f32,
-    pub generated_preview_action_inner_padding_x_px: f32,
-    pub generated_preview_action_gap_px: f32,
-    pub generated_preview_action_button_size_px: f32,
-    pub generated_preview_action_icon_size_px: f32,
-    pub generated_preview_action_button_radius_px: f32,
-    pub generated_preview_action_border_width_px: f32,
+    pub preview_action_padding_px: f32,
+    pub preview_action_inner_padding_x_px: f32,
+    pub preview_action_gap_px: f32,
+    pub preview_action_button_size_px: f32,
+    pub preview_action_icon_size_px: f32,
+    pub preview_action_button_radius_px: f32,
+    pub preview_action_border_width_px: f32,
     pub table_border_track_width_px: f32,
     pub table_border_drag_threshold_px: f32,
     pub table_drag_indicator_width_px: f32,
@@ -4615,13 +4597,13 @@ impl Default for SelfDrawnSpec {
             code_block_display_action_button_size_px: 16.0,
             code_block_display_action_icon_size_px: 12.0,
             code_block_display_action_gap_px: 1.0,
-            generated_preview_action_padding_px: 9.0,
-            generated_preview_action_inner_padding_x_px: 3.0,
-            generated_preview_action_gap_px: 3.0,
-            generated_preview_action_button_size_px: 22.0,
-            generated_preview_action_icon_size_px: 11.0,
-            generated_preview_action_button_radius_px: 5.0,
-            generated_preview_action_border_width_px: 1.0,
+            preview_action_padding_px: 9.0,
+            preview_action_inner_padding_x_px: 3.0,
+            preview_action_gap_px: 3.0,
+            preview_action_button_size_px: 22.0,
+            preview_action_icon_size_px: 11.0,
+            preview_action_button_radius_px: 5.0,
+            preview_action_border_width_px: 1.0,
             table_border_track_width_px: 5.0,
             table_border_drag_threshold_px: 4.0,
             table_drag_indicator_width_px: 2.0,

@@ -338,15 +338,6 @@ impl EditorView {
                 .values()
                 .filter(|image| image.is_some())
                 .count(),
-            generated_preview_keys: self.generated_preview_keys.len(),
-            generated_preview_svg_entries: self.generated_preview_svg_cache.len(),
-            generated_preview_svg_bytes: self
-                .generated_preview_svg_cache
-                .values()
-                .map(|svg| svg.len())
-                .sum(),
-            generated_preview_overlay_entries: self.generated_preview_overlay_cache.len(),
-            generated_preview_view_entries: self.generated_preview_views.len(),
             outline_heading_count: self.outline_headings_cache.borrow().len(),
             info_panel_primary_rows,
             info_panel_reference_items,

@@ -32,7 +32,6 @@ pub(crate) type PaneId = usize;
 
 struct TakenTab {
     tab: OpenTab,
-    generated_preview_cache: Option<GeneratedPreviewTabCache>,
 }
 
 // ─── Pane layout tree ───────────────────────────────────────────────────────
@@ -381,9 +380,6 @@ pane_state! {
     (pending_click_anchor, Option<ClickScrollAnchor>, None),
     (document_mode_scroll_anchor, Option<DocumentModeScrollAnchor>, None),
     (pending_history_transaction, Option<PendingHistoryTransaction>, None),
-    (code_mode_preview_key, Option<String>, None),
-    (generated_preview_rerender_task, Option<Task<()>>, None),
-    (generated_preview_rerender_pending, bool, false),
     (last_viewport_height, f32, 0.0),
     (last_viewport_width, f32, 800.0),
     // ── IME ──
@@ -401,21 +397,9 @@ pane_state! {
     (active_image_bounds, Option<Bounds<Pixels>>, None),
     (image_preview_zoom_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
     (image_preview_fit_width_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
-    (generated_preview_click_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
-    (generated_preview_image_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
-    (generated_preview_zoom_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
-    (generated_preview_action_areas, Vec<(gpui::Bounds<Pixels>, usize, GeneratedPreviewAction)>, Vec::new()),
-    (preview_overlay_action_areas, Vec<(gpui::Bounds<Pixels>, GeneratedPreviewAction)>, Vec::new()),
+    (preview_overlay_action_areas, Vec<(gpui::Bounds<Pixels>, PreviewAction)>, Vec::new()),
     (hovering_image_preview_line, Option<usize>, None),
-    (hovering_generated_preview_line, Option<usize>, None),
-    (hovering_generated_preview_zoom_line, Option<usize>, None),
-    (hovering_generated_preview_action, Option<(usize, GeneratedPreviewAction)>, None),
-    (hovering_preview_overlay_action, Option<GeneratedPreviewAction>, None),
-    (generated_preview_actions_visible_line, Option<usize>, None),
-    (generated_preview_actions_opacity, f32, 0.0),
-    (generated_preview_actions_opacity_target, f32, 0.0),
-    (generated_preview_actions_opacity_epoch, usize, 0),
-    (generated_preview_actions_opacity_task, Option<Task<()>>, None),
+    (hovering_preview_overlay_action, Option<PreviewAction>, None),
     (code_block_hover_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
     (code_block_copy_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
     (code_block_display_action_areas, Vec<(gpui::Bounds<Pixels>, usize, CodeBlockDisplayAction)>, Vec::new()),
@@ -440,12 +424,10 @@ pane_state! {
     (code_block_copy_feedback_epoch, usize, 0),
     (table_click_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
     (table_source, Option<super::table_source::TableSource>, None),
-    (generated_preview_drag_state, Option<GeneratedPreviewDragState>, None),
     // ── Tabs owned by this pane ──
     (current_file_path, Option<PathBuf>, None),
     (tabs, Vec<OpenTab>, Vec::new()),
     (preview_open_epoch, usize, 0),
-    (tab_generated_preview_cache, HashMap<String, GeneratedPreviewTabCache>, HashMap::new()),
     (active_tab_id, Option<String>, None),
     (active_tab_index_cache, Cell<Option<usize>>, Cell::new(None)),
     (active_file_kind_cache, Option<FileKind>, None),
@@ -473,7 +455,6 @@ pane_state! {
     (folded_section_ends, HashMap<usize, usize>, HashMap::new()),
     (folded_image_previews, HashSet<usize>, HashSet::new()),
     (fit_width_image_previews, HashSet<usize>, HashSet::new()),
-    (generated_preview_keys, HashSet<String>, HashSet::new()),
     (line_diff, super::line_diff::TextLineDiff, super::line_diff::TextLineDiff::default()),
     (line_diff_comparison, Option<super::line_diff::LineDiffComparison>, None),
     (line_diff_reveal_started, Option<std::time::Instant>, None),
@@ -857,10 +838,8 @@ impl EditorView {
         if was_active {
             self.persist_active_tab_state();
             self.stash_active_tab_layout_cache();
-            self.stash_active_tab_generated_preview_cache();
         }
         let tab = self.tabs.remove(index);
-        let generated_preview_cache = self.tab_generated_preview_cache.remove(tab_id);
         self.active_tab_index_cache.set(None);
         if was_active {
             if self.tabs.is_empty() {
@@ -872,10 +851,7 @@ impl EditorView {
                 self.activate_tab_by_index_without_persist(fallback, cx);
             }
         }
-        Some(TakenTab {
-            tab,
-            generated_preview_cache,
-        })
+        Some(TakenTab { tab })
     }
 
     /// Moves a tab into `target` pane (at `insert_index`, or appended),
@@ -903,10 +879,6 @@ impl EditorView {
         self.with_pane(target, |this| {
             let index = insert_index.unwrap_or(this.tabs.len()).min(this.tabs.len());
             this.tabs.insert(index, taken.tab);
-            if let Some(cache) = taken.generated_preview_cache {
-                this.tab_generated_preview_cache
-                    .insert(tab_id.clone(), cache);
-            }
             this.ensure_settings_tab_first();
             this.active_tab_index_cache.set(None);
         });
@@ -955,28 +927,18 @@ impl EditorView {
         pane.state.code_block_horizontal_scrollbar_thickness_target =
             pane.state.code_block_horizontal_scrollbar_thickness;
         pane.state.tabs.push(taken.tab);
-        if let Some(cache) = taken.generated_preview_cache {
-            pane.state
-                .tab_generated_preview_cache
-                .insert(tab_id.clone(), cache);
-        }
         self.panes.push(pane);
         if !self.pane_layout.split(target, new_id, direction) {
             // Should not happen; restore the tab into the source pane.
-            let mut pane = self.panes.pop().expect("pane was just pushed");
+            let pane = self.panes.pop().expect("pane was just pushed");
             let tab = pane
                 .state
                 .tabs
                 .into_iter()
                 .next()
                 .expect("tab was just pushed");
-            let generated_preview_cache = pane.state.tab_generated_preview_cache.remove(&tab_id);
             self.with_pane(source, |this| {
                 this.tabs.push(tab);
-                if let Some(cache) = generated_preview_cache {
-                    this.tab_generated_preview_cache
-                        .insert(tab_id.clone(), cache);
-                }
                 this.active_tab_index_cache.set(None);
             });
             return;

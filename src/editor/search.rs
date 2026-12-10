@@ -227,11 +227,6 @@ impl EditorView {
             .is_some_and(|range| search_match_lines(&self.buffer, &range).contains(&line))
     }
 
-    pub(super) fn source_reveals_range(&self, source: &Range<usize>) -> bool {
-        self.current_reveal_source_range()
-            .is_some_and(|range| range.start < source.end && source.start < range.end)
-    }
-
     pub(super) fn source_reveals_code_fence_group(&self, line: usize) -> bool {
         self.current_reveal_source_range().is_some_and(|range| {
             search_reveals_code_fence_group(&self.buffer, &self.decorations, &range, line)

@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use gpui::{
     Bounds, Font, FontStyle, FontWeight, Hsla, LineLayout, PaintQuad, Pixels, ShapedGlyph,
@@ -10,13 +9,11 @@ use gpui::{
 };
 
 use image::{Frame, RgbaImage};
-use mathjax_svg_rs::{HorizontalAlign, MathJax, Options as MathJaxOptions};
 use resvg::tiny_skia::{Pixmap, Transform};
 
 use crate::front_matter::FrontMatterValue;
 use crate::markdown::{
-    self, BlockPreview, BlockPreviewKind, BlockType, DisplayReplacement, InlineKind,
-    LineDecoration, TableLineInfo,
+    self, BlockType, DisplayReplacement, InlineKind, LineDecoration, TableLineInfo,
 };
 use crate::theme::Theme;
 
@@ -94,26 +91,6 @@ pub(crate) fn anchored_popup_placement(
         width,
         max_height,
         vertical,
-    }
-}
-
-pub(crate) const GENERATED_PREVIEW_MATH_RASTER_SCALE: f32 = 3.0;
-const GENERATED_PREVIEW_DEFAULT_MONOSPACE_FONT_FAMILY: &str =
-    "ui-monospace, Menlo, Monaco, Consolas, monospace";
-const GENERATED_PREVIEW_DEFAULT_CJK_FONT_FAMILY: &str =
-    "PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, sans-serif";
-const GENERATED_PREVIEW_DEFAULT_EMOJI_FONT_FAMILY: &str =
-    "Apple Color Emoji, Noto Color Emoji, Segoe UI Emoji";
-
-#[derive(Clone, Copy)]
-pub(crate) struct GeneratedPreviewFontFamilies<'a> {
-    pub monospace: &'a str,
-    pub body_cjk: &'a str,
-}
-
-pub(crate) fn generated_preview_raster_scale(kind: BlockPreviewKind) -> f32 {
-    match kind {
-        BlockPreviewKind::Math => GENERATED_PREVIEW_MATH_RASTER_SCALE,
     }
 }
 
@@ -239,17 +216,6 @@ pub(crate) fn inline_range_is_collapsed(
         .map(|syntax_range| syntax_range.trigger_range.clone())
         .min_by_key(|range| (range.end.saturating_sub(range.start), range.start))
         .is_none_or(|trigger_range| !active_ranges_intersect(active_ranges, &trigger_range))
-}
-
-pub(crate) fn block_preview_is_active(
-    preview: &BlockPreview,
-    cursor_line: usize,
-    selection_ranges: &[Range<usize>],
-) -> bool {
-    (preview.start_line..=preview.end_line).contains(&cursor_line)
-        || selection_ranges.iter().any(|range| {
-            range.start < preview.source_range.end && range.end > preview.source_range.start
-        })
 }
 
 pub(super) fn folded_heading_indicator_width(
@@ -451,27 +417,14 @@ pub(crate) fn build_front_matter_fold_display(
     )
 }
 
-// Retain math-preview provenance after removing rich metadata. A canonical fence
-// language is only its first info-string word, so it cannot produce this tag.
-// The leading `latex` also keeps grammar lookup valid for the projected row.
-pub(super) const SOURCE_MATH_HIGHLIGHT_LANGUAGE: &str = "latex (source math)";
-
 /// Source is expanded Markdown, not a code editor. Remove rich block presentation
 /// but retain its syntax language; ordinary Markdown keeps its roles and spans.
 pub(super) fn source_markdown_decoration(decoration: &mut LineDecoration) {
     if matches!(
         decoration.block_type,
         BlockType::CodeBlock | BlockType::CodeBlockFence | BlockType::Table
-    ) || decoration.block_preview.is_some()
-        || decoration.front_matter.is_some()
+    ) || decoration.front_matter.is_some()
     {
-        let preview_language =
-            decoration
-                .block_preview
-                .as_ref()
-                .map(|preview| match preview.kind {
-                    BlockPreviewKind::Math => SOURCE_MATH_HIGHLIGHT_LANGUAGE,
-                });
         let is_table = decoration.front_matter.is_none()
             && decoration.table_info.as_ref().map_or(
                 decoration.block_type == BlockType::Table
@@ -482,8 +435,6 @@ pub(super) fn source_markdown_decoration(decoration: &mut LineDecoration) {
             // Keep ink, not table ownership: native text shaping must see raw
             // pipes/cells without invoking rich layout or hiding separator rows.
             Some("markdown".to_string())
-        } else if let Some(language) = preview_language {
-            Some(language.to_string())
         } else if decoration.table_info.is_none()
             && decoration.front_matter.is_none()
             && matches!(
@@ -516,7 +467,7 @@ pub(super) fn source_markdown_decoration(decoration: &mut LineDecoration) {
 /// math delimiters. This is ink only, on projected source rows, never rich UI.
 fn apply_source_block_marker_colors(
     line: &str,
-    language: &str,
+    _language: &str,
     theme: &Theme,
     colors: &mut [Hsla],
 ) {
@@ -527,17 +478,6 @@ fn apply_source_block_marker_colors(
         if count >= 3 {
             colors[start..start + count].fill(theme.syntax_marker);
             return;
-        }
-    }
-    if language == SOURCE_MATH_HIGHLIGHT_LANGUAGE {
-        for marker in ["$$", "\\[", "\\]"] {
-            if trimmed.starts_with(marker) {
-                colors[start..start + marker.len()].fill(theme.syntax_marker);
-            }
-            if trimmed.ends_with(marker) {
-                let end = start + trimmed.len();
-                colors[end - marker.len()..end].fill(theme.syntax_marker);
-            }
         }
     }
 }
@@ -1278,7 +1218,6 @@ pub(crate) fn table_cell_decoration(
         // Source indentation is a list depth inside a cell, not an indented
         // code block. The paragraph context below restores its inline syntax.
         cell_decoration.block_type = BlockType::Normal;
-        cell_decoration.block_preview = None;
         cell_decoration.code_language = None;
     }
     // Cell breaks are inline HTML, even at the start of a cell. Reuse the
@@ -1295,8 +1234,7 @@ pub(crate) fn table_cell_decoration(
             | BlockType::UnorderedList
             | BlockType::OrderedList
             | BlockType::TaskList(_)
-    ) && cell_decoration.block_preview.is_none()
-        && cell_decoration.footnote_definition_label.is_none()
+    ) && cell_decoration.footnote_definition_label.is_none()
     {
         let shift = |range: &Range<usize>| {
             let start = range.start.checked_sub(2)?;
@@ -2071,50 +2009,6 @@ pub(crate) fn compute_image_preview_size(
     (display_width, image_height * display_width / image_width)
 }
 
-pub(crate) fn intrinsic_generated_preview_size_for_kind(
-    image_width: f32,
-    image_height: f32,
-    kind: BlockPreviewKind,
-) -> (f32, f32) {
-    if image_width <= 0.0 || image_height <= 0.0 {
-        return (0.0, 0.0);
-    }
-
-    let logical_width = image_width / generated_preview_raster_scale(kind);
-    let logical_height = image_height / generated_preview_raster_scale(kind);
-    (logical_width, logical_height)
-}
-
-/// Computes the on-screen size of a generated preview and the background that
-/// hugs it (content size + padding on every side, no letterbox). Returns
-/// `(fitted_w, fitted_h, background_width, background_height)` in the same
-/// (scaled) pixel space. Used by the layout (extra-height), the background, and
-/// the draw paths so they always agree.
-///
-/// Both kinds retain their rendered logical size unless the available width is narrower.
-/// Height and the snug background follow the same fitted aspect ratio.
-pub(crate) fn fit_generated_preview_size(
-    image_width: f32,
-    image_height: f32,
-    kind: BlockPreviewKind,
-    avail_width: f32,
-    min_height: f32,
-    _max_height: f32,
-    pad_x: f32,
-    pad_y: f32,
-) -> (f32, f32, f32, f32) {
-    let (w0, h0) = intrinsic_generated_preview_size_for_kind(image_width, image_height, kind);
-    if w0 <= 0.0 || h0 <= 0.0 {
-        return (0.0, 0.0, (2.0 * pad_x).max(1.0), min_height.max(1.0));
-    }
-    let inner_w = (avail_width - 2.0 * pad_x).max(1.0);
-    let scale = (inner_w / w0).min(1.0).max(0.0);
-    let (fitted_w, fitted_h) = (w0 * scale, h0 * scale);
-    let background_width = (fitted_w + 2.0 * pad_x).min(avail_width).max(1.0);
-    let background_height = (fitted_h + 2.0 * pad_y).max(1.0);
-    (fitted_w, fitted_h, background_width, background_height)
-}
-
 pub(crate) fn image_syntax_range(line_content: &str) -> Option<Range<usize>> {
     let start = line_content.find("![")?;
     let suffix = &line_content[start..];
@@ -2467,25 +2361,20 @@ fn task_prefix_is_folded(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, ops::Range, sync::Arc};
+    use std::ops::Range;
 
-    use gpui::{
-        Bounds, FontId, FontStyle, FontWeight, GlyphId, LineLayout, RenderImage, ShapedGlyph,
-        ShapedRun, TextRun, WrapBoundary, WrappedLineLayout, font, point, px, size,
-    };
+    use gpui::{Bounds, FontStyle, FontWeight, TextRun, font, point, px, size};
 
     use crate::buffer::Buffer;
     use crate::markdown::{self, LineDecoration};
     use crate::theme::{EditorThemeMode, Theme, ThemeKind, apply_editor_theme_mode};
 
     use super::{
-        AnchoredPopupVertical, GeneratedPreviewFontFamilies, anchored_popup_placement,
-        apply_search_match_text_styles, build_display_text, build_generated_block_preview_svg,
-        build_table_display_text, build_text_runs_for_display, compute_display_prefix_bytes,
-        compute_image_preview_size, compute_table_layout, display_width,
-        fit_generated_preview_size, load_generated_preview_image_from_svg_for_editor,
-        prefix_is_folded, table_cell_content_offset, table_cell_decoration, task_prefix_is_folded,
-        wrap_segment_byte_ranges,
+        AnchoredPopupVertical, anchored_popup_placement, apply_search_match_text_styles,
+        build_display_text, build_table_display_text, build_text_runs_for_display,
+        compute_display_prefix_bytes, compute_image_preview_size, compute_table_layout,
+        display_width, prefix_is_folded, table_cell_content_offset, table_cell_decoration,
+        task_prefix_is_folded, wrap_segment_byte_ranges,
     };
 
     #[test]
@@ -2658,26 +2547,19 @@ mod tests {
         #[test]
         fn search_source_reveal_ordinary_link_math_cjk_navigation_and_dismiss() {
             let source = "前 [名称](https://host/秘密) 中 $x+y$ 后";
-            let mut decoration = markdown::parse_decorations(source).remove(0);
-            let cache = inline_math_image_cache(&[("x+y", 183, 120)]);
-            assert!(helpers::add_inline_math_display_replacements(
-                &mut decoration,
-                source,
-                &cache,
-                6.0
-            ));
+            let decoration = markdown::parse_decorations(source).remove(0);
             let target = source.find("秘密").unwrap();
             let math = source.find("x+y").unwrap();
             let folded = display(source, &decoration, &[], false);
             assert!(!folded.0.contains("https://"));
-            assert!(!folded.0.contains("x+y"));
+            assert!(folded.0.contains("x+y"));
             for keyword in [target..target + "秘密".len(), math..math + 3] {
                 let mut mapped =
                     display(source, &decoration, std::slice::from_ref(&keyword), false);
                 assert_keyword_mapping_and_highlight(source, &mut mapped, 100, keyword.clone());
                 if keyword.start == target {
                     assert!(mapped.0.contains("[名称](https://host/秘密)"));
-                    assert!(!mapped.0.contains("x+y"));
+                    assert!(mapped.0.contains("x+y"));
                 } else {
                     assert!(mapped.0.contains("$x+y$"));
                     assert!(!mapped.0.contains("https://"));
@@ -2705,9 +2587,7 @@ mod tests {
                 buffer.line_content(2),
                 0,
             );
-            let mut decoration = table_cell_decoration(row, &source, &cell_range);
-            let cache = inline_math_image_cache(&[("x+y", 183, 120)]);
-            helpers::add_inline_math_display_replacements(&mut decoration, &source, &cache, 6.0);
+            let decoration = table_cell_decoration(row, &source, &cell_range);
             let base = buffer.line_start(2) + cell_range.start;
             let target = source.find("秘密").unwrap();
             let math = source.find("x+y").unwrap();
@@ -2737,7 +2617,7 @@ mod tests {
                                 keyword.clone(),
                             );
                             assert_eq!(mapped.0.contains("https://"), keyword.start == target);
-                            assert_eq!(mapped.0.contains("x+y"), keyword.start == math);
+                            assert!(mapped.0.contains("x+y"));
                         }
                     }
                 }
@@ -2752,7 +2632,7 @@ mod tests {
             assert!(active.is_empty());
             let mapped = display(&source, &decoration, &active, true);
             assert!(!mapped.0.contains("https://"));
-            assert!(!mapped.0.contains("x+y"));
+            assert!(mapped.0.contains("x+y"));
         }
 
         #[test]
@@ -2877,373 +2757,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    fn inline_math_image_cache(
-        entries: &[(&str, u32, u32)],
-    ) -> std::collections::HashMap<String, Option<std::sync::Arc<gpui::RenderImage>>> {
-        entries
-            .iter()
-            .map(|&(source, width, height)| {
-                (
-                    super::inline_math_cache_key(source),
-                    Some(std::sync::Arc::new(gpui::RenderImage::new([
-                        image::Frame::new(image::RgbaImage::new(width, height)),
-                    ]))),
-                )
-            })
-            .collect()
-    }
-
-    fn inline_math_test_wrapped_line(
-        display: &str,
-        boundaries: &[usize],
-    ) -> crate::wrapped_line::WrappedLine {
-        // GlyphId is a repr(C) u32 without a public constructor; these glyphs are never painted.
-        let glyph_id = unsafe { std::mem::zeroed::<GlyphId>() };
-        let glyphs = display
-            .char_indices()
-            .enumerate()
-            .map(|(column, (index, _))| ShapedGlyph {
-                id: glyph_id,
-                position: point(px(column as f32 * 6.0), px(0.0)),
-                index,
-                is_emoji: false,
-            })
-            .collect::<Vec<_>>();
-        let wrap_boundaries = boundaries
-            .iter()
-            .map(|index| WrapBoundary {
-                run_ix: 0,
-                glyph_ix: glyphs
-                    .iter()
-                    .position(|glyph| glyph.index == *index)
-                    .unwrap(),
-            })
-            .collect();
-        let mut wrapped = crate::wrapped_line::WrappedLine::default();
-        wrapped.text = display.to_string().into();
-        wrapped.replace_layout(Arc::new(WrappedLineLayout {
-            unwrapped_layout: Arc::new(LineLayout {
-                font_size: px(16.0),
-                width: px(glyphs.len() as f32 * 6.0),
-                ascent: px(16.0),
-                descent: px(4.0),
-                runs: vec![ShapedRun {
-                    font_id: FontId(0),
-                    glyphs: gpui::ShapedGlyphs::from_vec(glyphs),
-                }],
-                len: display.len(),
-            }),
-            wrap_boundaries,
-            wrap_width: None,
-        }));
-        wrapped
-    }
-
-    fn inline_math_test_display(
-        source: &str,
-        active_ranges: &[Range<usize>],
-        cache: &HashMap<String, Option<Arc<RenderImage>>>,
-        boundaries: &[usize],
-    ) -> (
-        markdown::LineDecoration,
-        Vec<usize>,
-        crate::wrapped_line::WrappedLine,
-    ) {
-        let mut decoration = markdown::parse_decorations(source).remove(0);
-        super::add_inline_math_display_replacements(&mut decoration, source, cache, 6.0);
-        let (display, _, buffer_to_display, _) = build_display_text(
-            source,
-            &decoration,
-            active_ranges,
-            false,
-            None,
-            3,
-            3,
-            2,
-            0,
-            0,
-            1.0,
-            1.0,
-            1.0,
-        );
-        let wrapped = inline_math_test_wrapped_line(&display, boundaries);
-        (decoration, buffer_to_display, wrapped)
-    }
-
-    #[test]
-    fn inline_math_placeholder_reserves_intrinsic_width_without_upscaling() {
-        let source = "energy $E=mc^2$";
-        let mut decoration = markdown::parse_decorations(source).remove(0);
-        let cache = inline_math_image_cache(&[("E=mc^2", 183, 120)]);
-        assert!(super::add_inline_math_display_replacements(
-            &mut decoration,
-            source,
-            &cache,
-            6.0
-        ));
-        let replacement = decoration.display_replacements.last().unwrap();
-        // 183 raster pixels / 3 = 61 logical pixels: round 61 / 6 up, not down.
-        assert_eq!(replacement.display_text, "\u{a0}".repeat(11));
-        assert_eq!(replacement.trigger_range, 7..15);
-        let (decoration, buffer_to_display, mut wrapped) =
-            inline_math_test_display(source, &[], &cache, &[]);
-        super::apply_inline_math_row_heights(
-            &mut wrapped,
-            &decoration,
-            source,
-            &buffer_to_display,
-            &[],
-            &cache,
-            24.0,
-            0,
-        );
-        assert_eq!(wrapped.row_heights(), vec![px(40.0)]);
-    }
-
-    #[test]
-    fn inline_math_placeholder_advance_matches_image_without_horizontal_padding() {
-        // Eleven NBSPs occupy 66px before letter spacing, while the formula is 61px.
-        let range = 4..26;
-        for shaped_width in [44.0, 61.0, 66.0, 88.0] {
-            let spans = [(&range, px(20.0), 61.0, 61.0 - shaped_width)];
-            assert_eq!(
-                super::inline_math_placeholder_glyph_x(2, px(14.0), &spans),
-                px(14.0)
-            );
-            assert_eq!(
-                super::inline_math_placeholder_glyph_x(4, px(20.0), &spans),
-                px(20.0)
-            );
-            assert_eq!(
-                super::inline_math_placeholder_glyph_x(26, px(20.0 + shaped_width), &spans),
-                px(81.0)
-            );
-            // A real space after the formula keeps its own width.
-            assert_eq!(
-                super::inline_math_placeholder_glyph_x(28, px(26.0 + shaped_width), &spans),
-                px(87.0)
-            );
-        }
-    }
-
-    #[test]
-    fn adjacent_inline_math_placeholders_do_not_accumulate_rounding_gaps() {
-        let first = 0..22;
-        let second = 22..30;
-        let spans = [
-            (&first, px(10.0), 61.0, -5.0),
-            (&second, px(76.0), 20.0, -4.0),
-        ];
-        assert_eq!(
-            super::inline_math_placeholder_glyph_x(22, px(76.0), &spans),
-            px(71.0)
-        );
-        assert_eq!(
-            super::inline_math_placeholder_glyph_x(30, px(100.0), &spans),
-            px(91.0)
-        );
-    }
-
-    #[test]
-    fn inline_math_display_range_includes_all_placeholder_characters() {
-        let source = "before $x$ after";
-        let mut decoration = markdown::parse_decorations(source).remove(0);
-        let cache = inline_math_image_cache(&[("x", 183, 120)]);
-        super::add_inline_math_display_replacements(&mut decoration, source, &cache, 6.0);
-        let (display, _, buffer_to_display, _) = build_display_text(
-            source,
-            &decoration,
-            &[],
-            false,
-            None,
-            3,
-            3,
-            2,
-            0,
-            0,
-            1.0,
-            1.0,
-            1.0,
-        );
-        let range = super::inline_math_display_range(
-            &decoration,
-            &decoration.inline_math_spans[0],
-            &buffer_to_display,
-        )
-        .unwrap();
-        assert_eq!(range, 7..29);
-        assert_eq!(&display[range], "\u{a0}".repeat(11));
-        assert!(super::buffer_to_display_offset(&buffer_to_display, 8) > 7);
-    }
-
-    #[test]
-    fn inline_math_row_height_fits_only_the_tallest_collapsed_formula() {
-        let source = "$x$ and $y$ and $z$";
-        let cache = inline_math_image_cache(&[("x", 30, 30), ("y", 60, 180), ("z", 60, 120)]);
-        for (active_ranges, base_height, expected_height) in [
-            (vec![], 24.0, 60.0),
-            (vec![9..9], 24.0, 40.0),
-            (vec![0..source.len()], 24.0, 24.0),
-            (vec![], 80.0, 80.0),
-        ] {
-            let (decoration, buffer_to_display, mut wrapped) =
-                inline_math_test_display(source, &active_ranges, &cache, &[]);
-            super::apply_inline_math_row_heights(
-                &mut wrapped,
-                &decoration,
-                source,
-                &buffer_to_display,
-                &active_ranges,
-                &cache,
-                base_height,
-                0,
-            );
-            assert_eq!(wrapped.row_height(0, px(base_height)), px(expected_height));
-            assert_eq!(wrapped.size(px(base_height)).height, px(expected_height));
-            if expected_height == base_height {
-                assert!(wrapped.row_heights().is_empty());
-            }
-        }
-    }
-
-    #[test]
-    fn inline_math_row_heights_expand_only_the_formula_row_at_wrap_boundaries() {
-        let cache = inline_math_image_cache(&[("y", 60, 180)]);
-        for (source, boundaries, expected) in [
-            ("text $y$ after", [5, 14], [24.0, 60.0, 24.0]),
-            ("$y$ text after", [9, 14], [60.0, 24.0, 24.0]),
-        ] {
-            let (decoration, buffer_to_display, mut wrapped) =
-                inline_math_test_display(source, &[], &cache, &boundaries);
-            super::apply_inline_math_row_heights(
-                &mut wrapped,
-                &decoration,
-                source,
-                &buffer_to_display,
-                &[],
-                &cache,
-                24.0,
-                0,
-            );
-            assert_eq!(wrapped.row_heights(), expected.map(px).to_vec());
-            assert_eq!(wrapped.size(px(24.0)).height, px(108.0));
-            assert_eq!(wrapped.row_top(2, px(24.0)), px(84.0));
-        }
-    }
-
-    #[test]
-    fn inline_math_row_heights_clear_when_formulas_expand() {
-        let source = "text $y$ after";
-        let cache = inline_math_image_cache(&[("y", 60, 180)]);
-        let (decoration, buffer_to_display, mut wrapped) =
-            inline_math_test_display(source, &[], &cache, &[5, 14]);
-        wrapped.set_row_heights(vec![px(24.0), px(60.0), px(24.0)]);
-        super::apply_inline_math_row_heights(
-            &mut wrapped,
-            &decoration,
-            source,
-            &buffer_to_display,
-            &[7..7],
-            &cache,
-            24.0,
-            0,
-        );
-        assert!(wrapped.row_heights().is_empty());
-        assert_eq!(wrapped.size(px(24.0)).height, px(72.0));
-    }
-
-    #[test]
-    fn inline_math_row_heights_use_local_display_offsets() {
-        let source = "before $x$ and $y$ after";
-        let cache = inline_math_image_cache(&[("x", 30, 120), ("y", 60, 180)]);
-        let (decoration, buffer_to_display, wrapped) =
-            inline_math_test_display(source, &[], &cache, &[]);
-        let range = super::inline_math_display_range(
-            &decoration,
-            &decoration.inline_math_spans[1],
-            &buffer_to_display,
-        )
-        .unwrap();
-        let mut segment = inline_math_test_wrapped_line(&wrapped.text[range.start..], &[]);
-        super::apply_inline_math_row_heights(
-            &mut segment,
-            &decoration,
-            source,
-            &buffer_to_display,
-            &[],
-            &cache,
-            24.0,
-            range.start,
-        );
-        assert_eq!(segment.row_heights(), vec![px(60.0)]);
-        // Include "and " before the formula so global byte offsets would assign it to the wrong row.
-        let display_offset = range.start - 4;
-        let formula_end = range.end - display_offset;
-        let mut segment =
-            inline_math_test_wrapped_line(&wrapped.text[display_offset..], &[4, formula_end + 1]);
-        super::apply_inline_math_row_heights(
-            &mut segment,
-            &decoration,
-            source,
-            &buffer_to_display,
-            &[],
-            &cache,
-            24.0,
-            display_offset,
-        );
-        assert_eq!(segment.row_heights(), vec![px(24.0), px(60.0), px(24.0)]);
-        assert_eq!(segment.row_top(1, px(24.0)), px(24.0));
-        assert_eq!(segment.row_top(2, px(24.0)), px(84.0));
-        let mut segment = inline_math_test_wrapped_line(&wrapped.text[..range.start], &[]);
-        super::apply_inline_math_row_heights(
-            &mut segment,
-            &decoration,
-            source,
-            &buffer_to_display,
-            &[],
-            &cache,
-            24.0,
-            0,
-        );
-        assert_eq!(segment.row_heights(), vec![px(40.0)]);
-    }
-
-    #[test]
-    fn inline_math_uncached_images_keep_source_geometry() {
-        let source = "$x$";
-        let mut decoration = markdown::parse_decorations(source).remove(0);
-        let cache = std::collections::HashMap::new();
-        assert!(!super::add_inline_math_display_replacements(
-            &mut decoration,
-            source,
-            &cache,
-            6.0
-        ));
-        assert!(decoration.display_replacements.is_empty());
-        let (mut decoration, buffer_to_display, mut wrapped) =
-            inline_math_test_display(source, &[], &cache, &[]);
-        wrapped.set_row_heights(vec![px(60.0)]);
-        super::apply_inline_math_row_heights(
-            &mut wrapped,
-            &decoration,
-            source,
-            &buffer_to_display,
-            &[],
-            &cache,
-            24.0,
-            0,
-        );
-        assert!(wrapped.row_heights().is_empty());
-        assert_eq!(wrapped.size(px(24.0)).height, px(24.0));
-        let cache = inline_math_image_cache(&[("x", 30, 120)]);
-        assert!(!super::add_inline_math_display_replacements(
-            &mut decoration,
-            source,
-            &cache,
-            0.0
-        ));
     }
 
     #[test]
@@ -3562,96 +3075,6 @@ mod tests {
     }
 
     #[test]
-    fn table_layout_intrinsic_cached_math_matches_exact_rendered_advance() {
-        let cache = inline_math_image_cache(&[("x", 183, 120), ("y", 60, 120)]);
-        for (content, formula_line, has_space) in [
-            ("$x$$y$<br>z", 0, false),
-            ("z<br>$x$$y$<br>z", 1, false),
-            ("z<br>$x$ $y$  \t<br>z", 1, true),
-        ] {
-            let mut decoration =
-                table_cell_decoration(&LineDecoration::default(), content, &(0..content.len()));
-            assert_eq!(decoration.inline_math_spans.len(), 2);
-            assert!(super::add_inline_math_display_replacements(
-                &mut decoration,
-                content,
-                &cache,
-                6.0,
-            ));
-            let (display, _, b2d, _) = table_cell_inline_display_and_runs(content, &decoration);
-            let ranges = super::hard_line_byte_ranges(&display);
-            let formula_ranges = decoration
-                .inline_math_spans
-                .iter()
-                .map(|source_range| {
-                    super::inline_math_display_range(&decoration, source_range, &b2d).unwrap()
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                display[ranges[formula_line].clone()]
-                    .chars()
-                    .filter(|&ch| ch == '\u{a0}')
-                    .count(),
-                15,
-            );
-            for tracking in [0.5, 2.0] {
-                let gap = if has_space { 6.0 + tracking } else { 0.0 };
-                let expected = 61.0 + gap + 20.0;
-                let mut longest = 0.0_f32;
-                for (index, (range, fragment)) in ranges
-                    .iter()
-                    .zip(&decoration.table_cell_fragments)
-                    .enumerate()
-                {
-                    let mut line = inline_math_test_wrapped_line(&display[range.clone()], &[]);
-                    super::apply_letter_spacing(&mut line, tracking);
-                    super::keep_inline_math_placeholders_unwrapped(
-                        &mut line,
-                        &decoration,
-                        content,
-                        &b2d,
-                        &[],
-                        &cache,
-                        range.start,
-                    );
-                    let end = super::super::table_cell_render::intrinsic_line_end(
-                        content, fragment, &b2d, range,
-                    );
-                    let measured = f32::from(line.unwrapped_layout.x_for_index(end));
-                    longest = longest.max(measured);
-                    if index != formula_line {
-                        continue;
-                    }
-                    assert_eq!(end, formula_ranges[1].end - range.start);
-                    for (formula, width) in formula_ranges.iter().zip([61.0, 20.0]) {
-                        let left = line
-                            .unwrapped_layout
-                            .x_for_index(formula.start - range.start);
-                        let right = line.unwrapped_layout.x_for_index(formula.end - range.start);
-                        assert!((f32::from(right - left) - width).abs() <= 0.001);
-                    }
-                    let first_end = line
-                        .unwrapped_layout
-                        .x_for_index(formula_ranges[0].end - range.start);
-                    let second_start = line
-                        .unwrapped_layout
-                        .x_for_index(formula_ranges[1].start - range.start);
-                    assert!((f32::from(second_start - first_end) - gap).abs() <= 0.001);
-                    assert!(
-                        (measured - expected).abs() <= 0.001,
-                        "{content:?}, tracking {tracking}: expected {expected}, got {measured}",
-                    );
-                }
-                assert!((longest - expected).abs() <= 0.001);
-                let widths =
-                    super::super::table_column_widths::allocate(&[longest, 400.0], 268.0, 6.0);
-                assert!((widths[0] - expected).abs() <= 0.001);
-                assert!((widths[1] - (268.0 - expected)).abs() <= 0.001);
-            }
-        }
-    }
-
-    #[test]
     fn table_layout_fallback_view_width_and_scale_preserve_content_budget() {
         let paragraph = "a long paragraph with many words ".repeat(20);
         let text = format!("| A | B |\n| --- | --- |\n| Go | {paragraph} |");
@@ -3929,13 +3352,6 @@ mod tests {
 
         assert_eq!(placement.left, 300.0);
         assert_eq!(placement.width, 180.0);
-    }
-
-    fn generated_preview_fonts() -> GeneratedPreviewFontFamilies<'static> {
-        GeneratedPreviewFontFamilies {
-            monospace: "Menlo",
-            body_cjk: "PingFang SC",
-        }
     }
 
     fn folded_display_and_runs(line: &str, theme: &Theme) -> (String, Vec<TextRun>) {
@@ -4499,142 +3915,6 @@ mod tests {
     }
 
     #[test]
-    fn generated_math_block_preview_renders_svg() {
-        let theme = Theme::one_dark();
-        let svg = build_generated_block_preview_svg(
-            markdown::BlockPreviewKind::Math,
-            r"\int_0^1 x^2 \, dx = \frac{1}{3}",
-            &theme,
-            generated_preview_fonts(),
-        );
-        let text_color = crate::theme::hsla_to_hex_rgba(theme.text_bright).to_lowercase();
-
-        assert!(svg.contains("<svg"));
-        assert!(!svg.contains("data-moeka-preview-error"));
-        assert!(svg.to_lowercase().contains(&text_color));
-    }
-
-    #[test]
-    fn inline_math_placeholder_expands_when_cursor_touches_formula() {
-        let source = "$E=mc^2$";
-        let mut decoration = markdown::parse_decorations(source).remove(0);
-        decoration
-            .display_replacements
-            .push(markdown::DisplayReplacement {
-                source_range: 1..7,
-                display_text: "[math]".to_string(),
-                trigger_range: 0..8,
-            });
-
-        let display = |active_ranges: &[Range<usize>]| {
-            build_display_text(
-                source,
-                &decoration,
-                active_ranges,
-                false,
-                None,
-                0,
-                0,
-                0,
-                0,
-                0,
-                1.0,
-                1.0,
-                1.0,
-            )
-            .0
-        };
-
-        assert_eq!(display(&[]), "[math]");
-        for cursor in [0, 3, 7] {
-            assert_eq!(display(&[cursor..cursor]), source);
-        }
-        assert_eq!(display(&[8..8]), "[math]");
-    }
-
-    #[test]
-    fn folded_inline_math_has_no_inline_code_background() {
-        let theme = Theme::one_dark();
-        let (_, runs) = folded_display_and_runs("energy $E=mc^2$", &theme);
-
-        assert!(runs.iter().all(|run| run.background_color.is_none()));
-    }
-
-    #[test]
-    fn generated_complex_math_block_preview_renders_svg() {
-        let theme = Theme::one_dark();
-        let svg = build_generated_block_preview_svg(
-            markdown::BlockPreviewKind::Math,
-            r"\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left(
-\frac{1}{m}\sum_{i=1}^{m} \ell\bigl(f_{\theta}(x_i), y_i\bigr)
-+ \lambda \lVert \theta \rVert_2^2
-\right)",
-            &theme,
-            generated_preview_fonts(),
-        );
-
-        assert!(svg.contains("<svg"));
-        assert!(!svg.contains("data-moeka-preview-error"));
-    }
-
-    #[test]
-    fn generated_inference_rule_math_preview_renders_svg() {
-        let theme = Theme::one_dark();
-        let svg = build_generated_block_preview_svg(
-            markdown::BlockPreviewKind::Math,
-            r"\frac{t_1\in T}{\texttt{succ }t_1\in T}",
-            &theme,
-            generated_preview_fonts(),
-        );
-
-        assert!(svg.contains("<svg"));
-        assert!(!svg.contains("data-moeka-preview-error"), "{svg}");
-    }
-
-    #[test]
-    fn generated_math_preview_supports_basic_text_macro() {
-        let theme = Theme::one_dark();
-        let svg = build_generated_block_preview_svg(
-            markdown::BlockPreviewKind::Math,
-            r"x \in T \text{ when } x > 0",
-            &theme,
-            generated_preview_fonts(),
-        );
-
-        assert!(svg.contains("<svg"));
-        assert!(!svg.contains("data-moeka-preview-error"), "{svg}");
-    }
-
-    #[test]
-    fn generated_math_block_preview_is_one_and_a_half_times_the_previous_size() {
-        let svg = super::render_math_block_preview_svg("E=mc^2", &Theme::one_dark()).unwrap();
-        let old_svg = super::render_mathjax_preview_svg(
-            "E=mc^2",
-            &super::MathJaxOptions {
-                font_size: 36.0,
-                horizontal_align: super::HorizontalAlign::Center,
-            },
-        )
-        .unwrap();
-        let options = usvg::Options::default();
-        let size = usvg::Tree::from_str(&svg, &options).unwrap().size();
-        let old_size = usvg::Tree::from_str(&old_svg, &options).unwrap().size();
-        assert!(
-            (size.width() / old_size.width() - 1.5).abs() < 0.05,
-            "widths: {} vs {}",
-            size.width(),
-            old_size.width()
-        );
-        assert!(
-            (size.height() / old_size.height() - 1.5).abs() < 0.05,
-            "heights: {} vs {}",
-            size.height(),
-            old_size.height()
-        );
-    }
-
-    #[test]
     fn heading_focus_survives_drag_suppression_for_carets_and_crossline_selections() {
         let source = "## Selected heading";
         let decorations = crate::markdown::parse_decorations(source);
@@ -4694,57 +3974,6 @@ mod tests {
             1.0,
         );
         assert_eq!(display, source);
-    }
-
-    #[test]
-    fn math_preview_height_follows_intrinsic_aspect_ratio() {
-        let (width, height, _, background_height) = fit_generated_preview_size(
-            300.0,
-            1200.0,
-            markdown::BlockPreviewKind::Math,
-            300.0,
-            50.0,
-            300.0,
-            0.0,
-            8.0,
-        );
-        assert_eq!(height / width, 4.0);
-        assert_eq!(background_height, height + 16.0);
-        assert!(background_height > 300.0);
-    }
-
-    #[test]
-    fn generated_previews_use_rendered_size_without_upscaling() {
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40"><rect width="120" height="40" fill="black"/></svg>"#;
-        for kind in [markdown::BlockPreviewKind::Math] {
-            let image = load_generated_preview_image_from_svg_for_editor(svg, kind).unwrap();
-            let raster = image.size(0);
-            let (width, height, background_width, background_height) = fit_generated_preview_size(
-                raster.width.0 as f32,
-                raster.height.0 as f32,
-                kind,
-                800.0,
-                50.0,
-                300.0,
-                12.0,
-                8.0,
-            );
-            assert_eq!((width, height), (120.0, 40.0));
-            assert_eq!((background_width, background_height), (144.0, 56.0));
-
-            let (width, height, background_width, background_height) = fit_generated_preview_size(
-                raster.width.0 as f32,
-                raster.height.0 as f32,
-                kind,
-                84.0,
-                50.0,
-                300.0,
-                12.0,
-                8.0,
-            );
-            assert_eq!((width, height), (60.0, 20.0));
-            assert_eq!((background_width, background_height), (84.0, 36.0));
-        }
     }
 
     #[test]
@@ -4858,7 +4087,6 @@ mod tests {
         let mut projected = canonical.clone();
         super::source_markdown_decoration(&mut projected);
         assert_eq!(projected.block_type, markdown::BlockType::Normal);
-        assert!(projected.block_preview.is_none());
         assert!(projected.table_info.is_none());
         assert!(projected.front_matter.is_none());
         assert!(projected.inline_spans.is_empty());
@@ -5095,7 +4323,6 @@ mod tests {
         for source in [
             "```rust\nlet x = 1;\n```",
             "```text\nflowchart TD\nA --> B\n```",
-            "$$\n\\alpha\n$$",
         ] {
             for mut row in markdown::parse_decorations(source) {
                 super::source_markdown_decoration(&mut row);
@@ -5103,13 +4330,6 @@ mod tests {
                 let projected = row.clone();
                 super::source_markdown_decoration(&mut row);
                 assert_eq!(row, projected);
-            }
-        }
-        for (source, language) in [("$$\n\\alpha\n$$", super::SOURCE_MATH_HIGHLIGHT_LANGUAGE)] {
-            for mut row in markdown::parse_decorations(source) {
-                row.code_language = None;
-                super::source_markdown_decoration(&mut row);
-                assert_eq!(row.code_language.as_deref(), Some(language));
             }
         }
         for mut row in
@@ -6169,7 +5389,6 @@ mod tests {
         let content = "$$x^2$$";
         let standalone =
             table_cell_decoration(&LineDecoration::default(), content, &(0..content.len()));
-        assert!(standalone.block_preview.is_some());
         assert_eq!(standalone.block_type, markdown::BlockType::CodeBlockFence);
     }
 
@@ -6183,13 +5402,12 @@ mod tests {
             "> | h |\n> | --- |\n> | $$x^2$$ |\n> | later |",
         ] {
             let decorations = markdown::parse_decorations(source);
-            for (line, row) in decorations.iter().enumerate() {
+            for row in decorations.iter() {
                 let info = row
                     .table_info
                     .as_ref()
                     .expect("all source rows stay in the table");
                 assert_eq!(row.block_type, markdown::BlockType::Table);
-                assert!(row.block_preview.is_none());
                 assert!(row.code_language.is_none());
                 assert_eq!(info.table_end_line, decorations.len());
                 if info.is_separator {
@@ -6198,7 +5416,6 @@ mod tests {
                 for (content, range) in info.cells.iter().zip(&info.cell_ranges) {
                     let cell = table_cell_decoration(row, content, range);
                     assert_table_cell_inline_ranges(content, &cell);
-                    assert!(cell.block_preview.is_none(), "{line}: {content:?}");
                     assert!(cell.code_language.is_none());
                     assert_eq!(
                         cell.inline_math_spans.len(),
@@ -6220,13 +5437,9 @@ mod tests {
         ] {
             let decorations = markdown::parse_decorations(source);
             assert_eq!(
-                decorations[0].block_preview.is_some(),
-                !source.starts_with("```"),
-                "{source:?}",
-            );
-            assert_eq!(
                 decorations[0].block_type,
-                markdown::BlockType::CodeBlockFence
+                markdown::BlockType::CodeBlockFence,
+                "{source:?}"
             );
             assert!(decorations.iter().all(|row| row.table_info.is_none()));
         }
@@ -6575,10 +5788,6 @@ mod tests {
             assert_eq!(decoration.syntax_ranges, expected_syntax, "{content:?}");
             assert_eq!(
                 decoration.display_replacements, original.display_replacements,
-                "{content:?}"
-            );
-            assert_eq!(
-                decoration.block_preview, original.block_preview,
                 "{content:?}"
             );
             assert_eq!(
@@ -7293,26 +6502,11 @@ pub(crate) fn decode_image_rgba(
     Ok(crate::platform::image_decode::decode(bytes, extension)?.to_rgba8())
 }
 
-pub(crate) fn load_generated_preview_image_from_svg_for_editor(
-    svg: &str,
-    kind: BlockPreviewKind,
-) -> anyhow::Result<RenderImage> {
-    load_render_image_from_svg_with_scale(svg, generated_preview_raster_scale(kind))
-}
-
 pub(crate) fn load_render_image_from_svg_with_scale(
     svg: &str,
     raster_scale: f32,
 ) -> anyhow::Result<RenderImage> {
     load_render_image_from_svg_with_limits(svg, raster_scale, None, None)
-}
-
-pub(crate) fn load_generated_preview_overlay_image_from_svg(
-    svg: &str,
-    _kind: BlockPreviewKind,
-    raster_scale: f32,
-) -> anyhow::Result<RenderImage> {
-    load_render_image_from_svg_with_scale(svg, raster_scale)
 }
 
 fn load_render_image_from_svg_with_limits(
@@ -7322,7 +6516,7 @@ fn load_render_image_from_svg_with_limits(
     max_pixels: Option<f32>,
 ) -> anyhow::Result<RenderImage> {
     let mut options = usvg::Options::default();
-    options.fontdb = generated_preview_fontdb().clone();
+    options.fontdb = svg_fontdb().clone();
     let tree = usvg::Tree::from_str(svg, &options)?;
     let size = tree.size().to_int_size();
     let mut raster_scale = raster_scale.max(0.1);
@@ -7356,7 +6550,7 @@ fn load_render_image_from_svg_with_limits(
     Ok(RenderImage::new([Frame::new(buffer)]))
 }
 
-fn generated_preview_fontdb() -> &'static Arc<usvg::fontdb::Database> {
+fn svg_fontdb() -> &'static Arc<usvg::fontdb::Database> {
     static FONT_DB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
 
     FONT_DB.get_or_init(|| {
@@ -7364,655 +6558,6 @@ fn generated_preview_fontdb() -> &'static Arc<usvg::fontdb::Database> {
         fontdb.load_system_fonts();
         Arc::new(fontdb)
     })
-}
-
-fn generated_mathjax_renderer() -> &'static Mutex<MathJax> {
-    static MATHJAX: OnceLock<Mutex<MathJax>> = OnceLock::new();
-    MATHJAX.get_or_init(|| Mutex::new(MathJax::new()))
-}
-
-pub(crate) fn inline_math_cache_key(source_text: &str) -> String {
-    format!("__generated_preview__:inline-math:{source_text}")
-}
-
-pub(crate) fn add_inline_math_display_replacements(
-    decoration: &mut LineDecoration,
-    line_content: &str,
-    image_cache: &HashMap<String, Option<Arc<RenderImage>>>,
-    placeholder_unit_width: f32,
-) -> bool {
-    if placeholder_unit_width <= 0.0 {
-        return false;
-    }
-    let mut added = false;
-    for source_range in decoration.inline_math_spans.clone() {
-        let Some(source_text) = line_content.get(source_range.clone()) else {
-            continue;
-        };
-        let Some(Some(image)) = image_cache.get(&inline_math_cache_key(source_text)) else {
-            continue;
-        };
-        let image_size = image.size(0);
-        let (natural_width, natural_height) = intrinsic_generated_preview_size_for_kind(
-            image_size.width.0 as f32,
-            image_size.height.0 as f32,
-            BlockPreviewKind::Math,
-        );
-        if natural_width <= 0.0 || natural_height <= 0.0 {
-            continue;
-        }
-        // Keep enough characters for source mappings; shaping later sets their
-        // total advance to the exact intrinsic width.
-        let placeholder_columns = (natural_width / placeholder_unit_width).ceil().max(1.0) as usize;
-        decoration.display_replacements.push(DisplayReplacement {
-            source_range: source_range.clone(),
-            display_text: "\u{a0}".repeat(placeholder_columns),
-            trigger_range: source_range.start.saturating_sub(1)
-                ..(source_range.end + 1).min(line_content.len()),
-        });
-        added = true;
-    }
-    added
-}
-
-pub(crate) fn inline_math_display_range(
-    decoration: &LineDecoration,
-    source_range: &Range<usize>,
-    buffer_to_display: &[usize],
-) -> Option<Range<usize>> {
-    let replacement = decoration.display_replacements.iter().find(|replacement| {
-        replacement.source_range == *source_range
-            && !replacement.display_text.is_empty()
-            && replacement.display_text.chars().all(|ch| ch == '\u{a0}')
-    })?;
-    // Expanded replacements can map several placeholder characters to one source
-    // byte, so the source start does not necessarily map to the placeholder start.
-    let end = buffer_to_display_offset(buffer_to_display, source_range.end);
-    Some(end.checked_sub(replacement.display_text.len())?..end)
-}
-
-fn inline_math_placeholder_glyph_x(
-    index: usize,
-    original_x: Pixels,
-    spans: &[(&Range<usize>, Pixels, f32, f32)],
-) -> Pixels {
-    let mut x = original_x;
-    let mut offset = 0.0;
-    for (range, start_x, width, delta) in spans {
-        if index >= range.end {
-            offset += delta;
-        } else if index >= range.start {
-            let fraction = (index - range.start) as f32 / range.len() as f32;
-            x = *start_x + px(fraction * width);
-        }
-    }
-    x + px(offset)
-}
-
-pub(crate) fn keep_inline_math_placeholders_unwrapped(
-    wrapped: &mut WrappedLine,
-    decoration: &LineDecoration,
-    line_content: &str,
-    buffer_to_display: &[usize],
-    active_ranges: &[Range<usize>],
-    image_cache: &HashMap<String, Option<Arc<RenderImage>>>,
-    display_offset: usize,
-) {
-    let ranges = decoration
-        .inline_math_spans
-        .iter()
-        .filter_map(|source_range| {
-            let trigger_range = source_range.start.saturating_sub(1)..source_range.end + 1;
-            if active_ranges_intersect(active_ranges, &trigger_range) {
-                return None;
-            }
-            let display_range =
-                inline_math_display_range(decoration, source_range, buffer_to_display)?;
-            let start = display_range.start;
-            let end = display_range.end;
-            if start < display_offset || end > display_offset + wrapped.text.len() {
-                return None;
-            }
-            let range = start - display_offset..end - display_offset;
-            let placeholder = wrapped.text.get(range.clone())?;
-            if placeholder.is_empty() || !placeholder.chars().all(|ch| ch == '\u{a0}') {
-                return None;
-            }
-            let source = line_content.get(source_range.clone())?;
-            let image = image_cache.get(&inline_math_cache_key(source))?.as_ref()?;
-            let image_size = image.size(0);
-            let (natural_width, _) = intrinsic_generated_preview_size_for_kind(
-                image_size.width.0 as f32,
-                image_size.height.0 as f32,
-                BlockPreviewKind::Math,
-            );
-            Some((range, natural_width))
-        })
-        .collect::<Vec<_>>();
-    if ranges.is_empty() {
-        return;
-    }
-
-    let old_line = &wrapped.unwrapped_layout;
-    let spans = ranges
-        .iter()
-        .map(|(range, natural_width)| {
-            let start_x = old_line.x_for_index(range.start);
-            let width = f32::from(old_line.x_for_index(range.end) - start_x);
-            let target_width = *natural_width;
-            (range, start_x, target_width, target_width - width)
-        })
-        .collect::<Vec<_>>();
-    let mut runs = old_line.runs.clone();
-    // Placeholder characters preserve source mappings, not horizontal padding.
-    // Match the raster width exactly, removing rounding and letter-spacing excess
-    // as well as expanding undersized advances, and shift following text accordingly.
-    for run in &mut runs {
-        let mut glyphs = run.glyphs.clone().into_vec();
-        for glyph in &mut glyphs {
-            glyph.position.x =
-                inline_math_placeholder_glyph_x(glyph.index, glyph.position.x, &spans);
-        }
-        run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
-    }
-    let line = Arc::new(LineLayout {
-        font_size: old_line.font_size,
-        width: old_line.width + px(spans.iter().map(|span| span.3).sum::<f32>()),
-        ascent: old_line.ascent,
-        descent: old_line.descent,
-        runs,
-        len: old_line.len,
-    });
-    let wrap_width = wrapped.wrap_width;
-    let mut wrap_boundaries = Default::default();
-    if let Some(wrap_width) = wrap_width {
-        // GPUI wraps between NBSP glyphs. Temporarily make each placeholder a
-        // single glyph for wrapping, then restore all glyphs for accurate hit testing.
-        let mut glyph_maps = Vec::new();
-        let atomic_runs = line
-            .runs
-            .iter()
-            .map(|run| {
-                let glyph_indices = run
-                    .glyphs
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, glyph)| {
-                        (!ranges
-                            .iter()
-                            .any(|(range, _)| range.start < glyph.index && glyph.index < range.end))
-                        .then_some(index)
-                    })
-                    .collect::<Vec<_>>();
-                let glyphs = glyph_indices
-                    .iter()
-                    .map(|&index| run.glyphs[index].clone())
-                    .collect();
-                glyph_maps.push(glyph_indices);
-                ShapedRun {
-                    font_id: run.font_id,
-                    glyphs,
-                }
-            })
-            .collect();
-        wrapped.replace_layout(Arc::new(WrappedLineLayout {
-            unwrapped_layout: Arc::new(LineLayout {
-                font_size: line.font_size,
-                width: line.width,
-                ascent: line.ascent,
-                descent: line.descent,
-                runs: atomic_runs,
-                len: line.len,
-            }),
-            wrap_boundaries: Default::default(),
-            wrap_width: Some(wrap_width),
-        }));
-        wrapped.rewrap(wrap_width);
-        wrap_boundaries = wrapped
-            .wrap_boundaries
-            .iter()
-            .map(|boundary| gpui::WrapBoundary {
-                run_ix: boundary.run_ix,
-                glyph_ix: glyph_maps[boundary.run_ix][boundary.glyph_ix],
-            })
-            .collect();
-    }
-    wrapped.replace_layout(Arc::new(WrappedLineLayout {
-        unwrapped_layout: line,
-        wrap_boundaries,
-        wrap_width,
-    }));
-}
-
-pub(crate) fn apply_inline_math_row_heights(
-    wrapped: &mut WrappedLine,
-    decoration: &LineDecoration,
-    line_content: &str,
-    buffer_to_display: &[usize],
-    active_ranges: &[Range<usize>],
-    image_cache: &HashMap<String, Option<Arc<RenderImage>>>,
-    base_line_height: f32,
-    display_offset: usize,
-) {
-    let formulas = decoration
-        .inline_math_spans
-        .iter()
-        .filter_map(|source_range| {
-            let trigger_range = source_range.start.saturating_sub(1)
-                ..(source_range.end + 1).min(line_content.len());
-            if active_ranges_intersect(active_ranges, &trigger_range) {
-                return None;
-            }
-            let range = inline_math_display_range(decoration, source_range, buffer_to_display)?;
-            if range.start < display_offset || range.end > display_offset + wrapped.text.len() {
-                return None;
-            }
-            let local_range = range.start - display_offset..range.end - display_offset;
-            if !wrapped
-                .text
-                .get(local_range)?
-                .chars()
-                .all(|ch| ch == '\u{a0}')
-            {
-                return None;
-            }
-            let source = line_content.get(source_range.clone())?;
-            let image = image_cache.get(&inline_math_cache_key(source))?.as_ref()?;
-            let image_size = image.size(0);
-            let (_, height) = intrinsic_generated_preview_size_for_kind(
-                image_size.width.0 as f32,
-                image_size.height.0 as f32,
-                BlockPreviewKind::Math,
-            );
-            Some((range.start - display_offset, height))
-        })
-        .collect::<Vec<_>>();
-    let boundaries = wrap_boundary_byte_indices(wrapped, &wrapped.text);
-    let heights =
-        super::text_layout::inline_math_row_heights(base_line_height, &boundaries, &formulas);
-    if heights.iter().all(|height| *height == base_line_height) {
-        wrapped.set_row_heights(Vec::new());
-    } else {
-        wrapped.set_row_heights(heights.into_iter().map(px).collect());
-    }
-}
-
-pub(crate) fn build_generated_block_preview_svg(
-    kind: BlockPreviewKind,
-    source_text: &str,
-    theme: &Theme,
-    font_families: GeneratedPreviewFontFamilies<'_>,
-) -> String {
-    let normalized = source_text.trim();
-    let rendered = match kind {
-        BlockPreviewKind::Math => render_math_block_preview_svg(normalized, theme),
-    };
-
-    match rendered {
-        Ok(svg) if svg.contains("<svg") => svg,
-        Ok(_) => build_generated_block_preview_error_svg(
-            kind,
-            &crate::i18n::runtime::rt!(InvalidOutput, "SVG").to_string(),
-            theme,
-            font_families,
-        ),
-        Err(error) => {
-            build_generated_block_preview_error_svg(kind, &error.to_string(), theme, font_families)
-        }
-    }
-}
-
-fn render_math_block_preview_svg(source_text: &str, theme: &Theme) -> anyhow::Result<String> {
-    let options = MathJaxOptions {
-        font_size: 36.0,
-        horizontal_align: HorizontalAlign::Center,
-    };
-    let normalized_source = normalize_math_preview_source(source_text);
-    let svg = render_mathjax_preview_svg(&normalized_source, &options)?;
-    let svg = apply_math_preview_theme(&svg, theme);
-    scale_math_preview_svg(&svg, 1.5)
-}
-
-fn scale_math_preview_svg(svg: &str, scale: f32) -> anyhow::Result<String> {
-    // MathJax emits ex-sized roots: changing its font_size alone does not change
-    // the size that usvg (and therefore the editor) assigns to the SVG.
-    let size = usvg::Tree::from_str(svg, &usvg::Options::default())?.size();
-    let mut scaled = svg.to_string();
-    for (attribute, value) in [("width", size.width()), ("height", size.height())] {
-        let root_end = scaled
-            .find("<svg")
-            .and_then(|start| scaled[start..].find('>').map(|end| start + end))
-            .ok_or_else(|| {
-                anyhow::anyhow!(crate::i18n::runtime::rt!(InvalidOutput, "MathJax.svg"))
-            })?;
-        let marker = format!(" {attribute}=\"");
-        let start = scaled[..root_end].find(&marker).ok_or_else(|| {
-            anyhow::anyhow!(crate::i18n::runtime::rt!(
-                InvalidOutput,
-                "MathJax.svg",
-                attribute
-            ))
-        })? + marker.len();
-        let end = start
-            + scaled[start..root_end].find('"').ok_or_else(|| {
-                anyhow::anyhow!(crate::i18n::runtime::rt!(
-                    InvalidOutput,
-                    "MathJax.svg",
-                    attribute
-                ))
-            })?;
-        scaled.replace_range(start..end, &format!("{}px", value * scale));
-    }
-    Ok(scaled)
-}
-
-fn normalize_math_preview_source(source_text: &str) -> String {
-    let mut normalized = source_text.trim().to_string();
-
-    for (from, to) in [
-        ("\\operatorname*{arg\\,min}", "\\arg\\min"),
-        ("\\operatorname*{arg\\min}", "\\arg\\min"),
-        ("\\operatorname{arg\\,min}", "\\arg\\min"),
-        ("\\operatorname{arg\\min}", "\\arg\\min"),
-        ("\\arg\\min", "\\min"),
-        ("\\mathbb{R}", "\\mathbf{R}"),
-        ("\\mathbb{N}", "\\mathbf{N}"),
-        ("\\mathbb{Z}", "\\mathbf{Z}"),
-        ("\\mathbb{Q}", "\\mathbf{Q}"),
-        ("\\mathbb{C}", "\\mathbf{C}"),
-        ("\\texttt{", "\\mathrm{"),
-        ("\\textbf{", "\\mathbf{"),
-        ("\\textit{", "\\mathit{"),
-        ("\\textrm{", "\\mathrm{"),
-        ("\\textsf{", "\\mathsf{"),
-        ("\\ell", "L"),
-        ("\\lVert", "\\Vert"),
-        ("\\rVert", "\\Vert"),
-    ] {
-        normalized = normalized.replace(from, to);
-    }
-
-    for token in ["\\bigl", "\\bigr", "\\Bigl", "\\Bigr"] {
-        normalized = normalized.replace(token, "");
-    }
-
-    normalized
-}
-
-fn mathjax_error_requires_reset(message: &str) -> bool {
-    let normalized = message.to_ascii_lowercase();
-    normalized.contains("worker thread is unavailable")
-        || normalized.contains("stopped before rendering finished")
-        || normalized.contains("failed to call render function")
-        || normalized.contains("runtimelimit")
-}
-
-fn render_mathjax_preview_svg(
-    source_text: &str,
-    options: &MathJaxOptions,
-) -> anyhow::Result<String> {
-    let mut renderer = generated_mathjax_renderer()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-
-    match renderer.render_tex(source_text, options) {
-        Ok(svg) => Ok(svg),
-        Err(error) => {
-            let message = error.to_string();
-            if !mathjax_error_requires_reset(&message) {
-                return Err(anyhow::anyhow!(message));
-            }
-
-            *renderer = MathJax::new();
-            renderer
-                .render_tex(source_text, options)
-                .map_err(|retry_error| {
-                    anyhow::anyhow!(crate::i18n::runtime::rt!(
-                        PreviewFailed,
-                        message,
-                        retry_error
-                    ))
-                })
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn generated_preview_errors_follow_the_interface_locale_and_escape_external_text() {
-    use crate::i18n::{UiLanguage, runtime};
-    runtime::set_language(UiLanguage::ChineseSimplified);
-    for kind in [BlockPreviewKind::Math] {
-        let svg = build_generated_block_preview_error_svg(
-            kind,
-            "parser: <unsafe>&raw",
-            &crate::theme::ThemeKind::PaperWhite.build(),
-            GeneratedPreviewFontFamilies {
-                monospace: "",
-                body_cjk: "",
-            },
-        );
-        assert!(svg.contains("data-moeka-preview-error"));
-        assert!(svg.contains("无法渲染预览"));
-        assert!(svg.contains("&lt;unsafe&gt;&amp;raw"));
-        assert!(!svg.contains("Preview could not be rendered"));
-    }
-    runtime::set_language(UiLanguage::English);
-}
-
-fn build_generated_block_preview_error_svg(
-    kind: BlockPreviewKind,
-    message: &str,
-    theme: &Theme,
-    font_families: GeneratedPreviewFontFamilies<'_>,
-) -> String {
-    let title = crate::i18n::runtime::rt!(
-        PreviewFailed,
-        match kind {
-            BlockPreviewKind::Math => "LaTeX",
-        }
-    )
-    .to_string();
-    let title_color = svg_color(theme.text_danger);
-    let text_color = svg_color(theme.text_secondary);
-    let lines = wrap_svg_text(message, 52, 5);
-    let width = 920;
-    let height = 140 + lines.len() as i32 * 24;
-    let mut text_nodes = String::new();
-    let font_family = build_generated_preview_font_family(font_families);
-
-    for (index, line) in lines.iter().enumerate() {
-        let y = 102 + index as i32 * 24;
-        text_nodes.push_str(&format!(
-            "<text x=\"48\" y=\"{y}\" font-family=\"{font_family}\" font-size=\"16\" fill=\"{text_color}\">{}</text>",
-            escape_svg_text(line)
-        ));
-    }
-
-    let background = svg_color(theme.bg_primary);
-
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" data-moeka-preview-error=\"true\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"100%\" height=\"100%\" fill=\"{background}\"/><text x=\"48\" y=\"62\" font-family=\"{font_family}\" font-size=\"18\" font-weight=\"700\" fill=\"{title_color}\">{title}</text>{text_nodes}</svg>",
-        background = background,
-        font_family = font_family,
-        title = escape_svg_text(&title),
-        title_color = title_color,
-    )
-}
-
-fn build_generated_preview_font_family(font_families: GeneratedPreviewFontFamilies<'_>) -> String {
-    let mut families = Vec::<String>::new();
-
-    push_generated_preview_font_families(
-        &mut families,
-        sanitize_generated_preview_font_family(font_families.monospace, true),
-    );
-    push_generated_preview_font_families(
-        &mut families,
-        sanitize_generated_preview_font_family(font_families.body_cjk, false),
-    );
-    push_generated_preview_font_families(
-        &mut families,
-        GENERATED_PREVIEW_DEFAULT_MONOSPACE_FONT_FAMILY,
-    );
-    push_generated_preview_font_families(
-        &mut families,
-        GENERATED_PREVIEW_DEFAULT_EMOJI_FONT_FAMILY,
-    );
-    families.join(", ")
-}
-
-fn sanitize_generated_preview_font_family(configured: &str, monospace: bool) -> &str {
-    let configured = configured.trim();
-    if configured.is_empty() || configured == ".SystemUIFont" {
-        if monospace {
-            GENERATED_PREVIEW_DEFAULT_MONOSPACE_FONT_FAMILY
-        } else {
-            GENERATED_PREVIEW_DEFAULT_CJK_FONT_FAMILY
-        }
-    } else {
-        configured
-    }
-}
-
-fn push_generated_preview_font_families(families: &mut Vec<String>, configured: &str) {
-    for family in configured
-        .split(',')
-        .map(str::trim)
-        .filter(|family| !family.is_empty())
-    {
-        let normalized = family.trim_matches(|ch| ch == '\'' || ch == '"');
-        if families.iter().any(|existing| {
-            existing
-                .trim_matches(|ch| ch == '\'' || ch == '"')
-                .eq_ignore_ascii_case(normalized)
-        }) {
-            continue;
-        }
-        families.push(if normalized.contains(char::is_whitespace) {
-            format!("'{}'", normalized.replace('\'', "\\'"))
-        } else {
-            normalized.to_string()
-        });
-    }
-}
-
-fn apply_math_preview_theme(svg: &str, theme: &Theme) -> String {
-    let text_color = svg_color(generated_preview_foreground_color(theme));
-    let mut themed = append_svg_root_style(
-        svg,
-        &format!(
-            "background-color:transparent;color:{text_color};text-rendering:geometricPrecision;shape-rendering:geometricPrecision;stroke-linecap:round;stroke-linejoin:round;"
-        ),
-    );
-
-    for (from, to) in [
-        ("fill=\"black\"", format!("fill=\"{text_color}\"")),
-        ("stroke=\"black\"", format!("stroke=\"{text_color}\"")),
-        ("fill=\"#000\"", format!("fill=\"{text_color}\"")),
-        ("stroke=\"#000\"", format!("stroke=\"{text_color}\"")),
-        ("fill=\"#000000\"", format!("fill=\"{text_color}\"")),
-        ("stroke=\"#000000\"", format!("stroke=\"{text_color}\"")),
-        ("color: black", format!("color: {text_color}")),
-        ("color:black", format!("color:{text_color}")),
-    ] {
-        themed = themed.replace(from, &to);
-    }
-
-    themed
-}
-
-fn generated_preview_foreground_color(theme: &Theme) -> Hsla {
-    if theme.bg_primary.l < 0.4 {
-        theme.text_bright
-    } else {
-        theme.text_primary
-    }
-}
-
-fn append_svg_root_style(svg: &str, style_fragment: &str) -> String {
-    let Some(svg_start) = svg.find("<svg") else {
-        return svg.to_string();
-    };
-    let Some(tag_end_rel) = svg[svg_start..].find('>') else {
-        return svg.to_string();
-    };
-    let tag_end = svg_start + tag_end_rel;
-    let opening_tag = &svg[svg_start..tag_end];
-
-    if let Some(style_attr_rel) = opening_tag.find("style=\"") {
-        let style_value_start = svg_start + style_attr_rel + 7;
-        let Some(style_value_end_rel) = svg[style_value_start..].find('"') else {
-            return svg.to_string();
-        };
-        let style_value_end = style_value_start + style_value_end_rel;
-        let mut merged = String::with_capacity(svg.len() + style_fragment.len() + 1);
-        merged.push_str(&svg[..style_value_end]);
-        if !svg[style_value_start..style_value_end]
-            .trim_end()
-            .ends_with(';')
-        {
-            merged.push(';');
-        }
-
-        merged.push_str(style_fragment);
-        merged.push_str(&svg[style_value_end..]);
-        return merged;
-    }
-
-    let mut merged = String::with_capacity(svg.len() + style_fragment.len() + 9);
-    merged.push_str(&svg[..tag_end]);
-    merged.push_str(&format!(" style=\"{style_fragment}\""));
-    merged.push_str(&svg[tag_end..]);
-    merged
-}
-
-pub(super) fn svg_color(color: Hsla) -> String {
-    crate::theme::hsla_to_hex_rgba(color)
-}
-
-fn wrap_svg_text(source_text: &str, max_chars: usize, max_lines: usize) -> Vec<String> {
-    let mut lines = Vec::new();
-
-    for raw_line in source_text.lines() {
-        let mut current = String::new();
-        for word in raw_line.split_whitespace() {
-            let separator = if current.is_empty() { 0 } else { 1 };
-            if current.chars().count() + separator + word.chars().count() > max_chars
-                && !current.is_empty()
-            {
-                lines.push(current);
-                current = String::new();
-                if lines.len() == max_lines {
-                    return lines;
-                }
-            }
-            if !current.is_empty() {
-                current.push(' ');
-            }
-            current.push_str(word);
-        }
-
-        lines.push(current);
-        if lines.len() == max_lines {
-            return lines;
-        }
-    }
-
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-
-    lines.truncate(max_lines);
-    lines
-}
-
-fn escape_svg_text(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
 }
 
 pub(crate) fn load_render_image_from_path(path: &PathBuf) -> anyhow::Result<RenderImage> {

@@ -236,17 +236,6 @@ fn cursor_visibility_scroll_delta(
     }
 }
 
-fn preview_source_cursor_is_visible(
-    bounds: Option<(f32, f32)>,
-    scroll_offset: f32,
-    viewport_height: f32,
-) -> bool {
-    viewport_height > 0.0
-        && bounds.is_some_and(|(top, bottom)| {
-            cursor_visibility_scroll_delta(top, bottom, scroll_offset, viewport_height) == 0.0
-        })
-}
-
 fn edit_scroll_target(
     scroll_before: f32,
     viewport_height: f32,
@@ -1137,16 +1126,6 @@ impl EditorView {
         }
 
         self.pending_scroll_to_cursor = false;
-        // Keep visible preview source stable, but never strand a caret below the viewport.
-        if self.focused_code_mode_preview_key().is_some()
-            && preview_source_cursor_is_visible(
-                self.cursor_vertical_bounds(),
-                self.scroll_offset,
-                self.editor_visible_height(),
-            )
-        {
-            return;
-        }
         let cursor_line = self.cursor_line();
         let (_, cursor_visual_x) = self
             .cursor_visual_position(self.cursor.offset)
@@ -1395,11 +1374,9 @@ impl EditorView {
                                 let measured = (!editor.layout_dirty)
                                     .then(|| editor.cursor_center_scroll_target())
                                     .flatten();
-                                if let Some(settled_target) = settled_cursor_center_target(
-                                    &mut confirmation,
-                                    measured,
-                                    editor.cursor_center_previews_pending(),
-                                ) {
+                                if let Some(settled_target) =
+                                    settled_cursor_center_target(&mut confirmation, measured, false)
+                                {
                                     if (editor.scroll_offset - settled_target).abs() > 0.5 {
                                         editor.scroll_offset = settled_target;
                                         editor.clamp_scroll();
@@ -1472,35 +1449,6 @@ impl EditorView {
             self.line_height_for_block(block),
             self.editor_visible_height(),
         )
-    }
-
-    fn cursor_center_previews_pending(&self) -> bool {
-        if self.generated_preview_rerender_pending || self.generated_preview_rerender_task.is_some()
-        {
-            return true;
-        }
-        let (start, end) = self.generated_preview_priority_line_range();
-        self.decorations
-            .get(start..=end)
-            .is_some_and(|decorations| {
-                decorations.iter().enumerate().any(|(index, decoration)| {
-                    decoration.block_preview.as_ref().is_some_and(|preview| {
-                        !self.image_cache.contains_key(&preview.cache_key)
-                            || !self
-                                .generated_preview_svg_cache
-                                .contains_key(&preview.cache_key)
-                    }) || decoration.inline_math_spans.iter().any(|range| {
-                        self.buffer
-                            .line_content(start + index)
-                            .get(range.clone())
-                            .is_some_and(|source| {
-                                let key = helpers::inline_math_cache_key(source);
-                                !self.image_cache.contains_key(&key)
-                                    || !self.generated_preview_svg_cache.contains_key(&key)
-                            })
-                    })
-                })
-            })
     }
 
     pub(crate) fn center_cursor_in_view(&mut self, cx: &mut Context<Self>) {
@@ -1976,7 +1924,6 @@ impl EditorView {
         }
         self.table_source = None;
         self.pending_code_fence = None;
-        self.code_mode_preview_key = None;
         self.pending_preview_reveal = None;
         self.close_preview_overlay();
         self.cancel_line_drag(cx);
@@ -2018,22 +1965,6 @@ impl EditorView {
             .offset_to_line_col(offset.min(self.buffer.len()))
             .0;
         let decoration = self.decorations.get(line);
-        if let Some(preview) = decoration.and_then(|row| row.block_preview.as_ref())
-            && self.focused_code_mode_preview_key().as_deref() != Some(preview.cache_key.as_str())
-        {
-            // A hidden source row is represented by the rendered block. Its top
-            // is the closest stable visual counterpart when entering Reading.
-            let start = preview.start_line;
-            let measured = !self.layout_dirty
-                && self
-                    .line_display_info
-                    .get(start)
-                    .is_some_and(Option::is_some);
-            return (
-                self.line_y_offset(start) + self.block_padding_for_line(start).0,
-                measured,
-            );
-        }
         if offset == self.cursor.offset
             && !self.layout_dirty
             && let Some((top, _)) = self.cursor_vertical_bounds()
@@ -2161,8 +2092,32 @@ impl EditorView {
         });
     }
 
+    pub(crate) fn visible_priority_line_range(&self) -> (usize, usize) {
+        let line_count = self.buffer.line_count();
+        if line_count == 0 {
+            return (0, 0);
+        }
+
+        if self.pending_preview_reveal.is_some()
+            && let (Some(first), Some(last)) = (
+                self.visible_line_geometry.first(),
+                self.visible_line_geometry.last(),
+            )
+        {
+            return (first.0.min(line_count - 1), last.0.min(line_count - 1));
+        }
+
+        let viewport_start = self
+            .line_at_y((self.scroll_offset - self.padding_top()).max(0.0))
+            .min(line_count.saturating_sub(1));
+        let viewport_end = self
+            .line_at_y(self.scroll_offset + self.editor_visible_height() + self.padding_bottom())
+            .min(line_count.saturating_sub(1));
+        (viewport_start, viewport_end)
+    }
+
     fn document_mode_images_pending(&self) -> bool {
-        let (start, end) = self.generated_preview_priority_line_range();
+        let (start, end) = self.visible_priority_line_range();
         self.decorations.get(start..=end).is_some_and(|rows| {
             rows.iter().any(|row| {
                 row.image_path
@@ -2226,12 +2181,10 @@ impl EditorView {
         let (content_y, measured) = self.document_mode_anchor_content_y(anchor.offset);
         let target =
             screen_anchored_scroll_target(content_y, anchor.screen_y).min(self.max_scroll_offset());
-        let previews_need_rendering = self.visible_generated_previews_need_rendering();
-        let previews_in_flight = self.generated_preview_rerender_pending
-            || self.generated_preview_rerender_task.is_some()
-            || self.document_mode_images_pending();
-        // Missing previews need a bounded follow-up frame, without polling or
-        // spending the anchor's frame budget while rendering runs.
+        let previews_need_rendering = false;
+        let previews_in_flight = self.document_mode_images_pending();
+        // Missing images need a bounded follow-up frame, without polling or
+        // spending the anchor's frame budget while loading runs.
         if !anchor.confirm_painted_layout(
             target,
             self.scroll_offset,
@@ -2845,38 +2798,6 @@ mod tests {
                 std::cmp::Ordering::Equal
             );
         }
-    }
-
-    #[test]
-    fn preview_source_navigation_continues_down_across_multiple_viewports() {
-        let mut scroll = 0.0;
-        let viewport = 120.0;
-        for row in 0..500 {
-            let top = row as f32 * 24.0;
-            let bottom = top + 24.0;
-            if !super::preview_source_cursor_is_visible(Some((top, bottom)), scroll, viewport) {
-                scroll += cursor_visibility_scroll_delta(top, bottom, scroll, viewport);
-            }
-            assert!(super::preview_source_cursor_is_visible(
-                Some((top, bottom)),
-                scroll,
-                viewport
-            ));
-        }
-        assert!(scroll > viewport * 10.0);
-        assert!(!super::preview_source_cursor_is_visible(
-            Some((0.0, 24.0)),
-            scroll,
-            viewport
-        ));
-        assert!(super::preview_source_cursor_is_visible(
-            Some((40.0, 64.0)),
-            0.0,
-            viewport
-        ));
-        assert!(!super::preview_source_cursor_is_visible(
-            None, 0.0, viewport
-        ));
     }
 
     #[test]

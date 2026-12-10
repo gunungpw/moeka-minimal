@@ -560,36 +560,21 @@ impl EditorView {
 
     pub(super) fn render_preview_overlay_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         let editor_handle = cx.entity().clone();
-        let action_size = self.scaled(
-            self.styles
-                .self_drawn
-                .generated_preview_action_button_size_px,
-        );
-        let icon_size = self.scaled(self.styles.self_drawn.generated_preview_action_icon_size_px);
-        let gap = self.scaled(self.styles.self_drawn.generated_preview_action_gap_px);
-        let top = self.scaled(self.styles.self_drawn.generated_preview_action_padding_px);
-        let right = self.scaled(self.styles.self_drawn.generated_preview_action_padding_px);
+        let action_size = self.scaled(self.styles.self_drawn.preview_action_button_size_px);
+        let icon_size = self.scaled(self.styles.self_drawn.preview_action_icon_size_px);
+        let gap = self.scaled(self.styles.self_drawn.preview_action_gap_px);
+        let top = self.scaled(self.styles.self_drawn.preview_action_padding_px);
+        let right = self.scaled(self.styles.self_drawn.preview_action_padding_px);
         let button_bg = self.styles.self_drawn.colors.code_block_copy_button_bg;
         let button_hover_bg = self
             .styles
             .self_drawn
             .colors
             .code_block_copy_button_hover_bg;
-        let button_border = self
-            .styles
-            .self_drawn
-            .colors
-            .generated_preview_action_border_color;
-        let button_radius = px(self.scaled(
-            self.styles
-                .self_drawn
-                .generated_preview_action_button_radius_px,
-        ));
-        let button_border_width = px(self.scaled(
-            self.styles
-                .self_drawn
-                .generated_preview_action_border_width_px,
-        ));
+        let button_border = self.styles.self_drawn.colors.preview_action_border_color;
+        let button_radius = px(self.scaled(self.styles.self_drawn.preview_action_button_radius_px));
+        let button_border_width =
+            px(self.scaled(self.styles.self_drawn.preview_action_border_width_px));
         let icon_color = self
             .styles
             .self_drawn
@@ -597,13 +582,10 @@ impl EditorView {
             .code_block_copy_button_text_color;
         let icon_opacity = 0.78;
         let actions = [
-            (
-                PREVIEW_FULLSCREEN_EXIT_SVG_PATH,
-                GeneratedPreviewAction::Fullscreen,
-            ),
-            (PREVIEW_RESTORE_SVG_PATH, GeneratedPreviewAction::Restore),
-            (PREVIEW_ZOOM_IN_SVG_PATH, GeneratedPreviewAction::ZoomIn),
-            (PREVIEW_ZOOM_OUT_SVG_PATH, GeneratedPreviewAction::ZoomOut),
+            (PREVIEW_FULLSCREEN_EXIT_SVG_PATH, PreviewAction::Fullscreen),
+            (PREVIEW_RESTORE_SVG_PATH, PreviewAction::Restore),
+            (PREVIEW_ZOOM_IN_SVG_PATH, PreviewAction::ZoomIn),
+            (PREVIEW_ZOOM_OUT_SVG_PATH, PreviewAction::ZoomOut),
         ];
         canvas(
             move |bounds, window, cx| {
@@ -641,25 +623,18 @@ impl EditorView {
                         let tooltip_title = SharedString::from({
                             let editor = editor_handle.read(cx);
                             match action {
-                                GeneratedPreviewAction::Fullscreen => {
-                                    crate::i18n::preview_action_label(
-                                        editor.ui_language,
-                                        "fullscreen",
-                                    )
-                                }
-                                GeneratedPreviewAction::Restore => {
-                                    editor.t(crate::i18n::TextKey::Reset)
-                                }
-                                GeneratedPreviewAction::ZoomIn => {
+                                PreviewAction::Fullscreen => crate::i18n::preview_action_label(
+                                    editor.ui_language,
+                                    "fullscreen",
+                                ),
+                                PreviewAction::Restore => editor.t(crate::i18n::TextKey::Reset),
+                                PreviewAction::ZoomIn => {
                                     crate::i18n::preview_action_label(editor.ui_language, "zoom_in")
                                 }
-                                GeneratedPreviewAction::ZoomOut => {
-                                    crate::i18n::preview_action_label(
-                                        editor.ui_language,
-                                        "zoom_out",
-                                    )
-                                }
-                                _ => "",
+                                PreviewAction::ZoomOut => crate::i18n::preview_action_label(
+                                    editor.ui_language,
+                                    "zoom_out",
+                                ),
                             }
                         });
                         // Tooltips must be requested during prepaint.
