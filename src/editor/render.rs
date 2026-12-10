@@ -144,6 +144,10 @@ mod tests {
     fn sidebar_renders_with_root(cx: &mut gpui::TestAppContext) {
         use super::*;
 
+        // Editor creation completes fs work on real worker threads that wake
+        // this scheduler off-thread; upstream treats that as
+        // non-determinism unless parking is allowed.
+        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
         let (editor, cx) = cx.add_window_view(|_, cx| {
