@@ -745,10 +745,11 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-x",
-                ToggleStrikethrough,
+                Box::new(ToggleStrikethrough),
                 Some("MarkdownEditor"),
+                cx,
             ),
             binding(
                 "secondary-e",
@@ -774,10 +775,11 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-alt-u",
-                ToggleUnorderedList,
+                Box::new(ToggleUnorderedList),
                 Some("MarkdownEditor"),
+                cx,
             ),
             binding(
                 "secondary-alt-o",
@@ -865,10 +867,11 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-alt-l",
-                ToggleEditorLeftAlign,
+                Box::new(ToggleEditorLeftAlign),
                 Some("MarkdownEditor"),
+                cx,
             ),
             binding(
                 "secondary-l",
@@ -882,15 +885,17 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-enter",
-                InsertLineAbove,
+                Box::new(InsertLineAbove),
                 Some("MarkdownEditor"),
+                cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-alt-d",
-                DuplicateLine,
+                Box::new(DuplicateLine),
                 Some("MarkdownEditor"),
+                cx,
             ),
             binding(
                 "secondary-shift-d",
@@ -910,10 +915,11 @@ fn main() {
             KeyBinding::new("alt-up", MoveLineUp, Some("MarkdownEditor")),
             KeyBinding::new("alt-down", MoveLineDown, Some("MarkdownEditor")),
             binding("secondary-s", Box::new(Save), Some("MarkdownEditor"), cx),
-            KeyBinding::new(
+            binding(
                 "secondary-n",
-                NewDocument,
+                Box::new(NewDocument),
                 Some("MarkdownEditor && !Sidebar"),
+                cx,
             ),
             binding("secondary-t", Box::new(NewTab), Some("MarkdownEditor"), cx),
             binding(
@@ -922,10 +928,11 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-p",
-                ToggleCommandPalette,
+                Box::new(ToggleCommandPalette),
                 Some("MarkdownEditor"),
+                cx,
             ),
             #[cfg(target_os = "linux")]
             KeyBinding::new("f10", ToggleApplicationMenu, Some("MarkdownEditor")),
@@ -940,18 +947,29 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new("alt-secondary-up", AddCursorAbove, Some("MarkdownEditor")),
-            KeyBinding::new("alt-secondary-down", AddCursorBelow, Some("MarkdownEditor")),
+            binding(
+                "alt-secondary-up",
+                Box::new(AddCursorAbove),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "alt-secondary-down",
+                Box::new(AddCursorBelow),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             binding(
                 "secondary-d",
                 Box::new(SelectNextOccurrence),
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-l",
-                SelectAllOccurrences,
+                Box::new(SelectAllOccurrences),
                 Some("MarkdownEditor"),
+                cx,
             ),
             // Tab management
             binding(
@@ -966,10 +984,11 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-[",
-                ActivatePreviousTab,
+                Box::new(ActivatePreviousTab),
                 Some("MarkdownEditor"),
+                cx,
             ),
             binding(
                 "secondary-shift-]",
@@ -1029,15 +1048,17 @@ fn main() {
             ),
             binding("secondary-o", Box::new(OpenFileDialog), None, cx),
             KeyBinding::new("alt-z", ToggleWordWrap, Some("MarkdownEditor")),
-            KeyBinding::new(
+            binding(
                 "secondary-alt-ctrl-p",
-                ToggleRuntimeProfile,
+                Box::new(ToggleRuntimeProfile),
                 Some("MarkdownEditor"),
+                cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-alt-ctrl-p",
-                WriteRuntimeProfileSnapshot,
+                Box::new(WriteRuntimeProfileSnapshot),
                 Some("MarkdownEditor"),
+                cx,
             ),
         ]);
 
@@ -1062,10 +1083,11 @@ fn main() {
         }
 
         cx.bind_keys([
-            KeyBinding::new(
+            binding(
                 "secondary-alt-c",
-                ToggleSearchCaseSensitive,
+                Box::new(ToggleSearchCaseSensitive),
                 Some("SearchBar"),
+                cx,
             ),
             binding(
                 "secondary-alt-w",
@@ -1082,15 +1104,17 @@ fn main() {
         ]);
 
         cx.bind_keys([
-            KeyBinding::new(
+            binding(
                 "secondary-n",
-                SidebarCreateFile,
+                Box::new(SidebarCreateFile),
                 Some("Sidebar && !TextInput"),
+                cx,
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-shift-n",
-                SidebarCreateFolder,
+                Box::new(SidebarCreateFolder),
                 Some("Sidebar && !TextInput"),
+                cx,
             ),
             KeyBinding::new("f2", SidebarRename, Some("Sidebar && !TextInput")),
             KeyBinding::new(
@@ -1130,10 +1154,11 @@ fn main() {
                 text_input::TextInputSelectEnd,
                 Some("TextInput"),
             ),
-            KeyBinding::new(
+            binding(
                 "secondary-a",
-                text_input::TextInputSelectAll,
+                Box::new(text_input::TextInputSelectAll),
                 Some("TextInput"),
+                cx,
             ),
             KeyBinding::new(
                 "backspace",
