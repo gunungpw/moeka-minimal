@@ -185,7 +185,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, cx| {
             let editor = editor.read(cx);
-            assert_eq!(editor.pane_layout.leaf_count(), 1);
+            assert_eq!(editor.pane_ids().len(), 1);
             assert!(editor.tabs.is_empty(), "tabs: {}", editor.tabs.len());
         });
         assert!(cx.debug_bounds("empty-workspace-content").is_some());
@@ -785,10 +785,9 @@ impl Render for EditorView {
         let resizing = self.sidebar_resizing
             || self.file_list_resizing
             || self.workspace_search_resizing
-            || self.utility_panel_resizing
-            || self.pane_resize_drag.is_some();
+            || self.utility_panel_resizing;
         let pointer_dragging = resizing || self.code_block_horizontal_scrollbar_drag.is_some();
-        let show_empty_workspace = self.pane_layout.leaf_count() == 1 && self.tabs.is_empty();
+        let show_empty_workspace = self.tabs.is_empty();
         let ws = &self.styles.window;
         #[cfg(target_os = "linux")]
         let root_window_radius = if self.client_side_window_decorations {
@@ -908,33 +907,7 @@ impl Render for EditorView {
                             }
                         }
                     });
-                    // Focus the pane under the cursor before any bubble-phase handler
-                    // runs, so subsequent listeners operate on the right pane's state.
-                    window.on_mouse_event({
-                        let editor = editor.clone();
-                        move |event: &MouseDownEvent, phase, _window, cx| {
-                            if !phase.capture() {
-                                return;
-                            }
-                            editor.update(cx, |this, cx| {
-                                if this.modal_overlay_is_open()
-                                    || this.preview_overlay.is_some()
-                                    || this.pane_layout.leaf_count() < 2
-                                {
-                                    return;
-                                }
-                                let target = this.visible_pane_ids().into_iter().find(|pane_id| {
-                                    this.pane_bounds
-                                        .get(pane_id)
-                                        .is_some_and(|bounds| bounds.contains(&event.position))
-                                });
-                                if let Some(pane_id) = target {
-                                    this.focus_pane(pane_id, cx);
-                                }
-                            });
-                        }
-                    });
-                    // Completes a tab drag over a pane's content area (split or merge).
+                    // Completes a tab drag over the content area.
                     // Handled in the capture phase from our own tracked drag state instead
                     // of gpui's drop dispatch, which is raced by the drag source's
                     // capture-phase stop_propagation and other bubble listeners.
@@ -945,27 +918,18 @@ impl Render for EditorView {
                                 return;
                             }
                             editor.update(cx, |this, cx| {
-                                let Some((pane_id, direction)) = this.tab_drag_split_target.take()
-                                else {
+                                let in_content = this
+                                    .pane_bounds
+                                    .get(&this.focused_pane_id)
+                                    .is_some_and(|bounds| bounds.contains(&event.position));
+                                if !in_content {
                                     return;
-                                };
+                                }
                                 let Some(tab_id) = this.tab_dragging_id.take() else {
                                     return;
                                 };
                                 this.tab_drag_candidate_id = None;
-                                match direction {
-                                    Some(direction) => {
-                                        this.split_pane_with_tab(pane_id, direction, &tab_id, cx);
-                                    }
-                                    None => {
-                                        if this.pane_id_for_tab(&tab_id) != Some(pane_id) {
-                                            this.move_tab_to_pane(&tab_id, pane_id, None, cx);
-                                        } else {
-                                            this.focus_pane(pane_id, cx);
-                                            this.switch_to_tab(&tab_id, cx);
-                                        }
-                                    }
-                                }
+                                this.switch_to_tab(&tab_id, cx);
                                 cx.notify();
                             });
                         }
@@ -1111,11 +1075,6 @@ impl Render for EditorView {
         .on_action(cx.listener(Self::on_reopen_closed_tab))
         .on_action(cx.listener(Self::on_activate_previous_tab))
         .on_action(cx.listener(Self::on_activate_next_tab))
-        .on_action(cx.listener(Self::on_split_pane_right))
-        .on_action(cx.listener(Self::on_split_pane_left))
-        .on_action(cx.listener(Self::on_split_pane_up))
-        .on_action(cx.listener(Self::on_split_pane_down))
-        .on_action(cx.listener(Self::on_focus_next_pane))
         .on_action(cx.listener(Self::on_find))
         .on_action(cx.listener(Self::on_find_next))
         .on_action(cx.listener(Self::on_find_previous))
@@ -1178,7 +1137,6 @@ impl Render for EditorView {
                 ));
             this
         })
-        .on_action(cx.listener(Self::on_move_tab_command))
         .on_action(cx.listener(|this, _: &crate::actions::PinTab, _, cx| {
             if let Some(tab) = this.active_tab_id.clone() {
                 this.toggle_pin_tab(&tab, cx);
@@ -1699,11 +1657,6 @@ impl Render for EditorView {
             };
             let resize_cursor = if self.code_block_horizontal_scrollbar_drag.is_some() {
                 CursorStyle::Arrow
-            } else if self.pane_resize_drag.is_some() {
-                match self.pane_resize_drag.as_ref().map(|drag| drag.axis) {
-                    Some(SplitAxis::Vertical) => CursorStyle::ResizeUpDown,
-                    _ => CursorStyle::ResizeLeftRight,
-                }
             } else {
                 CursorStyle::ResizeLeftRight
             };
@@ -1720,9 +1673,6 @@ impl Render for EditorView {
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         if this.code_block_horizontal_scrollbar_drag.is_some() {
                             this.update_code_block_horizontal_scrollbar_drag(event.position, cx);
-                        } else if this.pane_resize_drag.is_some() {
-                            this.update_pane_resize_drag(event.position);
-                            cx.notify();
                         } else if this.sidebar_resizing {
                             let new_width = f32::from(event.position.x);
                             let min_w =
@@ -1798,7 +1748,6 @@ impl Render for EditorView {
                             this.stop_code_block_horizontal_scrollbar_drag(event.position, cx);
                             this.sidebar_resizing = false;
                             this.utility_panel_resizing = false;
-                            this.pane_resize_drag = None;
                             this.finish_workspace_search_resize(cx);
                             this.finish_file_list_resize(cx);
                             cx.notify();

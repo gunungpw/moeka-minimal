@@ -99,7 +99,7 @@ pub fn interpolate_color(from: Hsla, to: Hsla, progress: f32) -> Hsla {
 pub const CARET_FADE_FRAMES: usize = 4;
 pub const CARET_FADE_FRAME_INTERVAL: Duration = Duration::from_millis(35);
 
-#[cfg(all(test, feature = "gpui-test-support"))]
+#[cfg(feature = "gpui-test-support")]
 pub mod test_clock {
     use super::*;
     use std::{cell::Cell, marker::PhantomData, rc::Rc};
@@ -140,11 +140,11 @@ pub mod test_clock {
 }
 
 fn transition_now() -> Instant {
-    #[cfg(all(test, feature = "gpui-test-support"))]
+    #[cfg(feature = "gpui-test-support")]
     {
         test_clock::now()
     }
-    #[cfg(not(all(test, feature = "gpui-test-support")))]
+    #[cfg(not(feature = "gpui-test-support"))]
     {
         Instant::now()
     }

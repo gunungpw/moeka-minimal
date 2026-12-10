@@ -542,18 +542,18 @@ mod fold_ime_tests {
 
     #[test]
     fn front_matter_fold_ime_cancellation_is_pane_local_and_rearming_invalidates_completion() {
-        let mut first = super::PaneState::detached();
-        let mut second = super::PaneState::detached();
-        first.fold_ime_cancellation.arm();
-        let epoch = first.fold_ime_cancellation.epoch;
-        assert!(second.fold_ime_cancellation.accepts(None, false));
-        assert!(!first.fold_ime_cancellation.accepts(None, false));
-        first.fold_ime_cancellation.arm();
-        assert_ne!(first.fold_ime_cancellation.epoch, epoch);
-        assert!(first.fold_ime_cancellation.resume_after.is_none());
+        let mut first = FoldImeCancellation::default();
+        let mut second = FoldImeCancellation::default();
+        first.arm();
+        let epoch = first.epoch;
+        assert!(second.accepts(None, false));
+        assert!(!first.accepts(None, false));
+        first.arm();
+        assert_ne!(first.epoch, epoch);
+        assert!(first.resume_after.is_none());
         std::mem::swap(&mut first, &mut second);
-        assert!(first.fold_ime_cancellation.accepts(None, false));
-        assert!(!second.fold_ime_cancellation.accepts(None, false));
+        assert!(first.accepts(None, false));
+        assert!(!second.accepts(None, false));
     }
 }
 

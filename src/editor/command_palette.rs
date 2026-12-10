@@ -8,26 +8,6 @@ use crate::actions::ToggleCommandPalette;
 use crate::i18n::TextKey;
 
 impl EditorView {
-    pub(super) fn open_command_pane_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.command_palette_visible {
-            self.close_command_palette(window, cx);
-        }
-        self.toggle_command_palette(window, cx);
-        self.command_palette_pane_mode = true;
-        cx.notify();
-    }
-
-    fn command_panes(&self) -> Vec<(usize, super::PaneId)> {
-        if !self.command_palette_pane_mode {
-            return Vec::new();
-        }
-        self.visible_pane_ids()
-            .into_iter()
-            .enumerate()
-            .filter(|(_, pane)| *pane != self.current_pane_id())
-            .collect()
-    }
-
     pub(crate) fn on_toggle_command_palette(
         &mut self,
         _: &ToggleCommandPalette,
@@ -44,7 +24,6 @@ impl EditorView {
         }
 
         self.capture_command_origin(window, cx);
-        self.command_palette_pane_mode = false;
         if self.quick_open_visible {
             self.close_quick_open(window, cx);
         }
@@ -104,7 +83,6 @@ impl EditorView {
 
     /// Clears query and selection so the next open starts fresh.
     pub(crate) fn reset_command_palette_state(&mut self, cx: &mut Context<Self>) {
-        self.command_palette_pane_mode = false;
         self.command_palette_query.clear();
         self.command_palette_selected_index = 0;
         self.command_palette_scroll_handle.scroll_to_item(0);
@@ -129,14 +107,6 @@ impl EditorView {
         if self.pending_command_focus_restore {
             self.restore_command_focus(window, cx);
         }
-        if let Some(pane) = self.command_palette_pending_pane.take() {
-            self.command_palette_visible = false;
-            self.on_move_tab_command(
-                &crate::actions::MoveActiveTabToPane { pane: pane as u64 },
-                window,
-                cx,
-            );
-        }
         let Some(command) = self.command_palette_pending.take() else {
             return;
         };
@@ -152,9 +122,6 @@ impl EditorView {
     }
 
     fn visible_command_specs(&self) -> Vec<&'static CommandSpec> {
-        if self.command_palette_pane_mode {
-            return Vec::new();
-        }
         let query = self.command_palette_query.trim().to_lowercase();
         COMMAND_SPECS
             .iter()
@@ -182,7 +149,7 @@ impl EditorView {
     }
 
     fn command_palette_item_count(&self) -> usize {
-        self.visible_command_specs().len() + self.command_panes().len()
+        self.visible_command_specs().len()
     }
 
     fn command_title(&self, spec: &CommandSpec) -> String {
@@ -211,17 +178,6 @@ impl EditorView {
     }
 
     fn queue_selected_command(&mut self, cx: &mut Context<Self>) {
-        if self.command_palette_pane_mode {
-            if let Some((_, pane)) = self
-                .command_panes()
-                .get(self.command_palette_selected_index)
-            {
-                self.command_palette_pending_pane = Some(*pane);
-                self.command_palette_visible = false;
-                cx.notify();
-            }
-            return;
-        }
         let specs = self.visible_command_specs();
         if let Some(spec) = specs.get(self.command_palette_selected_index) {
             if !self.command_state(spec.id).enabled {
@@ -254,33 +210,6 @@ impl EditorView {
         };
         let specs = self.visible_command_specs();
         let shortcut_bg = styles.quick_open_result_shortcut_bg;
-        let mut pane_rows = Vec::new();
-        for (row, (index, pane)) in self.command_panes().into_iter().enumerate() {
-            pane_rows.push(
-                crate::ui::list::list_item(
-                    self.styles.command_item(),
-                    crate::style::ControlState {
-                        selected: row == self.command_palette_selected_index,
-                        ..Default::default()
-                    },
-                    self.ui_scale,
-                )
-                .id(("command-pane", pane))
-                .child(crate::i18n::move_tab_to_pane_label(
-                    self.ui_language,
-                    index + 1,
-                ))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        this.command_palette_pending_pane = Some(pane);
-                        this.command_palette_visible = false;
-                        cx.notify();
-                    }),
-                ),
-            );
-        }
-
         let rows = specs.into_iter().enumerate().map(|(index, spec)| {
             let selected = index == self.command_palette_selected_index;
             let command = spec.id;
@@ -429,8 +358,7 @@ impl EditorView {
                             .max_h(px(self.scaled(styles.quick_open_results_max_height_px)))
                             .overflow_y_scroll()
                             .track_scroll(&self.command_palette_scroll_handle)
-                            .children(rows)
-                            .children(pane_rows),
+                            .children(rows),
                     )
                     .child(self.render_search_shortcut_footer(
                         crate::i18n::search_menu_footer_label(self.ui_language, "execute"),

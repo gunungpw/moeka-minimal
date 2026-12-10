@@ -16,13 +16,17 @@ workspace inheritance).
    `default-features = false` on `gpui_platform_windows` and only enables the
    `d3d11` renderer. See the comment there (lines 36–39).
 
-2. **`gpui_scheduler` — tolerate late wakes after test finish.**
-   In `src/test_scheduler.rs`, `assert_correct_thread` returns early when the
-   scheduler state is `finished` (lines 583–590, marked "Moeka patch").
-   Moeka's real filesystem worker threads can complete writes after a test
-   ends; upstream's panic-then-drop sequence unwinding through the waking
-   thread trips a checked-future drop assert and aborts the whole test
-   process.
+2. **`gpui_scheduler` — tolerate Moeka filesystem-thread wakes.**
+   In `src/test_scheduler.rs`, `assert_correct_thread` returns early when
+   the scheduler state is `finished`, and when the current thread is named
+   `moeka-filesystem` (both marked "Moeka patch"). Moeka's real filesystem
+   worker threads can complete writes after a test ends — and legitimately
+   during tests (including one-time fontdb initialization) — waking the
+   test scheduler from off-thread. Upstream's panic-then-drop sequence
+   unwinding through the waking thread trips a checked-future drop assert
+   and aborts the whole test process; the during-test tolerance also keeps
+   the suite green under per-process test runners (cargo-nextest), where
+   no earlier test has warmed the fontdb `OnceLock` on the test thread.
 
 ## Updating
 

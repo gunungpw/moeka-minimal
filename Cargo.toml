@@ -30,7 +30,7 @@ path = "src/main.rs"
 # Mac App Store channel: drops the capabilities the sandbox forbids.
 mas = []
 # Opt in to GPUI's test platform for event-dispatch regression tests.
-gpui-test-support = ["gpui/test-support"]
+gpui-test-support = ["gpui/test-support", "moeka-ui/gpui-test-support"]
 # Opt in to the runtime CPU profiler (pprof); off in release builds.
 profiling = ["dep:pprof"]
 

@@ -6,12 +6,6 @@ pub struct RunCommand {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, gpui::Action)]
-#[action(no_json)]
-pub struct MoveActiveTabToPane {
-    pub pane: u64,
-}
-
 actions!(
     markdown_editor,
     [
@@ -121,12 +115,6 @@ actions!(
         ActivatePreviousTab,
         ActivateNextTab,
         PinTab,
-        // Split panes
-        SplitPaneRight,
-        SplitPaneLeft,
-        SplitPaneUp,
-        SplitPaneDown,
-        FocusNextPane,
         // Search
         Find,
         FindNext,

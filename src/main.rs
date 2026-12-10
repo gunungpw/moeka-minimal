@@ -1002,24 +1002,6 @@ fn main() {
                 Some("MarkdownEditor"),
                 cx,
             ),
-            binding(
-                "secondary-\\",
-                Box::new(SplitPaneRight),
-                Some("MarkdownEditor"),
-                cx,
-            ),
-            binding(
-                "secondary-shift-\\",
-                Box::new(SplitPaneDown),
-                Some("MarkdownEditor"),
-                cx,
-            ),
-            binding(
-                "secondary-alt-\\",
-                Box::new(FocusNextPane),
-                Some("MarkdownEditor"),
-                cx,
-            ),
             // Search
             binding("secondary-f", Box::new(Find), Some("MarkdownEditor"), cx),
             binding(

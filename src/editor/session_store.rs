@@ -123,17 +123,12 @@ pub(crate) fn persist_session(editor: &EditorView) {
     } else {
         Vec::new()
     };
-    config.workspaces.order = if has_root {
-        vec![super::app_settings::LegacyWorkspaceKey::Local(root.clone())]
-    } else {
-        Vec::new()
-    };
     config.workspaces.active_root = has_root.then(|| root.clone());
     config
         .workspaces
         .bookmarks
         .retain(|candidate, _| *candidate == root);
-    let session = workspace_session_record(editor, &editor.pane_layout, editor.focused_pane_id);
+    let session = workspace_session_record(editor);
     // Startup/theme refreshes can operate on the default welcome tab before a
     // real restored session is ready. Preserve a previously saved work session
     // instead of overwriting it with that placeholder state.
@@ -151,26 +146,17 @@ pub(crate) fn persist_session(editor: &EditorView) {
     persist_workspace_bookmarks(&snapshot.workspaces);
 }
 
-fn workspace_session_record(
-    editor: &EditorView,
-    layout: &PaneLayout,
-    focused: PaneId,
-) -> SessionConfig {
-    let layout_record = pane_layout_to_record(editor, layout);
-    let focused_record = pane_layout_to_record(editor, &PaneLayout::Leaf(focused));
-    let PaneLayoutRecord::Leaf {
-        tabs,
-        active_tab_id,
-    } = focused_record
-    else {
-        unreachable!()
-    };
+fn workspace_session_record(editor: &EditorView) -> SessionConfig {
     SessionConfig {
-        active_tab_id,
+        active_tab_id: editor.active_tab_id.clone(),
         next_tab_id: Some(editor.next_tab_id),
-        tabs,
-        pane_layout: Some(layout_record),
-        focused_pane_leaf: layout.leaf_ids().iter().position(|id| *id == focused),
+        tabs: editor
+            .tabs
+            .iter()
+            .map(|tab| session_tab_to_record(editor, tab))
+            .collect(),
+        pane_layout: None,
+        focused_pane_leaf: None,
     }
 }
 
@@ -224,10 +210,6 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
         workspaces: config_store::WorkspaceConfig {
             roots: roots.clone(),
             active_root: Some(roots[1].clone()),
-            order: vec![
-                super::app_settings::LegacyWorkspaceKey::Local(roots[1].clone()),
-                super::app_settings::LegacyWorkspaceKey::Local(roots[0].clone()),
-            ],
             ..Default::default()
         },
         sessions: session(0),
@@ -244,8 +226,8 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
     editor.update(cx, |editor, cx| {
         restore_session_config(editor, config, cx);
         assert_eq!(editor.sidebar_root, roots[1]);
-        assert_eq!(editor.visible_pane_ids().len(), 2);
-        assert_eq!(editor.pane_ids().len(), 2);
+        assert_eq!(editor.visible_pane_ids().len(), 1);
+        assert_eq!(editor.pane_ids().len(), 1);
         assert_eq!(editor.active_tab_id.as_deref(), Some("tab-4"));
         assert_eq!(editor.buffer.text(), "draft-1-1");
         assert!(editor.session_restore.pending.contains_key("tab-3"));
@@ -349,45 +331,6 @@ fn session_contains_nonwelcome_tabs(session: &SessionConfig) -> bool {
             .any(|tab| tab.id != WELCOME_TAB_ID || tab.path.is_some())
 }
 
-fn pane_layout_to_record(editor: &EditorView, layout: &PaneLayout) -> PaneLayoutRecord {
-    match layout {
-        PaneLayout::Leaf(pane_id) => {
-            let (tabs, active_tab_id) = if *pane_id == editor.current_pane_id() {
-                (&editor.tabs, &editor.active_tab_id)
-            } else if let Some(index) = editor.pane_index(*pane_id) {
-                (
-                    &editor.panes[index].state.tabs,
-                    &editor.panes[index].state.active_tab_id,
-                )
-            } else {
-                (&editor.tabs, &editor.active_tab_id)
-            };
-            PaneLayoutRecord::Leaf {
-                tabs: tabs
-                    .iter()
-                    .map(|tab| session_tab_to_record(editor, tab))
-                    .collect(),
-                active_tab_id: active_tab_id.clone(),
-            }
-        }
-        PaneLayout::Split {
-            axis,
-            children,
-            flexes,
-        } => PaneLayoutRecord::Split {
-            axis: match axis {
-                SplitAxis::Horizontal => "horizontal".to_string(),
-                SplitAxis::Vertical => "vertical".to_string(),
-            },
-            flexes: flexes.clone(),
-            children: children
-                .iter()
-                .map(|child| pane_layout_to_record(editor, child))
-                .collect(),
-        },
-    }
-}
-
 pub(crate) fn initialize_session_runtime(cx: &Context<EditorView>) {
     let _ = BOOKMARK_EXECUTOR.set(cx.background_executor().clone());
 }
@@ -425,38 +368,6 @@ fn restore_session_config(
         editor.sidebar_visible = true;
         editor.expanded_dirs.insert(root.clone());
     }
-    let restored_layout = config.sessions.pane_layout.as_ref().is_some_and(|layout| {
-        restore_pane_layout(
-            editor,
-            layout,
-            config.sessions.focused_pane_leaf,
-            config.sessions.next_tab_id,
-        )
-    });
-    if !restored_layout {
-        let tabs = config
-            .sessions
-            .tabs
-            .iter()
-            .filter_map(|record| restore_tab_metadata(record, editor.ui_language))
-            .collect::<Vec<_>>();
-        if !tabs.is_empty() {
-            editor.tabs = tabs;
-            editor.active_tab_id = config
-                .sessions
-                .active_tab_id
-                .clone()
-                .filter(|id| editor.tabs.iter().any(|tab| &tab.id == id))
-                .or_else(|| editor.tabs.first().map(|tab| tab.id.clone()));
-            editor.next_tab_id = config
-                .sessions
-                .next_tab_id
-                .unwrap_or_else(|| infer_next_tab_id(&editor.tabs, editor.next_tab_id));
-            editor.active_tab_index_cache.set(None);
-            hydrate_active_tab_state(editor);
-        }
-    }
-
     fn collect(layout: &PaneLayoutRecord, records: &mut Vec<TabSessionRecord>) {
         match layout {
             PaneLayoutRecord::Leaf { tabs, .. } => records.extend(tabs.iter().cloned()),
@@ -467,11 +378,55 @@ fn restore_session_config(
             }
         }
     }
+    fn focused_leaf_active(layout: &PaneLayoutRecord, focused: Option<usize>) -> Option<String> {
+        fn leaves(layout: &PaneLayoutRecord, out: &mut Vec<Option<String>>) {
+            match layout {
+                PaneLayoutRecord::Leaf { active_tab_id, .. } => out.push(active_tab_id.clone()),
+                PaneLayoutRecord::Split { children, .. } => {
+                    for child in children {
+                        leaves(child, out);
+                    }
+                }
+            }
+        }
+        let mut actives = Vec::new();
+        leaves(layout, &mut actives);
+        actives
+            .get(focused.unwrap_or(0))
+            .cloned()
+            .flatten()
+            .or_else(|| actives.into_iter().flatten().next())
+    }
+
+    // Flattened restore: tabs live in one list. Old split-layout records
+    // contribute every leaf's tabs in order, with the focused leaf's
+    // active tab becoming the active tab.
     let mut records = Vec::new();
-    if restored_layout {
-        collect(config.sessions.pane_layout.as_ref().unwrap(), &mut records);
+    let mut active_tab_id = config.sessions.active_tab_id.clone();
+    if let Some(layout) = &config.sessions.pane_layout {
+        // Old split records supersede the flat list (which held only the
+        // focused pane's tabs); collect every leaf's tabs in order.
+        collect(layout, &mut records);
+        active_tab_id =
+            focused_leaf_active(layout, config.sessions.focused_pane_leaf).or(active_tab_id);
     } else {
         records = config.sessions.tabs.clone();
+    }
+    let tabs = records
+        .iter()
+        .filter_map(|record| restore_tab_metadata(record, editor.ui_language))
+        .collect::<Vec<_>>();
+    if !tabs.is_empty() {
+        editor.tabs = tabs;
+        editor.active_tab_id = active_tab_id
+            .filter(|id| editor.tabs.iter().any(|tab| &tab.id == id))
+            .or_else(|| editor.tabs.first().map(|tab| tab.id.clone()));
+        editor.next_tab_id = config
+            .sessions
+            .next_tab_id
+            .unwrap_or_else(|| infer_next_tab_id(&editor.tabs, editor.next_tab_id));
+        editor.active_tab_index_cache.set(None);
+        hydrate_active_tab_state(editor);
     }
     editor.next_tab_id = editor.next_tab_id.max(
         editor
@@ -547,10 +502,7 @@ fn schedule_pending_restores(
     let mut ids = editor
         .all_tabs()
         .filter(|tab| {
-            if !editor
-                .pane_id_for_tab(&tab.id)
-                .is_some_and(|pane| editor.pane_layout.contains(pane))
-            {
+            if editor.pane_id_for_tab(&tab.id).is_none() {
                 return false;
             }
             editor
@@ -909,189 +861,6 @@ fn finish_tab_restore(
     persist_session(editor);
 }
 
-/// Rebuilds the pane tree from a session record. Returns false when nothing
-/// usable was restored (caller falls back to the legacy flat list).
-fn restore_pane_layout(
-    editor: &mut EditorView,
-    record: &PaneLayoutRecord,
-    focused_pane_leaf: Option<usize>,
-    next_tab_id: Option<usize>,
-) -> bool {
-    let mut panes: Vec<Pane> = Vec::new();
-    let Some(mut layout) = build_pane_layout(editor.ui_language, record, &mut panes) else {
-        return false;
-    };
-    if panes.is_empty() {
-        return false;
-    }
-
-    let next_pane_id = panes.iter().map(|pane| pane.id).max().unwrap_or(0) + 1;
-    let leaf_ids = layout.leaf_ids();
-    let focused_id = focused_pane_leaf
-        .and_then(|index| leaf_ids.get(index).copied())
-        .unwrap_or_else(|| layout.first_leaf());
-    if !prune_empty_panes(&mut layout, &mut panes) {
-        return false;
-    }
-    let focused_id = if layout.contains(focused_id) {
-        focused_id
-    } else {
-        layout.first_leaf()
-    };
-
-    editor.next_pane_id = next_pane_id;
-    editor.pane_layout = layout;
-    editor.panes = panes;
-    editor.pane_bounds.clear();
-
-    // Move the focused pane's restored tab state into the root fields
-    // (discarding the default welcome state EditorView::new installed).
-    let focused_index = editor
-        .pane_index(focused_id)
-        .expect("focused pane exists in freshly-built layout");
-    let mut state = std::mem::replace(
-        &mut editor.panes[focused_index].state,
-        PaneState::detached(),
-    );
-    editor.swap_pane_state(&mut state);
-    editor.panes[focused_index].state = PaneState::detached();
-    editor.focused_pane_id = focused_id;
-    editor.swapped_pane_id = None;
-
-    editor.next_tab_id = next_tab_id.unwrap_or_else(|| {
-        let inferred = editor
-            .all_tabs()
-            .filter_map(|tab| {
-                tab.id
-                    .strip_prefix("tab-")
-                    .and_then(|raw| raw.parse::<usize>().ok())
-            })
-            .max()
-            .map(|max| max + 1)
-            .unwrap_or(editor.next_tab_id);
-        inferred
-    });
-
-    // Hydrate every pane's live document state from its active tab snapshot.
-    for pane_id in editor.pane_ids() {
-        editor.with_pane(pane_id, hydrate_active_tab_state);
-    }
-    true
-}
-
-fn build_pane_layout(
-    ui_language: UiLanguage,
-    record: &PaneLayoutRecord,
-    panes: &mut Vec<Pane>,
-) -> Option<PaneLayout> {
-    match record {
-        PaneLayoutRecord::Leaf {
-            tabs,
-            active_tab_id,
-        } => {
-            let mut restored_tabs = Vec::new();
-            for tab_record in tabs {
-                if let Some(tab) = restore_tab_metadata(tab_record, ui_language) {
-                    restored_tabs.push(tab);
-                }
-            }
-            let pane_id = panes.iter().map(|pane| pane.id + 1).max().unwrap_or(0);
-            let mut pane = Pane::new(pane_id);
-            pane.state.active_tab_id = active_tab_id
-                .clone()
-                .filter(|id| restored_tabs.iter().any(|tab| &tab.id == id))
-                .or_else(|| restored_tabs.first().map(|tab| tab.id.clone()));
-            pane.state.tabs = restored_tabs;
-            panes.push(pane);
-            Some(PaneLayout::Leaf(pane_id))
-        }
-        PaneLayoutRecord::Split {
-            axis,
-            flexes,
-            children,
-        } => {
-            let axis = match axis.as_str() {
-                "vertical" => SplitAxis::Vertical,
-                _ => SplitAxis::Horizontal,
-            };
-            let mut built = Vec::new();
-            for child in children {
-                if let Some(child_layout) = build_pane_layout(ui_language, child, panes) {
-                    built.push(child_layout);
-                }
-            }
-            match built.len() {
-                0 => None,
-                1 => Some(built.pop().expect("one child")),
-                _ => {
-                    let flexes = if flexes.len() == built.len() {
-                        flexes.clone()
-                    } else {
-                        vec![1.0; built.len()]
-                    };
-                    Some(PaneLayout::Split {
-                        axis,
-                        children: built,
-                        flexes,
-                    })
-                }
-            }
-        }
-    }
-}
-
-/// Removes leaves that restored no tabs, collapsing their splits so a
-/// terminal-only pane from an older session cannot leave a blank pane behind.
-/// Returns false when no tabbed pane remains.
-fn prune_empty_panes(layout: &mut PaneLayout, panes: &mut Vec<Pane>) -> bool {
-    let empty: Vec<PaneId> = panes
-        .iter()
-        .filter(|pane| pane.state.tabs.is_empty())
-        .map(|pane| pane.id)
-        .collect();
-    if empty.is_empty() {
-        return true;
-    }
-
-    fn prune(node: &mut PaneLayout, empty: &[PaneId]) -> bool {
-        match node {
-            PaneLayout::Leaf(id) => !empty.contains(id),
-            PaneLayout::Split {
-                children, flexes, ..
-            } => {
-                let old_children = std::mem::take(children);
-                let old_flexes = std::mem::take(flexes);
-                let mut kept = Vec::new();
-                let mut kept_flexes = Vec::new();
-                for (index, mut child) in old_children.into_iter().enumerate() {
-                    if prune(&mut child, empty) {
-                        kept.push(child);
-                        kept_flexes.push(old_flexes.get(index).copied().unwrap_or(1.0));
-                    }
-                }
-                match kept.len() {
-                    0 => false,
-                    1 => {
-                        *node = kept.pop().expect("one surviving child");
-                        true
-                    }
-                    _ => {
-                        *children = kept;
-                        *flexes = kept_flexes;
-                        true
-                    }
-                }
-            }
-        }
-    }
-
-    if !prune(layout, &empty) {
-        return false;
-    }
-    panes.retain(|pane| !empty.contains(&pane.id));
-    true
-}
-
 fn hydrate_active_tab_state(editor: &mut EditorView) {
     let Some(index) = editor.active_tab_index() else {
         return;
@@ -1214,9 +983,7 @@ fn restore_tab_metadata(record: &TabSessionRecord, ui_language: UiLanguage) -> O
     let saved_kind = record.file_kind.as_deref().and_then(deserialize_file_kind);
     // Until the source is verified, no save/autosave/watcher path may target it.
     // Recovery drafts remain editable; unknown source contents are non-text placeholders.
-    let file_kind = if record.recovery.text.is_none()
-        && (record.path.is_some() || record.file_kind.as_deref() == Some("whiteboard"))
-    {
+    let file_kind = if record.recovery.text.is_none() && record.path.is_some() {
         Some(FileKind::Binary)
     } else {
         saved_kind
@@ -1306,17 +1073,6 @@ fn load_restored_tab(
     record: &TabSessionRecord,
     ui_language: UiLanguage,
 ) -> io::Result<RestoredTabData> {
-    // Old canvas sessions did not store their document in the text snapshot.
-    // Without a source or recovery text, an empty buffer is not recovered data.
-    if record.file_kind.as_deref() == Some("whiteboard")
-        && record.path.is_none()
-        && record.recovery.text.is_none()
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            crate::i18n::runtime::RuntimeText::RecoveryUnavailable.to_string(),
-        ));
-    }
     let saved_kind = record.file_kind.as_deref().and_then(deserialize_file_kind);
     let bytes = record.path.as_deref().map(fs::read).transpose()?;
     let mut file_kind = bytes
@@ -1575,9 +1331,7 @@ fn deserialize_file_kind(value: &str) -> Option<FileKind> {
         "image" => Some(FileKind::Image),
         "pdf" => Some(FileKind::Binary),
         "binary" => Some(FileKind::Binary),
-        "whiteboard" => Some(FileKind::Text),
-        // Code-file editing was removed: legacy code tabs restore as text.
-        _ => value.strip_prefix("code:").map(|_| FileKind::Text),
+        _ => None,
     }
 }
 
@@ -1763,40 +1517,6 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_tabs_and_empty_leaves_keep_split_layout_and_view_flags() {
-        let record = text_tab_record(Some(PathBuf::from("/unavailable-share/note.md")), None);
-        let layout = PaneLayoutRecord::Split {
-            axis: "vertical".into(),
-            flexes: vec![2.0, 1.0],
-            children: vec![
-                PaneLayoutRecord::Leaf {
-                    tabs: vec![record.clone()],
-                    active_tab_id: Some(record.id.clone()),
-                },
-                PaneLayoutRecord::Leaf {
-                    tabs: Vec::new(),
-                    active_tab_id: None,
-                },
-            ],
-        };
-        let mut panes = Vec::new();
-        let built = build_pane_layout(UiLanguage::English, &layout, &mut panes).unwrap();
-        assert_eq!(built.leaf_ids(), vec![0, 1]);
-        assert_eq!(panes.len(), 2);
-        assert_eq!(panes[0].state.active_tab_id, Some(record.id));
-        assert!(panes[0].state.tabs[0].reading_mode);
-        assert!(panes[0].state.tabs[0].editor_left_aligned);
-        assert!(panes[1].state.tabs.is_empty());
-        match built {
-            PaneLayout::Split { axis, flexes, .. } => {
-                assert_eq!(axis, SplitAxis::Vertical);
-                assert_eq!(flexes, vec![2.0, 1.0]);
-            }
-            _ => panic!("split was collapsed"),
-        }
-    }
-
-    #[test]
     fn source_mode_restore_and_roundtrip_prefer_source_over_reading() {
         for reading_mode in [false, true] {
             let mut record = text_tab_record(None, Some("draft"));
@@ -1923,51 +1643,6 @@ mod tests {
     }
 
     #[test]
-    fn split_pane_restore_keeps_source_word_wrap_and_modes_independent() {
-        let mut source = text_tab_record(None, Some("source pane"));
-        source.id = "tab-source".into();
-        source.view.source_mode = true;
-        source.view.source_word_wrap = false;
-        source.view.editor_left_aligned = false;
-        let mut reading = text_tab_record(None, Some("reading pane"));
-        reading.id = "tab-reading".into();
-        let layout = PaneLayoutRecord::Split {
-            axis: "horizontal".into(),
-            flexes: vec![1.0, 2.0],
-            children: vec![
-                PaneLayoutRecord::Leaf {
-                    active_tab_id: Some(source.id.clone()),
-                    tabs: vec![source],
-                },
-                PaneLayoutRecord::Leaf {
-                    active_tab_id: Some(reading.id.clone()),
-                    tabs: vec![reading],
-                },
-            ],
-        };
-        let encoded = serde_yaml_ng::to_string(&layout).unwrap();
-        let decoded = serde_yaml_ng::from_str(&encoded).unwrap();
-        let mut panes = Vec::new();
-        let built = build_pane_layout(UiLanguage::English, &decoded, &mut panes).unwrap();
-
-        assert_eq!(built.leaf_ids(), vec![0, 1]);
-        assert_eq!(panes[0].state.active_tab_id.as_deref(), Some("tab-source"));
-        assert!(panes[0].state.tabs[0].source_mode);
-        assert!(!panes[0].state.tabs[0].reading_mode);
-        assert!(!panes[0].state.tabs[0].source_word_wrap);
-        assert!(!panes[0].state.tabs[0].editor_left_aligned);
-        assert_eq!(panes[1].state.active_tab_id.as_deref(), Some("tab-reading"));
-        assert!(!panes[1].state.tabs[0].source_mode);
-        assert!(panes[1].state.tabs[0].reading_mode);
-        assert!(panes[1].state.tabs[0].source_word_wrap);
-        assert!(panes[1].state.tabs[0].editor_left_aligned);
-        assert!(tab_to_record(&panes[0].state.tabs[0]).view.source_mode);
-        assert!(!tab_to_record(&panes[1].state.tabs[0]).view.source_mode);
-        assert!(!tab_to_record(&panes[0].state.tabs[0]).view.source_word_wrap);
-        assert!(tab_to_record(&panes[1].state.tabs[0]).view.source_word_wrap);
-    }
-
-    #[test]
     fn hydration_never_replaces_an_edit_or_a_save_as() {
         let record = text_tab_record(
             Some(PathBuf::from("/unavailable-share/note.md")),
@@ -2027,198 +1702,6 @@ mod tests {
         assert_eq!(loaded.snapshot.text, "unsaved draft");
         assert!(loaded.file_kind.supports_text_buffer());
         assert_eq!(loaded.recovery.source_path, Some(path));
-    }
-
-    #[test]
-    fn legacy_whiteboard_restore_keeps_exact_text_and_roundtrips_as_text() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("board.moeka");
-        let text = "{ \"elements\": [], \"unknown\": \"保留\" }\r\n";
-        fs::write(&path, text).unwrap();
-        let mut record = text_tab_record(Some(path.clone()), None);
-        record.file_kind = Some("whiteboard".into());
-        record.is_pinned = true;
-        let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
-        assert_eq!(restored.file_kind, Some(FileKind::Text));
-        assert_eq!(restored.snapshot.text, text);
-        assert_eq!(restored.path, Some(path.clone()));
-        assert!(!restored.is_dirty);
-        assert!(restored.is_pinned);
-        assert_eq!(restored.id, record.id);
-        assert_eq!(restored.history.saved_text.as_deref(), Some(text));
-        let saved = tab_to_record(&restored);
-        assert_eq!(saved.file_kind.as_deref(), Some("text"));
-        let encoded = serde_yaml_ng::to_string(&saved).unwrap();
-        let decoded = serde_yaml_ng::from_str(&encoded).unwrap();
-        let reopened = restore_tab_from_record(&decoded, UiLanguage::English).unwrap();
-        assert_eq!(reopened.snapshot.text, text);
-        assert_eq!(reopened.file_kind, Some(FileKind::Text));
-        assert_eq!(fs::read(&path).unwrap(), text.as_bytes());
-    }
-
-    #[test]
-    fn legacy_whiteboard_recovery_requires_a_verified_source_hash() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("board.moeka");
-        let disk = "{ \"elements\": [] }";
-        let draft = "unsaved raw text, not necessarily JSON";
-        fs::write(&path, disk).unwrap();
-        for hash in [
-            None,
-            Some(file_ops::content_hash(b"old source")),
-            Some(file_ops::content_hash(disk.as_bytes())),
-        ] {
-            let verified =
-                hash.as_deref() == Some(file_ops::content_hash(disk.as_bytes()).as_str());
-            let mut record = text_tab_record(Some(path.clone()), Some(draft));
-            record.file_kind = Some("whiteboard".into());
-            record.recovery.source_content_hash = hash;
-            let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
-            assert_eq!(restored.file_kind, Some(FileKind::Text));
-            assert_eq!(restored.snapshot.text, draft);
-            assert_eq!(restored.path, verified.then(|| path.clone()));
-            assert!(restored.is_dirty);
-            assert_eq!(restored.recovery, record.recovery);
-            let saved = tab_to_record(&restored);
-            assert_eq!(saved.file_kind.as_deref(), Some("text"));
-            let reopened = restore_tab_from_record(&saved, UiLanguage::English).unwrap();
-            assert_eq!(reopened.snapshot.text, draft);
-            assert_eq!(reopened.path, restored.path);
-            assert!(reopened.is_dirty);
-            assert_eq!(fs::read_to_string(&path).unwrap(), disk);
-        }
-    }
-
-    #[test]
-    fn legacy_whiteboard_unavailable_sources_preserve_recovery_and_pending_identity() {
-        let dir = tempdir().unwrap();
-        // Reading a directory fails on every supported platform, even as root.
-        for path in [dir.path().join("missing.moeka"), dir.path().to_path_buf()] {
-            for recovery in [None, Some("unsaved canvas JSON")] {
-                let mut record = text_tab_record(Some(path.clone()), recovery);
-                record.file_kind = Some("whiteboard".into());
-                record.is_pinned = true;
-                let metadata = restore_tab_metadata(&record, UiLanguage::English).unwrap();
-                assert!(metadata.path.is_none());
-                assert_eq!(metadata.is_dirty, recovery.is_some());
-                assert_eq!(
-                    metadata.file_kind.as_ref().unwrap().supports_text_buffer(),
-                    recovery.is_some()
-                );
-                let pending = PendingTabRestore {
-                    record: record.clone(),
-                    initial_text: recovery.unwrap_or_default().into(),
-                    loading: false,
-                };
-                assert_eq!(pending_tab_to_record(&metadata, &pending), record);
-                assert!(load_restored_tab(&record, UiLanguage::English).is_err());
-                let restored = restore_tab_from_record(&record, UiLanguage::English);
-                if let Some(draft) = recovery {
-                    let restored = restored.unwrap();
-                    assert_eq!(restored.snapshot.text, draft);
-                    assert_eq!(restored.recovery.source_path.as_ref(), Some(&path));
-                    assert_eq!(restored.file_kind, Some(FileKind::Text));
-                } else {
-                    assert!(restored.is_none());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn legacy_whiteboard_without_a_source_needs_actual_recovery_text() {
-        for recovery in [None, Some(""), Some("{\"elements\":[\"draft\"]}")] {
-            let mut record = text_tab_record(None, recovery);
-            record.file_kind = Some("whiteboard".into());
-            let restored = restore_tab_from_record(&record, UiLanguage::English);
-            if let Some(text) = recovery {
-                let restored = restored.unwrap();
-                assert_eq!(restored.snapshot.text, text);
-                assert_eq!(restored.file_kind, Some(FileKind::Text));
-                assert!(restored.path.is_none());
-                assert!(restored.is_dirty);
-                let saved = tab_to_record(&restored);
-                assert_eq!(saved.file_kind.as_deref(), Some("text"));
-                assert_eq!(saved.recovery.text.as_deref(), Some(text));
-            } else {
-                assert!(restored.is_none());
-                assert_eq!(
-                    restore_tab_metadata(&record, UiLanguage::English)
-                        .unwrap()
-                        .file_kind,
-                    Some(FileKind::Binary)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn legacy_whiteboard_binary_sources_are_not_empty_text_documents() {
-        let dir = tempdir().unwrap();
-        let path = dir.path().join("board.moeka");
-        let bytes = [0, 0xff, 1, 0xfe];
-        fs::write(&path, bytes).unwrap();
-        for recovery in [None, Some("unsaved text")] {
-            let mut record = text_tab_record(Some(path.clone()), recovery);
-            record.file_kind = Some("whiteboard".into());
-            let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
-            if let Some(text) = recovery {
-                assert_eq!(restored.snapshot.text, text);
-                assert_eq!(restored.file_kind, Some(FileKind::Text));
-                assert!(restored.path.is_none());
-                assert!(restored.is_dirty);
-            } else {
-                assert_eq!(restored.file_kind, Some(FileKind::Binary));
-                assert_eq!(restored.path, Some(path.clone()));
-                assert!(!restored.is_dirty);
-            }
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-        }
-    }
-
-    #[test]
-    fn legacy_whiteboard_split_panes_preserve_tab_order_and_view_state() {
-        let mut first = text_tab_record(None, Some("first draft"));
-        first.file_kind = Some("whiteboard".into());
-        first.is_pinned = true;
-        let mut second = first.clone();
-        second.id = "tab-2".into();
-        second.is_pinned = false;
-        second.recovery.text = Some("second draft".into());
-        let mut third = second.clone();
-        third.id = "tab-3".into();
-        let layout = PaneLayoutRecord::Split {
-            axis: "horizontal".into(),
-            flexes: vec![1.0, 2.0],
-            children: vec![
-                PaneLayoutRecord::Leaf {
-                    active_tab_id: Some(second.id.clone()),
-                    tabs: vec![first.clone(), second.clone()],
-                },
-                PaneLayoutRecord::Leaf {
-                    active_tab_id: Some(third.id.clone()),
-                    tabs: vec![third.clone()],
-                },
-            ],
-        };
-        let mut panes = Vec::new();
-        let built = build_pane_layout(UiLanguage::English, &layout, &mut panes).unwrap();
-        assert_eq!(built.leaf_ids(), vec![0, 1]);
-        assert_eq!(panes[0].state.active_tab_id.as_deref(), Some("tab-2"));
-        assert_eq!(panes[1].state.active_tab_id.as_deref(), Some("tab-3"));
-        for (tab, record) in panes
-            .iter()
-            .flat_map(|pane| &pane.state.tabs)
-            .zip([first, second, third])
-        {
-            assert_eq!(tab.id, record.id);
-            assert_eq!(tab.is_pinned, record.is_pinned);
-            assert!(tab.is_dirty);
-            assert_eq!(tab.file_kind, Some(FileKind::Text));
-            assert_eq!(tab.snapshot.text, record.recovery.text.clone().unwrap());
-            assert_eq!(tab.snapshot.scroll_offset, record.view.scroll_offset);
-            assert_eq!(tab.recovery, record.recovery);
-        }
     }
 
     #[test]
@@ -2293,12 +1776,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_code_file_kinds_restore_as_plain_text() {
-        assert_eq!(deserialize_file_kind("code:rust"), Some(FileKind::Text));
-        assert_eq!(serialize_file_kind(&FileKind::Text), "text");
-    }
-
-    #[test]
     fn terminal_tabs_are_not_restored() {
         let record = TabSessionRecord {
             id: "tab-1".to_string(),
@@ -2313,50 +1790,6 @@ mod tests {
             history: TabHistoryIndex::default(),
         };
         assert!(restore_tab_from_record(&record, UiLanguage::English).is_none());
-    }
-
-    #[test]
-    fn terminal_only_panes_are_pruned_from_restored_layouts() {
-        let terminal = TabSessionRecord {
-            id: "terminal-1".to_string(),
-            kind: "terminal".to_string(),
-            title: "Terminal".to_string(),
-            ..TabSessionRecord::default()
-        };
-        let record = PaneLayoutRecord::Split {
-            axis: "horizontal".to_string(),
-            flexes: vec![3.0, 1.0],
-            children: vec![
-                PaneLayoutRecord::Leaf {
-                    tabs: vec![text_tab_record(None, Some("draft"))],
-                    active_tab_id: Some("tab-1".to_string()),
-                },
-                PaneLayoutRecord::Leaf {
-                    tabs: vec![terminal],
-                    active_tab_id: Some("terminal-1".to_string()),
-                },
-            ],
-        };
-        let mut panes = Vec::new();
-        let mut layout = build_pane_layout(UiLanguage::English, &record, &mut panes).unwrap();
-        assert_eq!(panes.len(), 2);
-        assert!(prune_empty_panes(&mut layout, &mut panes));
-        assert_eq!(panes.len(), 1);
-        assert!(matches!(layout, PaneLayout::Leaf(_)));
-        assert_eq!(panes[0].state.tabs.len(), 1);
-
-        let terminal_only = PaneLayoutRecord::Leaf {
-            tabs: vec![TabSessionRecord {
-                id: "terminal-2".to_string(),
-                kind: "terminal".to_string(),
-                ..TabSessionRecord::default()
-            }],
-            active_tab_id: Some("terminal-2".to_string()),
-        };
-        let mut panes = Vec::new();
-        let mut layout =
-            build_pane_layout(UiLanguage::English, &terminal_only, &mut panes).unwrap();
-        assert!(!prune_empty_panes(&mut layout, &mut panes));
     }
 
     #[test]

@@ -8,8 +8,6 @@ Moeka is a simple, fluid, fully local **Markdown editing app**. It is easy to us
 Moeka uses `Markdown` as its text format. Markdown is ideal for writers because it stays readable without getting in the way of drafting. You can preview supported syntax from the context menu, use the listed [shortcuts](#table-support), or type `/` on an empty line to open the format menu and search for the format you need.
 
 > A Markdown-formatted document should be publishable as plain text, without looking like it has been marked up with tags or formatting instructions. Its syntax is made entirely of punctuation characters, carefully chosen so they look like what they mean. Asterisks around a word actually look like emphasis, and list markers look like lists. -- John Gruber
-
-![Moeka website](https://moeka.app/images/website.png)
 ### Unordered List
 - This is an unordered list.
   - This is a nested unordered list.

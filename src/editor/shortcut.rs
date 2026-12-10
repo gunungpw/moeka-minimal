@@ -58,9 +58,6 @@ pub(crate) enum CommandId {
     AddCursorBelow,
     ToggleWordWrap,
     ToggleLeftAlign,
-    SplitRight,
-    SplitDown,
-    FocusNextPane,
     ReopenClosedTab,
     NextTab,
     PreviousTab,
@@ -172,9 +169,6 @@ impl CommandId {
             Self::AddCursorBelow => Box::new(AddCursorBelow),
             Self::ToggleWordWrap => Box::new(ToggleWordWrap),
             Self::ToggleLeftAlign => Box::new(ToggleEditorLeftAlign),
-            Self::SplitRight => Box::new(SplitPaneRight),
-            Self::SplitDown => Box::new(SplitPaneDown),
-            Self::FocusNextPane => Box::new(FocusNextPane),
             Self::ReopenClosedTab => Box::new(ReopenClosedTab),
             Self::NextTab => Box::new(ActivateNextTab),
             Self::PreviousTab => Box::new(ActivatePreviousTab),
@@ -236,9 +230,6 @@ impl CommandId {
             Self::AddCursorBelow => "Add a cursor on the line below",
             Self::ToggleWordWrap => "Turn soft wrapping on or off",
             Self::ToggleLeftAlign => "Left align or centre the editor content",
-            Self::SplitRight => "Split the editor to the right",
-            Self::SplitDown => "Split the editor downwards",
-            Self::FocusNextPane => "Move focus to the next pane",
             Self::ReopenClosedTab => "Reopen the most recently closed tab",
             Self::NextTab => "Activate the next tab",
             Self::PreviousTab => "Activate the previous tab",
@@ -301,9 +292,6 @@ impl CommandId {
             Self::AddCursorBelow => "add_cursor_below",
             Self::ToggleWordWrap => "toggle_word_wrap",
             Self::ToggleLeftAlign => "toggle_left_align",
-            Self::SplitRight => "split_right",
-            Self::SplitDown => "split_down",
-            Self::FocusNextPane => "focus_next_pane",
             Self::ReopenClosedTab => "reopen_closed_tab",
             Self::NextTab => "next_tab",
             Self::PreviousTab => "previous_tab",
@@ -870,7 +858,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
             disabled: false,
             items: menu_sections([
                 e(&[E::Back, E::Forward]),
-                c(&[C::PreviousTab, C::NextTab, C::FocusNextPane]),
+                c(&[C::PreviousTab, C::NextTab]),
                 sub(
                     label("menu_cursor_navigation"),
                     [
@@ -885,23 +873,14 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
             disabled: false,
             items: menu_sections([
                 e(&[E::Minimize, E::Maximize, E::Fullscreen]),
-                [
-                    sub(
-                        label("menu_tabs"),
-                        [
-                            c(&[C::PinTab, C::ReopenClosedTab]),
-                            e(&[E::KeepTab]),
-                            e(&[E::CloseOthers, E::CloseLeft, E::CloseRight, E::CloseSaved]),
-                        ],
-                    ),
-                    sub(
-                        label("menu_panes"),
-                        [
-                            c(&[C::SplitRight, C::SplitDown]),
-                            e(&[E::SplitLeft, E::SplitUp, E::MoveTab]),
-                        ],
-                    ),
-                ]
+                [sub(
+                    label("menu_tabs"),
+                    [
+                        c(&[C::PinTab, C::ReopenClosedTab]),
+                        e(&[E::KeepTab]),
+                        e(&[E::CloseOthers, E::CloseLeft, E::CloseRight, E::CloseSaved]),
+                    ],
+                )]
                 .into_iter()
                 .flatten()
                 .collect(),
@@ -1266,9 +1245,6 @@ const BASE_COMMAND_SPECS: &[CommandSpec] = &[
     command_labelled(CommandId::AddCursorBelow, "Edit", "add_cursor_below"),
     command_labelled(CommandId::ToggleWordWrap, "View", "toggle_word_wrap"),
     command_labelled(CommandId::ToggleLeftAlign, "View", "toggle_left_align"),
-    command_labelled(CommandId::SplitRight, "View", "split_right"),
-    command_labelled(CommandId::SplitDown, "View", "split_down"),
-    command_labelled(CommandId::FocusNextPane, "View", "focus_next_pane"),
     command_labelled(CommandId::ReopenClosedTab, "Tab", "reopen_closed_tab"),
     command_labelled(CommandId::NextTab, "Tab", "next_tab"),
     command_labelled(CommandId::PreviousTab, "Tab", "previous_tab"),

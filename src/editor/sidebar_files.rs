@@ -278,9 +278,6 @@ impl EditorView {
                 }
             });
         }
-        for pane_id in self.pane_ids() {
-            self.remove_pane_if_empty(pane_id, cx);
-        }
         self.selected_sidebar_paths
             .retain(|selected| !deleted.iter().any(|path| selected.starts_with(path)));
 
@@ -1074,7 +1071,6 @@ impl EditorView {
             return;
         }
         let reveal_sidebar = !self.sidebar_visible;
-        debug_assert!(self.swapped_pane_id.is_none());
         self.focused_starred_path = None;
         fs_task::register_workspace_root(&path);
         self.sidebar_root = path.clone();

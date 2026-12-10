@@ -8,8 +8,6 @@ Moeka es una **aplicación de edición Markdown** sencilla, fluida y totalmente 
 Moeka usa `Markdown` como formato de texto. Markdown es ideal para escribir porque mantiene buena legibilidad sin interrumpir la creación. Puedes previsualizar la sintaxis admitida desde el menú contextual, usar los [atajos](#compatibilidad-con-tablas) o escribir `/` en una línea vacía para abrir el menú de formato y buscar el formato deseado por palabra clave.
 
 > Un documento Markdown debería poder publicarse como texto plano, sin estilos de formato. Su sintaxis está formada solo por signos de puntuación elegidos para parecerse a lo que significan: los asteriscos parecen énfasis y los marcadores de lista parecen listas. -- John Gruber
-
-![Sitio web de Moeka](https://moeka.app/images/website.png)
 ### Lista sin orden
 - Esta es una lista sin orden.
   - Esta es una lista anidada.

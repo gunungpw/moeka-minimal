@@ -1,57 +1,15 @@
-//! Split-pane rendering: the recursive pane layout tree, per-pane leaf chrome
-//! (tab bar + content), divider resize handles, and the per-pane editor pane
-//! body extracted from `render.rs`.
+//! Single-pane rendering: leaf chrome (tab bar + content) and the editor
+//! pane body extracted from `render.rs`.
 
-use crate::ui::self_drawn::{DropIndicatorControl, ResizeHandleControl, ScrollbarControl};
+use crate::ui::self_drawn::ScrollbarControl;
 
 use gpui::{
-    AnyElement, Bounds, CursorStyle, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Point, ScrollEvent, SharedString, Window, canvas, deferred, div, prelude::*, px, relative,
+    AnyElement, CursorStyle, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ScrollEvent, SharedString, Window, canvas, deferred, div, prelude::*, px,
 };
 
 use super::tooltip::toolbar_anchor_bounds;
 use super::*;
-
-/// Minimum pane size (px, unscaled) enforced while dragging a divider.
-const MIN_PANE_MAIN_AXIS_PX: f32 = 140.0;
-
-/// Normalized half-size of the central "merge" zone. Outside it, the pane is
-/// partitioned diagonally into four half-pane split zones, so e.g. anywhere in
-/// the right half (outside the center box) splits right.
-const SPLIT_DROP_CENTER_FRACTION: f32 = 0.2;
-
-/// Computes the split direction for a tab dragged over a pane's content area.
-/// The pane is split into a small central merge zone and four half-pane edge
-/// zones (nearest edge in normalized coordinates, i.e. quadrants along the
-/// diagonals).
-fn split_drop_direction(
-    bounds: Bounds<gpui::Pixels>,
-    position: Point<gpui::Pixels>,
-) -> Option<SplitDirection> {
-    let width = f32::from(bounds.size.width).max(1.0);
-    let height = f32::from(bounds.size.height).max(1.0);
-    let fx = ((f32::from(position.x) - f32::from(bounds.origin.x)) / width).clamp(0.0, 1.0);
-    let fy = ((f32::from(position.y) - f32::from(bounds.origin.y)) / height).clamp(0.0, 1.0);
-    let center = SPLIT_DROP_CENTER_FRACTION;
-    if (fx - 0.5).abs() <= center && (fy - 0.5).abs() <= center {
-        return None;
-    }
-    let candidates = [
-        (SplitDirection::Up, fy),
-        (SplitDirection::Right, 1.0 - fx),
-        (SplitDirection::Down, 1.0 - fy),
-        (SplitDirection::Left, fx),
-    ];
-    candidates
-        .into_iter()
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(direction, _)| direction)
-}
-
-/// How far (px) outside every pane a dragged tab may be while still snapping
-/// to the nearest pane's edge. Dropping right at a window/pane border often
-/// lands the cursor a few pixels outside the recorded bounds.
-const SPLIT_DROP_SNAP_TOLERANCE_PX: f32 = 48.0;
 
 impl EditorView {
     fn ensure_editor_pane_views(
@@ -103,82 +61,6 @@ impl EditorView {
             max_opacity: self.styles.cursor.cursor_opacity_max,
         }
     }
-
-    /// Resolves which pane (and which split edge, None = merge) a dragged tab
-    /// at `position` is targeting. Called from the drag source's
-    /// `on_drag_move` handler, which is the only listener guaranteed to see
-    /// every move (capture-phase propagation is stopped there), so it
-    /// hit-tests the recorded pane bounds instead of relying on per-pane drag
-    /// listeners. Positions over a pane's tab bar yield no target (tab-bar
-    /// drops reorder/merge instead).
-    pub(super) fn split_drop_target_at(
-        &self,
-        position: Point<gpui::Pixels>,
-    ) -> Option<(PaneId, Option<SplitDirection>)> {
-        let tab_bar_height = self.tab_bar_height();
-        let content_bounds_for = |pane_id: PaneId| -> Option<Bounds<gpui::Pixels>> {
-            let bounds = self.pane_bounds.get(&pane_id)?;
-            Some(Bounds::new(
-                gpui::point(bounds.origin.x, bounds.origin.y + px(tab_bar_height)),
-                gpui::size(
-                    bounds.size.width,
-                    px((f32::from(bounds.size.height) - tab_bar_height).max(0.0)),
-                ),
-            ))
-        };
-
-        // Exact hit first.
-        for pane_id in self.pane_layout.leaf_ids() {
-            let Some(bounds) = self.pane_bounds.get(&pane_id) else {
-                continue;
-            };
-            if !bounds.contains(&position) {
-                continue;
-            }
-            // The leaf bounds include the tab bar strip at the top; drops
-            // there are handled by the tab bar itself.
-            let content_bounds = content_bounds_for(pane_id)?;
-            if !content_bounds.contains(&position) {
-                return None;
-            }
-            return Some((pane_id, split_drop_direction(content_bounds, position)));
-        }
-
-        // No exact hit: dragging flush against a pane or window border often
-        // puts the cursor a few pixels outside the recorded bounds. Snap to
-        // the nearest pane's content area within a tolerance and clamp the
-        // position into it, so edge drops still resolve to that edge.
-        let mut nearest: Option<(PaneId, Bounds<gpui::Pixels>, f32)> = None;
-        for pane_id in self.pane_layout.leaf_ids() {
-            let Some(content_bounds) = content_bounds_for(pane_id) else {
-                continue;
-            };
-            let left = f32::from(content_bounds.origin.x);
-            let top = f32::from(content_bounds.origin.y);
-            let right = left + f32::from(content_bounds.size.width);
-            let bottom = top + f32::from(content_bounds.size.height);
-            let x = f32::from(position.x);
-            let y = f32::from(position.y);
-            let dx = (left - x).max(0.0).max(x - right);
-            let dy = (top - y).max(0.0).max(y - bottom);
-            let distance = dx.hypot(dy);
-            if distance <= SPLIT_DROP_SNAP_TOLERANCE_PX
-                && nearest.as_ref().is_none_or(|(_, _, best)| distance < *best)
-            {
-                nearest = Some((pane_id, content_bounds, distance));
-            }
-        }
-        let (pane_id, content_bounds, _) = nearest?;
-        let left = f32::from(content_bounds.origin.x);
-        let top = f32::from(content_bounds.origin.y);
-        let right = left + f32::from(content_bounds.size.width);
-        let bottom = top + f32::from(content_bounds.size.height);
-        let clamped = gpui::point(
-            px(f32::from(position.x).clamp(left, right - 1.0)),
-            px(f32::from(position.y).clamp(top, bottom - 1.0)),
-        );
-        Some((pane_id, split_drop_direction(content_bounds, clamped)))
-    }
 }
 
 impl EditorView {
@@ -187,7 +69,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let layout = self.pane_layout.clone();
         div()
             .id("workspace-content-column")
             .flex_1()
@@ -203,137 +84,9 @@ impl EditorView {
                     .flex()
                     .flex_row()
                     .overflow_hidden()
-                    .child(self.render_pane_layout(&layout, &mut Vec::new(), window, cx)),
+                    .child(self.render_pane_leaf(self.focused_pane_id, window, cx)),
             )
             .into_any_element()
-    }
-
-    fn render_pane_layout(
-        &mut self,
-        layout: &PaneLayout,
-        path: &mut Vec<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        match layout {
-            PaneLayout::Leaf(pane_id) => self.render_pane_leaf(*pane_id, window, cx),
-            PaneLayout::Split {
-                axis,
-                children,
-                flexes,
-            } => {
-                let axis = *axis;
-                let total: f32 = flexes.iter().sum::<f32>().max(f32::EPSILON);
-                let container = div()
-                    .id(SharedString::from(format!("pane-split-{path:?}")))
-                    .flex_1()
-                    .size_full()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .overflow_hidden()
-                    .flex();
-                let mut element = match axis {
-                    SplitAxis::Horizontal => container.flex_row(),
-                    SplitAxis::Vertical => container.flex_col(),
-                };
-                let child_count = children.len();
-                let divider_thickness = self.pane_divider_thickness();
-                for (index, child) in children.iter().enumerate() {
-                    path.push(index);
-                    let child_element = self.render_pane_layout(child, path, window, cx);
-                    path.pop();
-                    let fraction = flexes.get(index).copied().unwrap_or(1.0) / total;
-                    let is_last = index + 1 == child_count;
-                    let wrapper = div().overflow_hidden();
-                    // The last child absorbs rounding leftovers (and the space
-                    // taken by the solid dividers) so the row always fills
-                    // exactly.
-                    let wrapper = if is_last {
-                        wrapper
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .min_h(px(0.0))
-                            .h_full()
-                            .w_full()
-                    } else {
-                        match axis {
-                            SplitAxis::Horizontal => {
-                                wrapper.flex_none().w(relative(fraction)).h_full()
-                            }
-                            SplitAxis::Vertical => {
-                                wrapper.flex_none().h(relative(fraction)).w_full()
-                            }
-                        }
-                    };
-                    element = element.child(wrapper.child(child_element));
-                    if !is_last {
-                        element = element.child(self.render_pane_divider(
-                            axis,
-                            path.clone(),
-                            index,
-                            divider_thickness,
-                            cx,
-                        ));
-                    }
-                }
-                element.into_any_element()
-            }
-        }
-    }
-
-    /// Divider thickness in logical pixels, snapped to whole device pixels so
-    /// the hairline stays crisp on fractional display scales.
-    fn pane_divider_thickness(&self) -> f32 {
-        ResizeHandleControl::new(
-            &self.styles.self_drawn,
-            self.scaled(1.0),
-            self.last_window_scale_factor,
-            false,
-        )
-        .thickness
-    }
-
-    /// A solid divider strip between two split children. It participates in
-    /// layout (so neighbouring panes can't paint over it) and carries a wider
-    /// absolutely-positioned drag handle straddling the boundary.
-    fn render_pane_divider(
-        &self,
-        axis: SplitAxis,
-        path: Vec<usize>,
-        divider_index: usize,
-        thickness: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let is_active = self.pane_resize_drag.as_ref().is_some_and(|drag| {
-            drag.axis == axis && drag.path == path && drag.divider_index == divider_index
-        });
-        let control = ResizeHandleControl::new(
-            &self.styles.self_drawn,
-            self.scaled(1.0),
-            self.last_window_scale_factor,
-            is_active,
-        );
-        debug_assert_eq!(control.thickness, thickness);
-        let hover_indicator_color = control.active_color;
-        let vertical = axis == SplitAxis::Horizontal;
-        let anchor = control.anchor(vertical);
-        let hit = control.hit(vertical).id(SharedString::from(format!(
-            "pane-divider-{path:?}-{divider_index}"
-        )));
-        let hit = hit
-            .when(is_active, |style| style.bg(hover_indicator_color))
-            .hover(move |style| style.bg(hover_indicator_color))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.start_pane_resize_drag(path.clone(), divider_index, axis, event.position);
-                    cx.notify();
-                }),
-            );
-
-        anchor.child(hit).into_any_element()
     }
 
     fn render_pane_leaf(
@@ -384,87 +137,6 @@ impl EditorView {
                 .when(!has_tabs, |el| el.child(div().flex_1()))
                 .into_any_element()
         })
-    }
-
-    // ── Divider resize drag ─────────────────────────────────────────────
-
-    fn start_pane_resize_drag(
-        &mut self,
-        path: Vec<usize>,
-        divider_index: usize,
-        axis: SplitAxis,
-        position: Point<Pixels>,
-    ) {
-        let Some(PaneLayout::Split { flexes, .. }) = self.pane_layout.node_at_path_mut(&path)
-        else {
-            return;
-        };
-        if divider_index + 1 >= flexes.len() {
-            return;
-        }
-        let start_flexes = (flexes[divider_index], flexes[divider_index + 1]);
-
-        // Estimate the split container's main-axis extent from the union of
-        // its leaves' painted bounds.
-        let container_px = {
-            let node = self
-                .pane_layout
-                .node_at_path_mut(&path)
-                .expect("checked above");
-            let mut min_v = f32::MAX;
-            let mut max_v = f32::MIN;
-            for leaf in node.leaf_ids() {
-                if let Some(bounds) = self.pane_bounds.get(&leaf) {
-                    let (start, end) = match axis {
-                        SplitAxis::Horizontal => (
-                            f32::from(bounds.origin.x),
-                            f32::from(bounds.origin.x) + f32::from(bounds.size.width),
-                        ),
-                        SplitAxis::Vertical => (
-                            f32::from(bounds.origin.y),
-                            f32::from(bounds.origin.y) + f32::from(bounds.size.height),
-                        ),
-                    };
-                    min_v = min_v.min(start);
-                    max_v = max_v.max(end);
-                }
-            }
-            if max_v > min_v { max_v - min_v } else { 1.0 }
-        };
-
-        let start_mouse = match axis {
-            SplitAxis::Horizontal => f32::from(position.x),
-            SplitAxis::Vertical => f32::from(position.y),
-        };
-
-        self.pane_resize_drag = Some(PaneResizeDrag {
-            path,
-            divider_index,
-            axis,
-            start_mouse,
-            start_flexes,
-            container_px,
-        });
-    }
-
-    pub(super) fn update_pane_resize_drag(&mut self, position: Point<Pixels>) {
-        let Some(drag) = self.pane_resize_drag.clone() else {
-            return;
-        };
-        let mouse = match drag.axis {
-            SplitAxis::Horizontal => f32::from(position.x),
-            SplitAxis::Vertical => f32::from(position.y),
-        };
-        let delta_fraction = (mouse - drag.start_mouse) / drag.container_px.max(1.0);
-        let min_fraction = self.scaled(MIN_PANE_MAIN_AXIS_PX) / drag.container_px.max(1.0);
-        if let Some(PaneLayout::Split { flexes, .. }) =
-            self.pane_layout.node_at_path_mut(&drag.path)
-            && drag.divider_index + 1 < flexes.len()
-        {
-            flexes[drag.divider_index] = drag.start_flexes.0;
-            flexes[drag.divider_index + 1] = drag.start_flexes.1;
-            PaneLayout::resize_children(flexes, drag.divider_index, delta_fraction, min_fraction);
-        }
     }
 
     // ── Per-pane editor pane (extracted from render.rs) ─────────────────
@@ -603,13 +275,11 @@ impl EditorView {
                         move |this, dragged: &DraggedSidebarItems, _, cx| {
                             this.clear_sidebar_drag_state(cx);
                             this.clear_sidebar_keyboard_focus();
-                            this.focus_pane(pane_id, cx);
                             this.insert_sidebar_items_as_wiki_links(&dragged.paths, cx);
                         },
                     ))
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                         this.clear_sidebar_drag_state(cx);
-                        this.focus_pane(pane_id, cx);
                         this.import_external_paths_as_attachments(paths.paths(), cx);
                     }))
                     .child(if self.active_tab_is_image() {
@@ -876,35 +546,6 @@ impl EditorView {
                     .when(is_focused_pane, |this| {
                         this.when_some(self.render_outline_rail(cx), |this, rail| this.child(rail))
                     })
-                    .when(
-                        matches!(
-                            self.tab_drag_split_target.or(self.context_menu_pane_target),
-                            Some((id, _)) if id == pane_id
-                        ),
-                        |this| {
-                            let direction = self
-                                .tab_drag_split_target
-                                .or(self.context_menu_pane_target)
-                                .and_then(|(_, direction)| direction);
-                            let overlay = DropIndicatorControl::overlay(self.styles.self_drawn.colors.drop_overlay);
-                            let overlay = match direction {
-                                None => overlay.top_0().left_0().right_0().bottom_0(),
-                                Some(SplitDirection::Up) => {
-                                    overlay.top_0().left_0().right_0().h(relative(0.5))
-                                }
-                                Some(SplitDirection::Down) => {
-                                    overlay.bottom_0().left_0().right_0().h(relative(0.5))
-                                }
-                                Some(SplitDirection::Left) => {
-                                    overlay.top_0().bottom_0().left_0().w(relative(0.5))
-                                }
-                                Some(SplitDirection::Right) => {
-                                    overlay.top_0().bottom_0().right_0().w(relative(0.5))
-                                }
-                            };
-                            this.child(overlay)
-                        },
-                    )
                     .when(
                         self.search_visible
                             && self.active_tab_supports_text_search(),

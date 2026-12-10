@@ -8,8 +8,6 @@ Moeka ist eine schlichte, flüssige und vollständig lokale **Markdown-Editor-Ap
 Moeka verwendet `Markdown` als Textformat. Markdown eignet sich gut für Autorinnen und Autoren, weil es lesbar bleibt und den Schreibfluss nicht stört. Unterstützte Syntax kannst du im Kontextmenü ansehen, über [Kurzbefehle](#tabellenunterstützung) anwenden oder auf einer leeren Zeile `/` eingeben, um das Formatmenü zu öffnen und das gewünschte Format per Stichwort zu suchen.
 
 > Ein Markdown-Dokument sollte als reiner Text veröffentlicht werden können, ohne Formatierungsstile. Seine Syntax besteht vollständig aus Satzzeichen, die so gewählt sind, dass sie wie ihre Bedeutung aussehen: Sternchen wirken wie Hervorhebung, Listenmarker wie Listen. -- John Gruber
-
-![Moeka-Website](https://moeka.app/images/website.png)
 ### Ungeordnete Liste
 - Dies ist eine ungeordnete Liste.
   - Dies ist eine verschachtelte ungeordnete Liste.

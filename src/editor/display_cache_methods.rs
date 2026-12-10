@@ -121,12 +121,6 @@ impl EditorView {
         self.clear_line_display_info();
         self.tab_layout_cache.clear();
         self.layout_dirty = true;
-        // During a pane swap a slot can hold the focused pane's live state.
-        // Invalidate every slot, including the detached placeholder, without
-        // nesting with_pane or assuming that a slot's id identifies its state.
-        for pane in &mut self.panes {
-            pane.state.invalidate_layout_cache();
-        }
     }
 
     pub(crate) fn clear_active_tab_layout_cache(&mut self) {

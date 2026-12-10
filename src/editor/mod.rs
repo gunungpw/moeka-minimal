@@ -38,7 +38,6 @@ mod motion;
 mod navigation_io;
 mod notifications;
 mod outline;
-mod pane;
 mod pending_display;
 mod preview_overlay;
 mod profiler;
@@ -93,9 +92,7 @@ pub(crate) use display_types::{
 };
 pub(crate) use file_list::FileListItem;
 pub(crate) use outline::MarkdownOutlineIndex;
-pub(crate) use pane::{
-    Pane, PaneId, PaneLayout, PaneResizeDrag, PaneState, SplitAxis, SplitDirection,
-};
+
 use pending_display::*;
 pub(crate) use pending_display::{
     ClickScrollAnchor, CodeBlockDisplayAction, CodeBlockDisplayOverride,
@@ -429,31 +426,15 @@ pub struct EditorView {
     pub(crate) active_file_kind_cache: Option<FileKind>,
     pub(crate) next_tab_id: usize,
     pub(crate) preview_open_epoch: usize,
-    // ── Split panes ─────────────────────────────────────────────────
-    // NOTE: every per-document field of this struct must be listed in
-    // `pane_state!` (src/editor/pane.rs) or its value will leak between panes.
-    /// All panes, including the focused one (whose state slot is detached; its
-    /// real state lives in this struct's root fields).
-    pub(crate) panes: Vec<Pane>,
-    /// Recursive split layout over `panes` (leaves are pane ids).
-    pub(crate) pane_layout: PaneLayout,
-    /// The pane that owns keyboard focus and the root document fields.
+    // ── Single pane ─────────────────────────────────────────────────
+    // Split panes were removed: one pane owns the root document fields.
+    // `focused_pane_id` is retained (always the sole pane) because async
+    // identity checks key on it across the editor.
     pub(crate) focused_pane_id: PaneId,
-    /// Set while `with_pane` has temporarily swapped a non-focused pane's
-    /// state into the root fields.
-    pub(crate) swapped_pane_id: Option<PaneId>,
-    pub(crate) next_pane_id: PaneId,
-    /// Screen bounds of each pane's editor content area from the last paint.
+    /// Screen bounds of the pane's editor content area from the last paint.
     pub(crate) pane_bounds: HashMap<PaneId, Bounds<Pixels>>,
     pub(crate) pane_editor_content_views: HashMap<PaneId, gpui::Entity<caret::EditorContentView>>,
     pub(crate) pane_caret_overlay_views: HashMap<PaneId, gpui::Entity<caret::CaretOverlayView>>,
-    /// While a tab drag hovers a pane's content area: the hovered pane and the
-    /// split direction (None = merge into that pane).
-    pub(crate) tab_drag_split_target: Option<(PaneId, Option<SplitDirection>)>,
-    /// Pane previewed by a split/move item in a tab context menu.
-    pub(crate) context_menu_pane_target: Option<(PaneId, Option<SplitDirection>)>,
-    /// An in-progress drag on a divider between two split children.
-    pub(crate) pane_resize_drag: Option<PaneResizeDrag>,
     pub(crate) last_editor_left: f32,
     pub(crate) last_editor_width: f32,
     pub(crate) last_content_left: f32,
@@ -841,8 +822,7 @@ pub struct EditorView {
     #[cfg(target_os = "linux")]
     clear_menu_origin_after_dispatch: bool,
     pending_command_focus_restore: bool,
-    command_palette_pane_mode: bool,
-    command_palette_pending_pane: Option<PaneId>,
+
     pub(crate) indentation_picker_visible: bool,
     pub(crate) indentation_picker_anchor: Option<Bounds<Pixels>>,
     pub(crate) status_bar_indent_button_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -900,6 +880,63 @@ pub struct EditorView {
     pub(crate) runtime_profiler: Option<profiler::RuntimeProfiler>,
     pub(crate) runtime_profile_mouse_move_events: u64,
     pub(crate) runtime_profile_render_frames: u64,
+}
+
+/// The sole pane's identity. Split panes were removed; the id is kept as
+/// the async-identity token threaded through document/image requests.
+pub(crate) type PaneId = usize;
+
+impl EditorView {
+    pub(crate) fn pane_ids(&self) -> Vec<PaneId> {
+        vec![self.focused_pane_id]
+    }
+
+    pub(crate) fn current_pane_id(&self) -> PaneId {
+        self.focused_pane_id
+    }
+
+    /// Runs `f` against the root fields. Single-pane: no state swapping.
+    pub(crate) fn with_pane<R>(&mut self, _pane_id: PaneId, f: impl FnOnce(&mut Self) -> R) -> R {
+        f(self)
+    }
+
+    pub(crate) fn begin_pane_swap(&mut self, _pane_id: PaneId) -> bool {
+        false
+    }
+
+    pub(crate) fn end_pane_swap(&mut self, _pane_id: PaneId) {}
+
+    /// Runs `f` only when `pane_id` is still the (sole) pane.
+    pub(crate) fn with_pane_if_alive<R>(
+        &mut self,
+        pane_id: PaneId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        (pane_id == self.focused_pane_id).then(|| f(self))
+    }
+
+    pub(crate) fn top_left_pane_id(&self) -> PaneId {
+        self.focused_pane_id
+    }
+
+    pub(crate) fn top_right_pane_id(&self) -> PaneId {
+        self.focused_pane_id
+    }
+
+    pub(crate) fn all_tabs(&self) -> impl Iterator<Item = &OpenTab> {
+        self.tabs.iter()
+    }
+
+    pub(crate) fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut OpenTab> {
+        self.tabs.iter_mut()
+    }
+
+    pub(crate) fn pane_id_for_tab(&self, tab_id: &str) -> Option<PaneId> {
+        self.tabs
+            .iter()
+            .any(|tab| tab.id == tab_id)
+            .then_some(self.focused_pane_id)
+    }
 }
 
 impl Drop for EditorView {
@@ -1147,11 +1184,7 @@ impl EditorView {
             active_file_kind_cache: welcome_file_kind,
             next_tab_id: 1,
             preview_open_epoch: 0,
-            panes: vec![Pane::new(0)],
-            pane_layout: PaneLayout::Leaf(0),
             focused_pane_id: 0,
-            swapped_pane_id: None,
-            next_pane_id: 1,
             pane_bounds: HashMap::new(),
             pane_editor_content_views: HashMap::new(),
             pane_caret_overlay_views: HashMap::new(),
@@ -1177,9 +1210,7 @@ impl EditorView {
             format_trigger_opacity_target: 0.0,
             format_trigger_animation_epoch: 0,
             format_trigger_animation_task: None,
-            tab_drag_split_target: None,
-            context_menu_pane_target: None,
-            pane_resize_drag: None,
+
             last_editor_left: 0.0,
             last_editor_width: init_max_width,
             last_content_left: init_padding_left,
@@ -1515,8 +1546,7 @@ impl EditorView {
             #[cfg(target_os = "linux")]
             clear_menu_origin_after_dispatch: false,
             pending_command_focus_restore: false,
-            command_palette_pane_mode: false,
-            command_palette_pending_pane: None,
+
             indentation_picker_visible: false,
             indentation_picker_anchor: None,
             status_bar_indent_button_bounds: Rc::new(Cell::new(None)),
@@ -1571,9 +1601,6 @@ impl EditorView {
             session_store::initialize_session_runtime(cx);
             if restore_session {
                 session_store::restore_session(&mut this, cx);
-            }
-            if this.app_settings.migrate_legacy_stars() {
-                this.save_settings_in_background(cx);
             }
             this.sidebar_starred_collapsed = this.app_settings.starred_collapsed;
             if this.decorations.is_empty() {
@@ -2306,18 +2333,9 @@ impl EditorView {
         self.refresh_localized_inputs(cx);
         use crate::style::InputRole;
 
-        // Visit the live root and stored slots without nesting pane swaps. During
-        // a temporary swap, one stored slot contains the focused pane's inputs.
         let mut updated = std::collections::HashSet::new();
         for (query, replace) in
-            std::iter::once((&self.search_query_editor, &self.search_replace_editor)).chain(
-                self.panes.iter().map(|pane| {
-                    (
-                        &pane.state.search_query_editor,
-                        &pane.state.search_replace_editor,
-                    )
-                }),
-            )
+            std::iter::once((&self.search_query_editor, &self.search_replace_editor))
         {
             for (editor, role) in [(query, InputRole::Search), (replace, InputRole::Replace)] {
                 if let Some(editor) = editor
@@ -4148,14 +4166,6 @@ impl EditorView {
 
     /// Any overlay that owns the pointer while it is open, so window-level
     /// capture handlers must not act on what is painted underneath it.
-    pub(crate) fn modal_overlay_is_open(&self) -> bool {
-        self.context_menu.is_some()
-            || self.dialog.is_some()
-            || self.settings_font_picker.is_some()
-            || self.quick_open_visible
-            || self.command_palette_visible
-            || self.indentation_picker_visible
-    }
 
     pub(crate) fn render_dialog(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use gpui::{CursorStyle, FontWeight, MouseButton, SharedString, div, prelude::*, px};
@@ -8707,53 +8717,6 @@ mod tests {
             horizontal_clip_right_x: None,
             selection_padding_left_px: 0.0,
         }
-    }
-
-    #[test]
-    fn global_layout_invalidation_drops_stored_pane_caches_and_preserves_documents() {
-        let mut panes = [super::pane::Pane::new(0), super::pane::Pane::new(1)];
-        for (index, pane) in panes.iter_mut().enumerate() {
-            pane.state.buffer = crate::buffer::Buffer::from_text("first\nsecond");
-            pane.state.cursor.offset = index + 1;
-            pane.state.scroll_offset = 24.0 * index as f32;
-            pane.state.source_mode = index == 1;
-            pane.state.line_display_info = vec![
-                Some(Box::new(test_line_display_info(&[24.0], 0.0))),
-                Some(Box::new(test_line_display_info(&[48.0], 0.0))),
-            ];
-            pane.state.invalidate_layout_cache();
-        }
-
-        for (index, pane) in panes.iter_mut().enumerate() {
-            assert!(pane.state.line_display_info.is_empty());
-            assert_eq!(pane.state.line_display_info.capacity(), 0);
-            assert!(pane.state.layout_dirty);
-            assert_eq!(pane.state.buffer.text(), "first\nsecond");
-            assert_eq!(pane.state.cursor.offset, index + 1);
-            assert_eq!(pane.state.scroll_offset, 24.0 * index as f32);
-            assert_eq!(pane.state.source_mode, index == 1);
-            // Restoration consumes the full geometry reset once; ordinary pane
-            // swaps must then retain the newly shaped line cache.
-            assert!(pane.state.take_layout_cache_invalidation());
-            assert!(!pane.state.take_layout_cache_invalidation());
-        }
-    }
-
-    #[test]
-    fn global_layout_invalidation_releases_large_sparse_cache_without_refilling_it() {
-        let mut state = super::PaneState::detached();
-        state.line_display_info.resize(1_000_000, None);
-        state.line_display_info[999_999] = Some(Box::new(test_line_display_info(&[24.0], 0.0)));
-        state.invalidate_layout_cache();
-        assert!(state.line_display_info.is_empty());
-        assert_eq!(state.line_display_info.capacity(), 0);
-        assert!(state.take_layout_cache_invalidation());
-
-        state.line_display_info = vec![Some(Box::new(test_line_display_info(&[48.0], 0.0)))];
-        state.invalidate_layout_cache();
-        assert!(state.line_display_info.is_empty());
-        assert!(state.take_layout_cache_invalidation());
-        assert!(!state.take_layout_cache_invalidation());
     }
 
     #[test]

@@ -505,7 +505,6 @@ impl EditorView {
         focus_editor: bool,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.focus_pane_containing_editor_path(path, cx);
         let Some(index) = self.editor_tab_index_for_path(path) else {
             return false;
         };
@@ -575,28 +574,12 @@ impl EditorView {
         }
     }
 
-    /// When `path` is already open in another pane, moves focus there so the
-    /// existing tab is reused instead of opening a duplicate.
-    fn focus_pane_containing_editor_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let owner = self.pane_id_for_editor_path(path).or_else(|| {
-            self.all_tabs()
-                .find(|tab| session_store::restoring_path(self, &tab.id) == Some(path))
-                .and_then(|tab| self.pane_id_for_tab(&tab.id))
-        });
-        if let Some(owner) = owner
-            && owner != self.focused_pane_id
-        {
-            self.focus_pane(owner, cx);
-        }
-    }
-
     pub(crate) fn open_path_in_preview_tab(
         &mut self,
         path: PathBuf,
         focus_editor: bool,
         cx: &mut Context<Self>,
     ) {
-        self.focus_pane_containing_editor_path(&path, cx);
         self.preview_open_epoch = self.preview_open_epoch.wrapping_add(1);
         if let Some(index) = self.editor_tab_index_for_path(&path) {
             self.activate_tab_by_index(index, cx);
@@ -685,7 +668,6 @@ impl EditorView {
         reopen_view: Option<config_store::TabViewState>,
         cx: &mut Context<Self>,
     ) {
-        self.focus_pane_containing_editor_path(&path, cx);
         self.preview_open_epoch = self.preview_open_epoch.wrapping_add(1);
         if let Some(index) = self.editor_tab_index_for_path(&path) {
             self.tabs[index].is_preview = false;
@@ -946,14 +928,7 @@ impl EditorView {
 
     pub(crate) fn close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.cancel_auto_save_for_tab(tab_id);
-        // The tab may live in another pane (e.g. queued closes after a pane
-        // was refocused); move focus there first so the close logic below
-        // operates on the owning pane's tab list.
-        if let Some(owner) = self.pane_id_for_tab(tab_id)
-            && owner != self.focused_pane_id
-        {
-            self.focus_pane(owner, cx);
-        }
+
         let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             self.process_pending_close_queue(cx);
             return;
@@ -989,15 +964,8 @@ impl EditorView {
             self.active_file_kind_cache = None;
             self.pending_close_tab_ids.clear();
             self.release_document_state();
-            // With a split still open the other pane keeps rendering, so only
-            // the single-pane window can drop the shared image cache.
-            if self.panes.len() <= 1 {
-                self.release_document_image_cache();
-            }
+            self.release_document_image_cache();
             self.release_retired_images(cx);
-            // Closing the last tab of a split pane collapses the pane.
-            let pane_id = self.current_pane_id();
-            self.remove_pane_if_empty(pane_id, cx);
             self.restore_tab_after_close(cx);
             cx.notify();
             session_store::persist_session(self);
@@ -1032,15 +1000,12 @@ impl EditorView {
     }
 
     pub(crate) fn request_close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        let Some(owner) = self.pane_id_for_tab(tab_id) else {
+        if self.pane_id_for_tab(tab_id).is_none() {
             self.process_pending_close_queue(cx);
             return;
-        };
+        }
         if self.active_tab_id.as_deref() != Some(tab_id) && self.close_tab_return_to.is_none() {
             self.close_tab_return_to = self.active_tab_id.clone();
-        }
-        if owner != self.focused_pane_id {
-            self.focus_pane(owner, cx);
         }
         self.switch_to_tab(tab_id, cx);
         if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
@@ -1073,11 +1038,8 @@ impl EditorView {
 
     pub(crate) fn restore_tab_after_close(&mut self, cx: &mut Context<Self>) {
         if let Some(previous) = self.close_tab_return_to.take()
-            && let Some(owner) = self.pane_id_for_tab(&previous)
+            && self.pane_id_for_tab(&previous).is_some()
         {
-            if owner != self.focused_pane_id {
-                self.focus_pane(owner, cx);
-            }
             self.switch_to_tab(&previous, cx);
         }
     }
@@ -1381,19 +1343,11 @@ impl EditorView {
     pub(crate) fn open_settings_tab(&mut self, cx: &mut Context<Self>) {
         // Each workspace owns its settings tab; the settings themselves remain shared.
         let existing_owner = self
-            .all_tabs()
-            .find(|tab| {
-                tab.kind == TabKind::Settings
-                    && self
-                        .pane_id_for_tab(&tab.id)
-                        .is_some_and(|pane| self.pane_layout.contains(pane))
-            })
-            .map(|tab| tab.id.clone())
-            .and_then(|id| self.pane_id_for_tab(&id));
-        if let Some(owner) = existing_owner {
-            if owner != self.focused_pane_id {
-                self.focus_pane(owner, cx);
-            }
+            .tabs
+            .iter()
+            .find(|tab| tab.kind == TabKind::Settings)
+            .map(|tab| tab.id.clone());
+        if existing_owner.is_some() {
             self.ensure_settings_tab_first();
             self.activate_tab_by_index(0, cx);
             return;
@@ -1714,22 +1668,6 @@ impl EditorView {
             })
             // Handle drop: reorder on the indicated side of the hovered tab.
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                this.tab_drag_split_target = None;
-                if dragged.source_pane_id != pane_id
-                    || this.pane_id_for_tab(&dragged.tab_id) != Some(pane_id)
-                {
-                    // Cross-pane drop: move the tab into this pane before the
-                    // hovered tab.
-                    let insert_index = this.with_pane(pane_id, |this| {
-                        this.tabs
-                            .iter()
-                            .position(|candidate| candidate.id == drop_tab_id)
-                    });
-                    this.move_tab_to_pane(&dragged.tab_id, pane_id, insert_index, cx);
-                    this.tab_drag_candidate_id = None;
-                    this.tab_dragging_id = None;
-                    return;
-                }
                 let dragged_tab_id = dragged.tab_id.clone();
                 let drop_tab_id = drop_tab_id.clone();
                 this.with_pane(pane_id, move |this| {
@@ -1891,26 +1829,6 @@ impl EditorView {
                         .unwrap_or(true);
                     if moved_enough {
                         this.tab_dragging_id = Some(drag_tab_id.clone());
-                    }
-                    // This handler is the only drag listener guaranteed to see
-                    // every move (capture propagation stops here), so it also
-                    // resolves the split-drop target for the pane under the
-                    // cursor.
-                    let new_target = if this.tab_dragging_id.is_some() {
-                        this.split_drop_target_at(event.event.position).filter(
-                            |(pane, direction)| {
-                                // Merging into the tab's own pane is a no-op;
-                                // don't show the full-pane highlight for it.
-                                direction.is_some()
-                                    || this.pane_id_for_tab(&drag_tab_id) != Some(*pane)
-                            },
-                        )
-                    } else {
-                        None
-                    };
-                    if this.tab_drag_split_target != new_target {
-                        this.tab_drag_split_target = new_target;
-                        cx.notify();
                     }
                 },
             ))
@@ -2371,20 +2289,12 @@ impl EditorView {
                         }
                     })
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                        this.tab_drag_split_target = None;
-                        if dragged.source_pane_id != pane_id
-                            || this.pane_id_for_tab(&dragged.tab_id) != Some(pane_id)
-                        {
-                            this.move_tab_to_pane(&dragged.tab_id, pane_id, Some(0), cx);
-                        } else {
-                            let dragged_tab_id = dragged.tab_id.clone();
-                            this.with_pane(pane_id, move |this| {
-                                if let Some(first_id) = this.tabs.first().map(|tab| tab.id.clone())
-                                {
-                                    this.reorder_tab_before(&dragged_tab_id, &first_id, cx);
-                                }
-                            });
-                        }
+                        let dragged_tab_id = dragged.tab_id.clone();
+                        this.with_pane(pane_id, move |this| {
+                            if let Some(first_id) = this.tabs.first().map(|tab| tab.id.clone()) {
+                                this.reorder_tab_before(&dragged_tab_id, &first_id, cx);
+                            }
+                        });
                         this.tab_drag_candidate_id = None;
                         this.tab_dragging_id = None;
                     })),
@@ -2448,15 +2358,6 @@ impl EditorView {
                 }
             })
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                this.tab_drag_split_target = None;
-                if dragged.source_pane_id != pane_id
-                    || this.pane_id_for_tab(&dragged.tab_id) != Some(pane_id)
-                {
-                    this.move_tab_to_pane(&dragged.tab_id, pane_id, None, cx);
-                    this.tab_drag_candidate_id = None;
-                    this.tab_dragging_id = None;
-                    return;
-                }
                 let dragged_tab_id = dragged.tab_id.clone();
                 this.with_pane(pane_id, move |this| {
                     let current_tab_ids: Vec<String> =
@@ -2614,7 +2515,6 @@ impl EditorView {
             })
             .on_drop(
                 cx.listener(move |this, paths: &gpui::ExternalPaths, _, cx| {
-                    this.focus_pane(pane_id, cx);
                     this.open_external_paths_in_tabs(paths.paths(), cx);
                 }),
             )
@@ -2634,7 +2534,6 @@ impl EditorView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.tab_drag_candidate_id = None;
-                    this.tab_drag_split_target = None;
                     if this.tab_dragging_id.take().is_some() {
                         cx.notify();
                     }
@@ -2644,7 +2543,6 @@ impl EditorView {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.tab_drag_candidate_id = None;
-                    this.tab_drag_split_target = None;
                     if this.tab_dragging_id.take().is_some() {
                         cx.notify();
                     }
@@ -3104,28 +3002,18 @@ mod tests {
             })
         });
         editor.update(cx, |editor, cx| {
-            let mut second = Pane::new(editor.next_pane_id);
-            editor.next_pane_id += 1;
-            second.state.tabs.push(EditorView::build_file_tab(
+            editor.tabs.push(EditorView::build_file_tab(
                 "second".into(),
                 Path::new("second.txt"),
                 b"Second",
                 false,
                 false,
             ));
-            let second_id = second.id;
-            editor.panes.push(second);
-            assert!(editor.pane_layout.split(
-                editor.focused_pane_id,
-                second_id,
-                SplitDirection::Right
-            ));
             assert_eq!(editor.native_window_title(), "First — first.md — Moeka");
-            editor.focus_pane(second_id, cx);
-            editor.activate_tab_by_index_without_persist(0, cx);
+            editor.activate_tab_by_index_without_persist(1, cx);
             assert_eq!(editor.native_window_title(), "second.txt — Moeka");
-            editor.tabs[0].path = None;
-            editor.tabs[0].title = "Terminal\0\nSession".into();
+            editor.tabs[1].path = None;
+            editor.tabs[1].title = "Terminal\0\nSession".into();
             assert!(!editor.native_window_title().contains('\0'));
             assert!(!editor.native_window_title().contains('\n'));
         });

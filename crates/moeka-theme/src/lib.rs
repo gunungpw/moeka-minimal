@@ -259,57 +259,6 @@ pub enum ThemeColorField {
     StatusWarning,
 }
 
-impl ThemeColorField {
-    pub const UI_FIELDS: [Self; 23] = [
-        Self::TextPrimary,
-        Self::TextSecondary,
-        Self::TextBright,
-        Self::TextAccent,
-        Self::TextDanger,
-        Self::TextOnAccent,
-        Self::TextWarning,
-        Self::TextWarningHover,
-        Self::BgPrimary,
-        Self::BgSecondary,
-        Self::BgTertiary,
-        Self::BgElevated,
-        Self::BgHover,
-        Self::BgSelected,
-        Self::BgBar,
-        Self::BgTab,
-        Self::BgTabHover,
-        Self::BgTabActive,
-        Self::BorderPrimary,
-        Self::BorderSecondary,
-        Self::BorderTertiary,
-        Self::BorderDecorative,
-        Self::WindowBorder,
-    ];
-
-    pub const EDITOR_FIELDS: [Self; 20] = [
-        Self::BgCode,
-        Self::BgCodeInline,
-        Self::BorderCodeBlock,
-        Self::Cursor,
-        Self::Selection,
-        Self::LineHighlight,
-        Self::Heading,
-        Self::Bold,
-        Self::Italic,
-        Self::Strikethrough,
-        Self::InlineCode,
-        Self::InlineCodeBg,
-        Self::HighlightBg,
-        Self::Link,
-        Self::SyntaxMarker,
-        Self::ListMarker,
-        Self::CheckboxChecked,
-        Self::GutterHeading,
-        Self::StatusSuccess,
-        Self::StatusWarning,
-    ];
-}
-
 #[macro_export]
 macro_rules! hex_hsla {
     ($hex:literal) => {{

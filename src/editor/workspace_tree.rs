@@ -133,7 +133,6 @@ mod tests {
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                editor.app_settings.workspace_stars.clear();
                 editor.ui_language = UiLanguage::English;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor
@@ -234,7 +233,6 @@ mod tests {
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.simple_mode = true;
-                editor.app_settings.workspace_stars.clear();
                 editor.sidebar_items_cache = Rc::new(
                     (0..100)
                         .map(|index| SidebarItem {
@@ -309,7 +307,6 @@ mod tests {
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                editor.app_settings.workspace_stars.clear();
                 editor
             })
         });
@@ -474,7 +471,6 @@ mod tests {
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                editor.app_settings.workspace_stars.clear();
                 editor.sidebar_items_cache = Rc::new(vec![SidebarItem {
                     name: "folder".into(),
                     path: child.clone(),

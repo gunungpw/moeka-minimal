@@ -6,7 +6,7 @@ use super::*;
 
 impl EditorView {
     pub(crate) fn visible_pane_ids(&self) -> Vec<PaneId> {
-        self.pane_layout.leaf_ids()
+        vec![self.focused_pane_id]
     }
 
     pub(crate) fn reject_workspace_root_mutation(

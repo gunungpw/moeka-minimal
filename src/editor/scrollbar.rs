@@ -216,40 +216,6 @@ struct VerticalScrollbarGeometry {
     thumb_height: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ControlStylePaneStep {
-    Enter(super::PaneId),
-    Leave(super::PaneId),
-    Refresh,
-}
-
-/// Layout-dependent scrollbar visibility must use the pane's existing view
-/// helpers. Restore the caller's routing around that traversal rather than
-/// nesting another swap or approximating visibility from stale opacity values.
-fn control_style_pane_steps(
-    focused: super::PaneId,
-    swapped: Option<super::PaneId>,
-    panes: &[super::PaneId],
-) -> Vec<ControlStylePaneStep> {
-    let mut steps = Vec::new();
-    if let Some(pane) = swapped {
-        steps.push(ControlStylePaneStep::Leave(pane));
-    }
-    for &pane in panes {
-        if pane != focused {
-            steps.push(ControlStylePaneStep::Enter(pane));
-        }
-        steps.push(ControlStylePaneStep::Refresh);
-        if pane != focused {
-            steps.push(ControlStylePaneStep::Leave(pane));
-        }
-    }
-    if let Some(pane) = swapped {
-        steps.push(ControlStylePaneStep::Enter(pane));
-    }
-    steps
-}
-
 impl EditorView {
     /// Reconcile presentation state without rebuilding documents, losing a drag,
     /// or allowing an old animation task to install metrics from the prior spec.
@@ -271,17 +237,7 @@ impl EditorView {
                 self.schedule_panel_scrollbar_idle_fade(kind, cx);
             }
         }
-        for step in
-            control_style_pane_steps(self.focused_pane_id, self.swapped_pane_id, &self.pane_ids())
-        {
-            match step {
-                ControlStylePaneStep::Enter(pane) => {
-                    self.begin_pane_swap(pane);
-                }
-                ControlStylePaneStep::Leave(pane) => self.end_pane_swap(pane),
-                ControlStylePaneStep::Refresh => self.sync_current_pane_control_style_metrics(cx),
-            }
-        }
+        self.sync_current_pane_control_style_metrics(cx);
     }
 
     fn sync_current_pane_control_style_metrics(&mut self, cx: &mut Context<Self>) {
@@ -1161,50 +1117,5 @@ mod style_reconciliation_tests {
         let original = Styles::from_theme(&theme, &theme);
         state.reconcile_style(&original.self_drawn.scrollbar, true);
         assert_eq!((state.width, state.opacity), (6.0, 0.3));
-    }
-}
-
-#[cfg(test)]
-mod pane_refresh_tests {
-    use super::*;
-    use std::collections::HashMap;
-
-    #[test]
-    fn self_drawn_refresh_visits_every_document_and_restores_normal_or_swapped_slots() {
-        let focused = 1;
-        let ids = [7, 1, 3];
-        for swapped in [None, Some(7), Some(3)] {
-            // The focused slot is always a hollow placeholder. In a temporary
-            // swap the selected slot parks the focused document, not itself.
-            let mut root = swapped.unwrap_or(focused);
-            let mut slots = HashMap::from([(1, 99), (7, 7), (3, 3)]);
-            if let Some(pane) = swapped {
-                slots.insert(pane, focused);
-            }
-            let original_root = root;
-            let original_slots = slots.clone();
-            let mut active_swap = swapped;
-            let mut visited = Vec::new();
-            for step in control_style_pane_steps(focused, swapped, &ids) {
-                match step {
-                    ControlStylePaneStep::Enter(pane) => {
-                        assert_eq!(active_swap, None, "a refresh must never nest pane swaps");
-                        std::mem::swap(&mut root, slots.get_mut(&pane).unwrap());
-                        active_swap = Some(pane);
-                    }
-                    ControlStylePaneStep::Leave(pane) => {
-                        assert_eq!(active_swap, Some(pane));
-                        std::mem::swap(&mut root, slots.get_mut(&pane).unwrap());
-                        active_swap = None;
-                    }
-                    ControlStylePaneStep::Refresh => visited.push(root),
-                }
-            }
-            assert_eq!(visited, ids, "each live document is refreshed exactly once");
-            assert_eq!(root, original_root);
-            assert_eq!(slots, original_slots);
-            assert_eq!(active_swap, swapped);
-            assert_eq!(slots[&focused], 99, "the hollow slot is never refreshed");
-        }
     }
 }

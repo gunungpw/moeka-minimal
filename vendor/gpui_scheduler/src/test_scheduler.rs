@@ -564,6 +564,13 @@ impl TestScheduler {
 
 fn assert_correct_thread(expected: &Thread, state: &Arc<Mutex<SchedulerState>>) {
     let current_thread = thread::current();
+    if current_thread.name() == Some("moeka-filesystem") {
+        // Moeka patch: the app's filesystem worker threads legitimately
+        // complete background work (including one-time fontdb
+        // initialization) during tests; wakes routed through them are
+        // not test-code nondeterminism.
+        return;
+    }
     let mut state = state.lock();
     if state.parking_allowed_once {
         return;

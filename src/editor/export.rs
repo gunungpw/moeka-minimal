@@ -12,7 +12,7 @@ pub(crate) enum ExportTarget {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct CopiedExport {
-    pane: pane::PaneId,
+    pane: PaneId,
     tab: Option<String>,
     path: Option<PathBuf>,
 }

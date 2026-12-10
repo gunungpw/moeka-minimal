@@ -392,7 +392,6 @@ impl Element for LineFormatToolbarElement {
             window.set_cursor_style(gpui::CursorStyle::OpenHand, &state.trigger_hitbox);
             let trigger_hitbox = state.trigger_hitbox.clone();
             let editor = self.editor.clone();
-            let pane_id = self.pane_id;
             window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
                 if !phase.capture()
                     || event.button != gpui::MouseButton::Left
@@ -401,7 +400,6 @@ impl Element for LineFormatToolbarElement {
                     return;
                 }
                 editor.update(cx, |this, cx| {
-                    this.focus_pane(pane_id, cx);
                     if let Some(line) = this.line_format_toolbar_line {
                         window.focus(&this.focus_handle, cx);
                         this.begin_line_drag(line, event.position, cx);

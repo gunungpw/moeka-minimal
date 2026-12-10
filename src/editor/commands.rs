@@ -45,7 +45,6 @@ macro_rules! commands {
                     E::ReplaceAll => Box::new(ReplaceAll), E::CloseSearch => Box::new(DismissSearch),
                     E::SearchCase => Box::new(ToggleSearchCaseSensitive), E::SearchWord => Box::new(ToggleSearchWholeWord),
                     E::SearchRegex => Box::new(ToggleSearchRegex),
-                    E::SplitLeft => Box::new(SplitPaneLeft), E::SplitUp => Box::new(SplitPaneUp),
                     E::Palette => Box::new(ToggleCommandPalette), E::Quit => Box::new(Quit),
                     E::Fullscreen => Box::new(ToggleFullscreen),
                     E::RuntimeProfile => Box::new(ToggleRuntimeProfile),
@@ -152,9 +151,6 @@ commands! {
     CloseRight => ("close_right_tabs", "Tab", "Close tabs to the right"),
     CloseSaved => ("close_saved_tabs", "Tab", "Close saved tabs"),
     KeepTab => ("keep_tab", "Tab", "Keep preview tab open"),
-    SplitLeft => ("split_left", "View", "Split pane left"),
-    SplitUp => ("split_up", "View", "Split pane up"),
-    MoveTab => ("move_tab_to_pane", "Tab", "Move current tab to another pane"),
     Back => ("navigate_back", "Navigation", "Navigate back"),
     Forward => ("navigate_forward", "Navigation", "Navigate forward"),
     DailyNote => ("open_daily_note", "Navigation", "Open today's daily note (create it if missing)"),
@@ -254,8 +250,6 @@ impl ExtraCommand {
             CloseLeft => t(TextKey::CloseLeft),
             CloseRight => t(TextKey::CloseRight),
             CloseSaved => t(TextKey::CloseSaved),
-            SplitLeft => t(TextKey::SplitTabLeft),
-            SplitUp => t(TextKey::SplitTabUp),
             ThemeSettings | FontSettings | FormatSettings | DailyNotesSettings
             | AttachmentSettings => format!(
                 "{} · {}",
@@ -458,36 +452,6 @@ impl EditorView {
         .detach();
     }
 
-    pub(super) fn on_move_tab_command(
-        &mut self,
-        action: &MoveActiveTabToPane,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let valid_origin = self
-            .command_origin
-            .as_ref()
-            .is_none_or(|origin| origin.is_current(self));
-        self.restore_command_focus(window, cx);
-        let Ok(pane) = usize::try_from(action.pane) else {
-            self.notify_error(
-                i18n::menu_command_label(self.ui_language, "command_target_changed"),
-                cx,
-            );
-            return;
-        };
-        if !valid_origin || !self.visible_pane_ids().contains(&pane) {
-            self.notify_error(
-                i18n::menu_command_label(self.ui_language, "command_target_changed"),
-                cx,
-            );
-            return;
-        }
-        if let Some(tab) = self.active_tab_id.clone() {
-            self.move_tab_to_pane(&tab, pane, None, cx);
-        }
-    }
-
     pub(super) fn capture_command_origin(&mut self, window: &Window, cx: &Context<Self>) {
         let focus = window.focused(cx);
         let shortcuts = COMMAND_SPECS
@@ -605,11 +569,8 @@ impl EditorView {
             C::Save | C::SaveAs => {
                 require(self.active_tab_supports_persistent_save(), "requires_text")
             }
-            C::CloseTab | C::PinTab | C::SplitRight | C::SplitDown => {
-                require(has_tab, "requires_document")
-            }
+            C::CloseTab | C::PinTab => require(has_tab, "requires_document"),
             C::NextTab | C::PreviousTab => require(self.tabs.len() > 1, "requires_other_tab"),
-            C::FocusNextPane => require(self.visible_pane_ids().len() > 1, "requires_other_pane"),
             C::Find => require(text, "requires_text"),
             C::Bold
             | C::Italic
@@ -780,11 +741,6 @@ impl EditorView {
                         self.active_tab_index()
                             .is_some_and(|index| self.tabs[index].is_preview),
                         "command_unavailable",
-                    ),
-                    E::SplitLeft | E::SplitUp => require(has_tab, "requires_document"),
-                    E::MoveTab => require(
-                        has_tab && self.visible_pane_ids().len() > 1,
-                        "requires_other_pane",
                     ),
                     E::DailyNote => {}
                     E::Back => require(self.can_navigate_tab_history_back(), "command_unavailable"),
@@ -1066,9 +1022,6 @@ impl EditorView {
                 }
             }
             E::CloseSaved => self.close_saved_tabs(cx),
-            E::SplitLeft => dispatch!(SplitPaneLeft),
-            E::SplitUp => dispatch!(SplitPaneUp),
-            E::MoveTab => self.open_command_pane_picker(window, cx),
             E::DailyNote => dispatch!(OpenDailyNote),
             E::Back => self.navigate_tab_history_back(cx),
             E::Forward => self.navigate_tab_history_forward(cx),
@@ -1246,11 +1199,6 @@ mod tests {
             "close_saved_tabs",
             "keep_tab",
             "pin_tab",
-            "split_left",
-            "split_right",
-            "split_up",
-            "split_down",
-            "move_tab_to_pane",
             "navigate_back",
             "navigate_forward",
             "open_daily_note",

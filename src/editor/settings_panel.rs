@@ -1199,9 +1199,6 @@ impl EditorView {
         let previous_left_alignment = self.app_settings.default_left_align;
         let previous_attachment_template = self.app_settings.effective_attachment_folder_template();
         self.app_settings = settings;
-        if self.app_settings.migrate_legacy_stars() {
-            self.save_settings_in_background(cx);
-        }
         self.sidebar_starred_collapsed = self.app_settings.starred_collapsed;
         let template = self.app_settings.effective_attachment_folder_template();
         if template != previous_attachment_template

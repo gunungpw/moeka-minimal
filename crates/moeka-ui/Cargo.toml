@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Shared UI controls, styles, and text wrapping for Moeka"
 
+[features]
+gpui-test-support = ["gpui/test-support"]
+
 [dependencies]
 moeka-theme = { path = "../moeka-theme" }
 gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }

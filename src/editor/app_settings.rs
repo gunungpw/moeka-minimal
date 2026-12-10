@@ -85,11 +85,6 @@ pub(crate) struct AppSettings {
     pub starred_files: Vec<PathBuf>,
     #[serde(default)]
     pub starred_collapsed: bool,
-    /// Legacy per-workspace star lists, accepted on load so old settings
-    /// files still parse. Merged into the single starred list (see
-    /// migrate_legacy_stars) and never written back.
-    #[serde(default, skip_serializing)]
-    pub workspace_stars: Vec<LegacyWorkspaceStars>,
     #[serde(default = "default_outline_rail_visible")]
     pub outline_rail_visible: bool,
     #[serde(default = "default_show_whitespace")]
@@ -222,27 +217,6 @@ fn default_file_list_visible() -> bool {
     true
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct LegacyWorkspaceStars {
-    pub workspace: LegacyWorkspaceKey,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<PathBuf>,
-    #[serde(default)]
-    pub collapsed: bool,
-}
-
-/// Saved workspace identity from before the single-folder collapse. The
-/// Local path is accepted but ignored; Remote entries are merged into
-/// the one starred list rather than dropped.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub(crate) enum LegacyWorkspaceKey {
-    Local(PathBuf),
-    Remote {
-        destination: String,
-        root: moeka_fs::path::ResourcePath,
-    },
-}
-
 fn default_outline_rail_visible() -> bool {
     true
 }
@@ -316,7 +290,6 @@ impl Default for AppSettings {
             date_time_format: default_date_time_format(),
             starred_files: Vec::new(),
             starred_collapsed: false,
-            workspace_stars: Vec::new(),
             outline_rail_visible: default_outline_rail_visible(),
             show_whitespace: default_show_whitespace(),
             highlight_line_background: default_highlight_line_background(),
@@ -550,26 +523,6 @@ impl AppSettings {
         self.date_time_format = format;
     }
 
-    /// Merge any legacy per-workspace star lists (and the pre-workspace
-    /// starred_files field) into the single starred list, preserving
-    /// first-seen order. Returns true when anything changed.
-    pub(crate) fn migrate_legacy_stars(&mut self) -> bool {
-        let mut changed = false;
-        let legacy = std::mem::take(&mut self.workspace_stars);
-        if !legacy.is_empty() {
-            changed = true;
-            self.starred_collapsed = self.starred_collapsed || legacy.iter().any(|e| e.collapsed);
-            for entry in legacy {
-                for path in entry.files {
-                    if !self.starred_files.contains(&path) {
-                        self.starred_files.push(path);
-                    }
-                }
-            }
-        }
-        changed
-    }
-
     pub(crate) fn is_starred_file(&self, path: &Path) -> bool {
         self.starred_files.iter().any(|candidate| candidate == path)
     }
@@ -715,60 +668,6 @@ mod tests {
         assert!(settings.prune_missing_starred_files());
         assert_eq!(settings.starred_files, vec![unknown, known]);
         assert!(!settings.prune_missing_starred_files());
-    }
-
-    #[test]
-    fn legacy_workspace_stars_merge_into_the_single_list_once_in_order() {
-        use super::{LegacyWorkspaceKey, LegacyWorkspaceStars};
-        use std::path::PathBuf;
-        let legacy = vec![
-            LegacyWorkspaceStars {
-                workspace: LegacyWorkspaceKey::Local(PathBuf::from("first")),
-                files: vec![PathBuf::from("first/a.md"), PathBuf::from("shared.md")],
-                collapsed: true,
-            },
-            LegacyWorkspaceStars {
-                workspace: LegacyWorkspaceKey::Remote {
-                    destination: "host".into(),
-                    root: moeka_fs::path::ResourcePath::local(std::path::Path::new("remote")),
-                },
-                files: vec![PathBuf::from("shared.md"), PathBuf::from("remote/b.md")],
-                collapsed: false,
-            },
-        ];
-        // The legacy entries must still parse from the on-disk YAML shape.
-        let yaml = format!(
-            "starred_files:\n  - existing.md\nworkspace_stars:\n{}",
-            indent_legacy(&serde_yaml_ng::to_string(&legacy).unwrap())
-        );
-        let mut settings: AppSettings = serde_yaml_ng::from_str(&yaml).unwrap();
-        assert_eq!(settings.workspace_stars.len(), 2);
-        assert!(settings.migrate_legacy_stars());
-        assert!(!settings.migrate_legacy_stars());
-        assert_eq!(
-            settings.starred_files,
-            vec![
-                PathBuf::from("existing.md"),
-                PathBuf::from("first/a.md"),
-                PathBuf::from("shared.md"),
-                PathBuf::from("remote/b.md"),
-            ]
-        );
-        assert!(settings.starred_collapsed);
-        assert!(settings.workspace_stars.is_empty());
-        let encoded = serde_yaml_ng::to_string(&settings).unwrap();
-        assert!(!encoded.contains("workspace_stars"));
-        let restored: AppSettings = serde_yaml_ng::from_str(&encoded).unwrap();
-        assert_eq!(restored.starred_files, settings.starred_files);
-        assert!(restored.is_starred_file(std::path::Path::new("shared.md")));
-        assert!(!restored.is_starred_file(std::path::Path::new("missing.md")));
-    }
-
-    fn indent_legacy(yaml: &str) -> String {
-        yaml.lines()
-            .map(|line| format!("  {line}"))
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 
     #[test]
