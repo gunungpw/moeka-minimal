@@ -1108,57 +1108,8 @@ impl EditorView {
             return;
         }
 
-        self.context_menu = None;
-        cx.spawn(async move |this, cx| {
-            let source_for_download = source.clone();
-            let image = cx
-                .background_executor()
-                .spawn(async move {
-                    let response = ureq::AgentBuilder::new()
-                        .timeout(crate::platform::fs_task::DEFAULT_TIMEOUT)
-                        .build()
-                        .get(&source_for_download)
-                        .call()?;
-                    let mut bytes = Vec::new();
-                    std::io::Read::read_to_end(&mut response.into_reader(), &mut bytes)?;
-                    let path = source_for_download
-                        .split(['?', '#'])
-                        .next()
-                        .unwrap_or(source_for_download.as_str());
-                    if path.to_ascii_lowercase().ends_with(".svg") {
-                        return Ok::<_, anyhow::Error>(Image::from_bytes(ImageFormat::Svg, bytes));
-                    }
-                    let decoded = crate::platform::image_decode::decode(
-                        &bytes,
-                        std::path::Path::new(path)
-                            .extension()
-                            .and_then(|extension| extension.to_str()),
-                    )?;
-                    let mut png = Cursor::new(Vec::new());
-                    decoded.write_to(&mut png, image::ImageFormat::Png)?;
-                    Ok(Image::from_bytes(ImageFormat::Png, png.into_inner()))
-                })
-                .await;
-
-            let _ = this.update(cx, |editor, cx| {
-                match image {
-                    Ok(image) => cx.write_to_clipboard(ClipboardItem::new_image(&image)),
-                    Err(error) => {
-                        editor.notify_error(
-                            format!(
-                                "{} {source}: {error:#}",
-                                editor.message(crate::i18n::MessageKey::CopyImageFailed)
-                            ),
-                            cx,
-                        );
-                    }
-                }
-                editor.context_menu = None;
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        // Remote images are never downloaded; copy the URL instead.
+        self.copy_text_to_clipboard(source, cx);
     }
 
     fn context_menu_icon_path(&self, label: &str) -> Option<&'static str> {

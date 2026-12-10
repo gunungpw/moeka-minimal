@@ -11,8 +11,8 @@ Moeka is a local-first Markdown editor built with Rust and GPUI for macOS, Windo
 - **GPU-powered performance**: a native Rust + GPUI editor supporting 120Hz displays, with on-demand rendering and background indexing. Actual frame rates depend on hardware and document workload.
 - **Rich Markdown, live**: Edit, Reading, and Source modes with tables, task lists, Markdown formatting. Source mode shares Markdown formatting commands and syntax assistance while keeping markup visible.
 - **Powerful editing**: multiple cursors, regex search, a command palette, tabs, split panes, outlines.
-- **Local-first knowledge**: organize workspaces, Wiki links, and attachments with full-text search, autosave, session recovery, and persistent undo.
-- **Multiple workspaces**: reorder workspace roots in one FileTree, with one workspace expanded at a time and the other roots kept above or below its scrolling file list. A shared starred-files section above all workspaces provides cross-workspace access. Switching preserves each workspace's FileTree selection, scroll position and loaded directories, as well as tabs, split panes, and unsaved edits; workspace layouts restore on restart.
+- **Local-first knowledge**: keep notes in one folder, with Wiki links and attachments, full-text search, autosave, session recovery, and persistent undo.
+- **One notes folder**: Moeka remembers a single folder root; its file tree, starred files, and search stay scoped to it. Tabs, split panes, and unsaved edits restore on restart, and each folder's FileTree selection and scroll position are preserved.
 - **Markdown export**: save or copy a document as Markdown.
 - **A personal writing space**: expressive themes, flexible typography, multilingual UI, and a focused minimal mode.
 

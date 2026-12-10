@@ -186,7 +186,7 @@ impl Cursor {
     }
 }
 
-pub(crate) fn word_range_at(text: &str, offset: usize) -> Range<usize> {
+pub fn word_range_at(text: &str, offset: usize) -> Range<usize> {
     let mut probe = offset.min(text.len());
     while probe > 0 && !text.is_char_boundary(probe) {
         probe -= 1;

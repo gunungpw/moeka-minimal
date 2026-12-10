@@ -6447,15 +6447,18 @@ mod image_path_tests {
     }
 }
 
-/// Load an image from any supported path/URL format.
-/// Supports: http(s), file://, ~/paths, relative paths (to file dir or workspace roots).
+/// Load an image from a supported local path format.
+/// Supports: file://, ~/paths, relative paths (to file dir or workspace roots).
+/// Remote http(s) images are never fetched; callers render a placeholder.
 pub(crate) fn load_image(
     raw_path: &str,
     file_dir: Option<&PathBuf>,
     workspace_roots: &[PathBuf],
 ) -> anyhow::Result<RenderImage> {
     if is_remote_image_url(raw_path) {
-        return load_render_image_from_url(raw_path);
+        return Err(anyhow::anyhow!(
+            crate::i18n::runtime::RuntimeText::RemoteImageNotDownloaded.to_string()
+        ));
     }
 
     let resolved = resolve_image_to_path(raw_path, file_dir, workspace_roots)
@@ -6562,22 +6565,6 @@ fn svg_fontdb() -> &'static Arc<usvg::fontdb::Database> {
 
 pub(crate) fn load_render_image_from_path(path: &PathBuf) -> anyhow::Result<RenderImage> {
     let bytes = moeka_fs::local::native::read(path)?;
-    load_render_image_from_bytes(
-        &bytes,
-        path.extension().and_then(|extension| extension.to_str()),
-    )
-}
-
-pub(crate) fn load_render_image_from_url(url: &str) -> anyhow::Result<RenderImage> {
-    let response = ureq::AgentBuilder::new()
-        .timeout(crate::platform::fs_task::DEFAULT_TIMEOUT)
-        .build()
-        .get(url)
-        .call()?;
-    let mut reader = response.into_reader();
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut reader, &mut bytes)?;
-    let path = Path::new(url.split(['?', '#']).next().unwrap_or(url));
     load_render_image_from_bytes(
         &bytes,
         path.extension().and_then(|extension| extension.to_str()),

@@ -193,26 +193,34 @@ impl AttachmentPolicy {
     }
 
     fn base_directory(&self, workspace_root: &Path, current_file: &Path) -> Result<PathBuf> {
-        if self.location != AttachmentLocation::ExternalFolder
-            && self.path_style != AttachmentPathStyle::Relative
-        {
-            ensure_file_in_workspace(workspace_root, current_file)?;
-        }
         let current_dir = current_file
             .parent()
             .ok_or_else(|| anyhow!(crate::i18n::runtime::RuntimeText::ParentMissing.to_string()))?;
+        // No workspace open (standalone file): fall back to the document's
+        // folder so imports land next to the note instead of relative to
+        // the process working directory, which may not be writable.
+        let effective_root: &Path = if workspace_root.as_os_str().is_empty() {
+            current_dir
+        } else {
+            workspace_root
+        };
+        if self.location != AttachmentLocation::ExternalFolder
+            && self.path_style != AttachmentPathStyle::Relative
+        {
+            ensure_file_in_workspace(effective_root, current_file)?;
+        }
         Ok(match self.location {
             AttachmentLocation::CurrentFile | AttachmentLocation::CurrentFileSubfolder => {
                 if self.location == AttachmentLocation::CurrentFileSubfolder
                     && self.folder_template.is_none()
                 {
-                    ensure_file_in_workspace(workspace_root, current_file)?;
+                    ensure_file_in_workspace(effective_root, current_file)?;
                 }
                 current_dir.to_path_buf()
             }
             AttachmentLocation::WorkspaceRoot | AttachmentLocation::WorkspaceFolder => {
-                ensure_file_in_workspace(workspace_root, current_file)?;
-                workspace_root.to_path_buf()
+                ensure_file_in_workspace(effective_root, current_file)?;
+                effective_root.to_path_buf()
             }
             AttachmentLocation::ExternalFolder => {
                 let target = PathBuf::from(&self.folder);
@@ -313,6 +321,13 @@ impl AttachmentPolicy {
         target_file: &Path,
         index: Option<&WorkspaceLinkIndex>,
     ) -> Result<String> {
+        // With no workspace open, the document folder acts as the root so
+        // workspace-relative styles stay relative instead of absolute.
+        let effective_root: &Path = if workspace_root.as_os_str().is_empty() {
+            source_file.parent().unwrap_or(workspace_root)
+        } else {
+            workspace_root
+        };
         let target = match self.path_style {
             AttachmentPathStyle::Relative => {
                 let source_dir = source_file.parent().ok_or_else(|| {
@@ -322,14 +337,14 @@ impl AttachmentPolicy {
                     .ok_or_else(|| anyhow!(crate::i18n::runtime::RuntimeText::InvalidPath))?
             }
             AttachmentPathStyle::WorkspaceAbsolute => target_file
-                .strip_prefix(workspace_root)
+                .strip_prefix(effective_root)
                 .context(crate::i18n::runtime::RuntimeText::OutsideWorkspace.to_string())?
                 .to_path_buf(),
             AttachmentPathStyle::Shortest => index
                 .and_then(|index| index.shortest_unique_path(target_file))
                 .or_else(|| {
                     target_file
-                        .strip_prefix(workspace_root)
+                        .strip_prefix(effective_root)
                         .ok()
                         .map(Path::to_path_buf)
                 })
@@ -674,7 +689,9 @@ fn is_non_local_target(target: &str) -> bool {
 }
 
 fn ensure_file_in_workspace(workspace_root: &Path, current_file: &Path) -> Result<()> {
-    if current_file.starts_with(workspace_root) {
+    // An empty root means no workspace is open; callers substitute the
+    // document folder as the effective root before reaching here.
+    if workspace_root.as_os_str().is_empty() || current_file.starts_with(workspace_root) {
         Ok(())
     } else {
         bail!(crate::i18n::runtime::RuntimeText::OutsideWorkspace)
@@ -943,6 +960,47 @@ mod tests {
         );
 
         assert!(policy.target_directory(temp.path(), &note).is_err());
+    }
+
+    #[test]
+    fn standalone_file_attachment_falls_back_to_document_folder() {
+        // No workspace is open (empty root), as when a file is opened from
+        // the file manager: imports must land next to the note, not
+        // relative to the process working directory. Regression for #92.
+        let temp = tempfile::tempdir().expect("tempdir");
+        let notes = temp.path().join("notes");
+        moeka_fs::local::native::create_dir_all(&notes).expect("notes");
+        let note = notes.join("standalone.md");
+        let empty_root = Path::new("");
+
+        let policy = AttachmentPolicy::from_settings(
+            "workspace_folder",
+            "attachments",
+            "",
+            "markdown",
+            "relative",
+            true,
+        );
+        assert_eq!(
+            policy.target_directory(empty_root, &note).unwrap(),
+            notes.join("attachments"),
+        );
+
+        let absolute_policy = AttachmentPolicy::from_settings(
+            "workspace_folder",
+            "attachments",
+            "",
+            "markdown",
+            "workspace_absolute",
+            true,
+        );
+        let image = notes.join("attachments/pasted.png");
+        assert_eq!(
+            absolute_policy
+                .reference_for(empty_root, &note, &image, true, None)
+                .unwrap(),
+            "![](attachments/pasted.png)",
+        );
     }
 
     #[test]

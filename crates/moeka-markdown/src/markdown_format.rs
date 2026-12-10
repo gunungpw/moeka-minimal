@@ -215,7 +215,7 @@ fn is_atx_heading(line: &str) -> bool {
 }
 
 /// Normalizes `source`; returns `None` when nothing changed.
-pub(crate) fn format_markdown(source: &str) -> Option<String> {
+pub fn format_markdown(source: &str) -> Option<String> {
     let front_matter_len = front_matter_len(source);
     let (front_matter, body) = source.split_at(front_matter_len);
 
@@ -497,7 +497,10 @@ mod tests {
     /// formatting pass over it has to be a no-op.
     #[test]
     fn the_reference_help_document_is_already_in_house_style() {
-        assert_eq!(format_markdown(include_str!("../docs/help-zh-cn.md")), None);
+        assert_eq!(
+            format_markdown(include_str!("../../../docs/help-zh-cn.md")),
+            None
+        );
     }
 
     #[test]

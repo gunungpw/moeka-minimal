@@ -21,7 +21,7 @@ pub enum FrontMatterValue {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct LexicalState {
+pub struct LexicalState {
     quote: Option<u8>,
     flow_depth: usize,
     node_start: bool,
@@ -39,7 +39,7 @@ impl Default for LexicalState {
     }
 }
 
-pub(crate) fn node_property_end(token: &str) -> usize {
+pub fn node_property_end(token: &str) -> usize {
     // Verbatim tags may contain flow punctuation in their URI.
     if token.starts_with("!<") {
         return token.find('>').map_or(token.len(), |end| end + 1);
@@ -50,7 +50,7 @@ pub(crate) fn node_property_end(token: &str) -> usize {
         .map_or(token.len(), |(end, _)| end)
 }
 
-pub(crate) fn plain_comment_start(source: &str) -> Option<usize> {
+pub fn plain_comment_start(source: &str) -> Option<usize> {
     source.as_bytes().iter().enumerate().find_map(|(i, byte)| {
         (*byte == b'#' && (i == 0 || source.as_bytes()[i - 1].is_ascii_whitespace())).then_some(i)
     })
@@ -161,7 +161,7 @@ fn trim_range(source: &str, range: Range<usize>) -> Range<usize> {
 }
 
 /// The same lexical predicate is used to admit incomplete front matter.
-pub(crate) fn has_mapping_key(source: &str) -> bool {
+pub fn has_mapping_key(source: &str) -> bool {
     let start = source_indent(source);
     let (colon, _) = scan(source, start, &mut LexicalState::default());
     colon.is_some_and(|colon| real_key(source, start..colon).is_some())
@@ -283,7 +283,7 @@ struct ScalarBody {
 
 /// Lex each physical row independently, carrying only scalar/collection context.
 /// Invalid documents retain lexical keys but never hide or decode their values.
-pub(crate) fn parse_lines(lines: &[&str]) -> Vec<FrontMatterLineInfo> {
+pub fn parse_lines(lines: &[&str]) -> Vec<FrontMatterLineInfo> {
     parse_lines_with_references(lines, &mut |_, _| {})
 }
 

@@ -8,19 +8,20 @@ macro_rules! log_error {
 }
 
 mod actions;
-mod buffer;
-mod cursor;
 mod editor;
-mod front_matter;
 mod i18n;
 #[cfg(test)]
 mod large_document_bench;
-mod markdown;
-mod markdown_format;
 mod platform;
 mod style;
-mod table_ops;
 mod text_input;
+
+use moeka_markdown::front_matter;
+use moeka_markdown::markdown;
+use moeka_markdown::markdown_format;
+use moeka_markdown::table_ops;
+use moeka_text::buffer;
+use moeka_text::cursor;
 mod theme;
 mod ui;
 mod wrapped_line;

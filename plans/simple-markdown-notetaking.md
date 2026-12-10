@@ -1,6 +1,12 @@
 # Plan: simplify Moeka to a simple Markdown notetaking app
 
-- Status: proposed (not started)
+- Status: Tier 1 and Tier 2 landed (see `plans/archive/README.md`
+  for the per-plan commits; remote-image fetching, Tier 1 item 5,
+  removed 2026-12-10 — Moeka never fetches network images);
+  Phase 0 hygiene done 2026-12-10 (empty `hhh.rs`
+  deleted, `glob` already removed, landed plans archived). Tier 3
+  (single pane, themes, i18n set) remains open and decision-gated —
+  see `plans/repository-improvement-plan.md` §3 P2.11.
 - Scope decision: Moeka becomes a local-first **Markdown notes** app — one
   folder of `.md` files, live preview/source editing, autosave and recovery.
   It stops trying to be a code editor, PDF reader, diagram/formula renderer,

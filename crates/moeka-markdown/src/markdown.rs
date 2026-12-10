@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 #[path = "inline_syntax.rs"]
 mod inline_syntax;
-pub(crate) use inline_syntax::CjkInlineSource;
+pub use inline_syntax::CjkInlineSource;
 
 fn cell_display_width(s: &str) -> usize {
     s.chars()
@@ -99,13 +99,13 @@ pub struct WikiLinkSpan {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LocalLinkSyntax {
+pub enum LocalLinkSyntax {
     Markdown,
     WikiLink,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalLinkTarget {
+pub struct LocalLinkTarget {
     pub source_range: Range<usize>,
     pub target_range: Range<usize>,
     pub target: String,
@@ -130,7 +130,7 @@ pub struct DisplayReplacement {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TableCellFragment {
+pub struct TableCellFragment {
     pub range: Range<usize>,
     pub block_type: BlockType,
     /// Complete source prefix, including indentation; zero keeps it literal.
@@ -158,7 +158,7 @@ fn merge_byte_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     merged
 }
 
-pub(crate) fn inline_span_source_range(
+pub fn inline_span_source_range(
     decoration: &LineDecoration,
     span: &InlineSpan,
 ) -> Option<Range<usize>> {
@@ -183,7 +183,7 @@ pub(crate) fn inline_span_source_range(
         .min_by_key(|range| (range.end.saturating_sub(range.start), range.start))
 }
 
-pub(crate) fn link_target_at_column(decoration: &LineDecoration, column: usize) -> Option<&str> {
+pub fn link_target_at_column(decoration: &LineDecoration, column: usize) -> Option<&str> {
     decoration
         .inline_spans
         .iter()
@@ -276,7 +276,7 @@ fn custom_inline_excluded_ranges(decoration: &LineDecoration) -> Vec<Range<usize
     merge_byte_ranges(excluded)
 }
 
-pub(crate) fn unordered_list_prefix_len(content: &str) -> usize {
+pub fn unordered_list_prefix_len(content: &str) -> usize {
     let bytes = content.as_bytes();
     let Some((&marker, rest)) = bytes.split_first() else {
         return 0;
@@ -404,7 +404,7 @@ fn heading_attribute_range(content: &str) -> Option<Range<usize>> {
         .then_some(start..trimmed_end.len())
 }
 
-pub(crate) fn protected_inline_html_tag(source: &str) -> Option<(String, bool, bool)> {
+pub fn protected_inline_html_tag(source: &str) -> Option<(String, bool, bool)> {
     let trimmed = source.trim();
     if trimmed.starts_with("<!--") {
         return Some(("!--".to_string(), false, true));
@@ -496,7 +496,7 @@ fn next_char_boundary(text: &str, offset: usize) -> usize {
     next
 }
 
-pub(crate) fn is_escaped_at(text: &str, offset: usize) -> bool {
+pub fn is_escaped_at(text: &str, offset: usize) -> bool {
     let mut backslashes = 0usize;
     let mut index = offset;
     while index > 0 && text.as_bytes().get(index - 1) == Some(&b'\\') {
@@ -518,7 +518,7 @@ fn delimiter_can_close(text: &str, token_start: usize) -> bool {
         .is_some_and(|ch| !ch.is_whitespace())
 }
 
-pub(crate) fn raw_wiki_link_ranges(
+pub fn raw_wiki_link_ranges(
     line_content: &str,
     decoration: Option<&LineDecoration>,
 ) -> Vec<Range<usize>> {
@@ -593,8 +593,8 @@ pub struct LineDecorationPayload {
     pub protected_ranges: Vec<Range<usize>>,
     pub syntax_ranges: Vec<SyntaxRange>,
     pub display_replacements: Vec<DisplayReplacement>,
-    pub(crate) table_cell_fragments: Vec<TableCellFragment>,
-    pub(crate) table_reference_definitions: Option<Arc<str>>,
+    pub table_cell_fragments: Vec<TableCellFragment>,
+    pub table_reference_definitions: Option<Arc<str>>,
     pub highlight_spans: Vec<Range<usize>>,
     pub superscript_spans: Vec<Range<usize>>,
     pub subscript_spans: Vec<Range<usize>>,
@@ -651,7 +651,7 @@ impl std::ops::DerefMut for LineDecoration {
 }
 
 impl LineDecoration {
-    pub(crate) fn payload_mut(&mut self) -> Option<&mut LineDecorationPayload> {
+    pub fn payload_mut(&mut self) -> Option<&mut LineDecorationPayload> {
         self.payload.as_deref_mut()
     }
 }
@@ -689,18 +689,15 @@ pub fn parse_decorations(text: &str) -> Vec<LineDecoration> {
     parse_decorations_with_options(text, true, None, None, false)
 }
 
-pub(crate) fn parse_decorations_fragment(text: &str) -> Vec<LineDecoration> {
+pub fn parse_decorations_fragment(text: &str) -> Vec<LineDecoration> {
     parse_decorations_with_options(text, false, None, None, false)
 }
 
-pub(crate) fn parse_decorations_with_pending_fence(text: &str, line: usize) -> Vec<LineDecoration> {
+pub fn parse_decorations_with_pending_fence(text: &str, line: usize) -> Vec<LineDecoration> {
     parse_decorations_with_options(text, true, Some(line), None, false)
 }
 
-pub(crate) fn parse_table_cell_decorations(
-    text: &str,
-    row: &LineDecoration,
-) -> Vec<LineDecoration> {
+pub fn parse_table_cell_decorations(text: &str, row: &LineDecoration) -> Vec<LineDecoration> {
     parse_decorations_with_options(
         text,
         true,
@@ -2658,11 +2655,7 @@ fn code_fence_opener(content: &str) -> Option<(char, usize)> {
     Some((marker, run))
 }
 
-pub(crate) fn newly_typed_fence_is_pending(
-    text: &str,
-    line: usize,
-    previous: &[LineDecoration],
-) -> bool {
+pub fn newly_typed_fence_is_pending(text: &str, line: usize, previous: &[LineDecoration]) -> bool {
     if previous.get(line).is_some_and(|decoration| {
         matches!(
             decoration.block_type,
@@ -2710,7 +2703,7 @@ fn is_code_fence_closer(content: &str, marker: char, open_run: usize) -> bool {
     run >= open_run && rest[run..].trim().is_empty()
 }
 
-pub(crate) fn fenced_code_block_line_ranges(text: &str) -> Vec<Range<usize>> {
+pub fn fenced_code_block_line_ranges(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut open: Option<(usize, char, usize)> = None;
     for (line, content) in text.lines().enumerate() {
@@ -2732,7 +2725,7 @@ pub(crate) fn fenced_code_block_line_ranges(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Byte range of the marker run of a fence that is never closed.
-pub(crate) fn unclosed_code_fence_marker_span(text: &str) -> Option<Range<usize>> {
+pub fn unclosed_code_fence_marker_span(text: &str) -> Option<Range<usize>> {
     for (event, range) in Parser::new(text).into_offset_iter() {
         if !matches!(
             event,
@@ -2791,7 +2784,7 @@ pub fn unclosed_code_fence_marker(text: &str, line: usize) -> Option<String> {
     }
 }
 
-pub(crate) fn table_pipe_offsets(content: &str) -> Vec<usize> {
+pub fn table_pipe_offsets(content: &str) -> Vec<usize> {
     let mut offsets = Vec::new();
     let mut code_delimiter = None;
     let mut index = 0usize;
@@ -3293,7 +3286,12 @@ fn parse_wiki_link_parts(source: &str) -> Option<(String, Range<usize>)> {
 
 fn is_wiki_image_target(target: &str) -> bool {
     let path = target.split(['#', '?']).next().unwrap_or(target);
-    crate::platform::image_decode::is_image_path(Path::new(path))
+    Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            moeka_fs::content::IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+        })
 }
 
 fn add_wiki_link_span(
@@ -4000,7 +3998,7 @@ fn detect_subscript_spans(decorations: &mut [LineDecoration], text: &str, line_s
     );
 }
 
-pub(crate) fn parse_local_link_targets(text: &str) -> Vec<LocalLinkTarget> {
+pub fn parse_local_link_targets(text: &str) -> Vec<LocalLinkTarget> {
     enum OpenLink {
         Markdown { start: usize, is_embed: bool },
         WikiLink,
@@ -4106,7 +4104,7 @@ pub(crate) fn parse_local_link_targets(text: &str) -> Vec<LocalLinkTarget> {
     links
 }
 
-pub(crate) fn markdown_inline_target_range(source: &str) -> Option<Range<usize>> {
+pub fn markdown_inline_target_range(source: &str) -> Option<Range<usize>> {
     let mut start = source.find("](")? + 2;
     while source
         .as_bytes()
@@ -6682,7 +6680,7 @@ mod tests {
 
     #[test]
     fn parse_decorations_handles_editor_document_without_utf8_boundary_panics() {
-        let text = include_str!("../docs/help-zh-cn.md");
+        let text = include_str!("../../../docs/help-zh-cn.md");
         let decorations = parse_decorations(text);
 
         assert!(!decorations.is_empty());

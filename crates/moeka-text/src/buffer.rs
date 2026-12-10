@@ -3,13 +3,13 @@ use std::cell::Cell;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BufferEdit {
-    pub(crate) start: usize,
-    pub(crate) deleted_text: String,
-    pub(crate) inserted_text: String,
+pub struct BufferEdit {
+    pub start: usize,
+    pub deleted_text: String,
+    pub inserted_text: String,
 }
 
-pub(crate) fn range_after_edit(
+pub fn range_after_edit(
     range: &std::ops::Range<usize>,
     replaced: &std::ops::Range<usize>,
     inserted_len: usize,
@@ -309,27 +309,27 @@ impl Buffer {
         }
     }
 
-    pub(crate) fn track_range(&mut self, range: Option<std::ops::Range<usize>>) {
+    pub fn track_range(&mut self, range: Option<std::ops::Range<usize>>) {
         self.tracked_range = range.map(|range| (range, false));
     }
 
-    pub(crate) fn tracked_range_update(&mut self) -> Option<(std::ops::Range<usize>, bool)> {
+    pub fn tracked_range_update(&mut self) -> Option<(std::ops::Range<usize>, bool)> {
         self.tracked_range
             .as_mut()
             .map(|(range, changed)| (range.clone(), std::mem::take(changed)))
     }
 
-    pub(crate) fn begin_edit_recording(&mut self) {
+    pub fn begin_edit_recording(&mut self) {
         self.record_edits = true;
         self.recorded_edits.clear();
     }
 
-    pub(crate) fn finish_edit_recording(&mut self) -> Vec<BufferEdit> {
+    pub fn finish_edit_recording(&mut self) -> Vec<BufferEdit> {
         self.record_edits = false;
         std::mem::take(&mut self.recorded_edits)
     }
 
-    pub(crate) fn apply_edits_forward(&mut self, edits: &[BufferEdit]) -> bool {
+    pub fn apply_edits_forward(&mut self, edits: &[BufferEdit]) -> bool {
         self.apply_edit_sequence(edits.iter().map(|edit| {
             (
                 edit.start,
@@ -339,7 +339,7 @@ impl Buffer {
         }))
     }
 
-    pub(crate) fn apply_edits_inverse(&mut self, edits: &[BufferEdit]) -> bool {
+    pub fn apply_edits_inverse(&mut self, edits: &[BufferEdit]) -> bool {
         self.apply_edit_sequence(edits.iter().rev().map(|edit| {
             (
                 edit.start,

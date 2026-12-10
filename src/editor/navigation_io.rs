@@ -1,7 +1,7 @@
 use moeka_fs::local::native as fs;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -261,22 +261,10 @@ pub(super) fn read_document_image_bytes(
 ) -> anyhow::Result<Vec<u8>> {
     fs_task::check_deadline()?;
     if helpers::is_remote_image_url(target) {
-        let response = ureq::AgentBuilder::new()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .get(target)
-            .call()?;
-        let mut bytes = Vec::new();
-        response
-            .into_reader()
-            .take(64 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)?;
-        anyhow::ensure!(
-            bytes.len() <= 64 * 1024 * 1024,
-            crate::i18n::runtime::RuntimeText::ImageTooLarge.to_string()
-        );
-        fs_task::check_deadline()?;
-        return Ok(bytes);
+        // Remote images are never downloaded, including for Save Image As.
+        return Err(anyhow::anyhow!(
+            crate::i18n::runtime::RuntimeText::RemoteImageNotDownloaded.to_string()
+        ));
     }
     let path = resolve_document_image_path(target, current_file, root, workspaces)?;
     fs_task::check_deadline()?;
@@ -290,9 +278,10 @@ pub(super) fn load_document_image(
     workspaces: &[PathBuf],
 ) -> anyhow::Result<Arc<RenderImage>> {
     fs_task::check_deadline()?;
-    let directory = current_file.and_then(Path::parent).map(Path::to_path_buf);
     if helpers::is_remote_image_url(target) {
-        return helpers::load_image(target, directory.as_ref(), workspaces).map(Arc::new);
+        return Err(anyhow::anyhow!(
+            crate::i18n::runtime::RuntimeText::RemoteImageNotDownloaded.to_string()
+        ));
     }
     let resolved = resolve_document_image_path(target, current_file, root, workspaces)?;
     fs_task::check_deadline()?;
@@ -938,6 +927,23 @@ mod tests {
             Ok(_) => panic!("invalid image should report its decode error"),
         };
         assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn remote_images_are_never_downloaded() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("current.md");
+        let url = "https://example.test/image.png";
+        let expected = crate::i18n::runtime::RuntimeText::RemoteImageNotDownloaded
+            .text(crate::i18n::runtime::language());
+        let load_error = load_document_image(url, Some(&source), temp.path(), &[])
+            .err()
+            .expect("remote display load must fail without fetching");
+        assert_eq!(load_error.to_string(), expected);
+        let read_error = read_document_image_bytes(url, Some(&source), temp.path(), &[])
+            .err()
+            .expect("remote byte read must fail without fetching");
+        assert_eq!(read_error.to_string(), expected);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+[package]
+name = "moeka-text"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Text buffer and cursor primitives for the Moeka editor"
+
+[dependencies]
+unicode-segmentation = "1.10"

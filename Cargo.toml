@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/moeka-fs"]
+members = ["crates/moeka-fs", "crates/moeka-markdown", "crates/moeka-text"]
 
 [package]
 name = "moeka"
@@ -28,6 +28,8 @@ profiling = ["dep:pprof"]
 
 [dependencies]
 moeka-fs = { path = "crates/moeka-fs" }
+moeka-markdown = { path = "crates/moeka-markdown" }
+moeka-text = { path = "crates/moeka-text" }
 anyhow = "1"
 base64 = "0.22"
 # Moeka embeds its own Windows manifest; keep GPUI's other default features.
@@ -47,7 +49,6 @@ smallvec = "1"
 image = "0.25"
 notify = "8"
 rfd = "0.15"
-ureq = "2.12"
 regex = "1"
 percent-encoding = "2"
 directories = "5"
@@ -59,7 +60,6 @@ sysinfo = "0.31.4"
 pinyin = "0.10"
 trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-emojis = "0.6"
 resvg = { version = "0.45", default-features = false, features = [
   "text",
   "system-fonts",

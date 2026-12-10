@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 
 use super::{is_escaped_at, merge_byte_ranges, protected_inline_html_tag, raw_wiki_link_ranges};
 
-pub(crate) struct CjkInlineSource<'a> {
+pub struct CjkInlineSource<'a> {
     source: Cow<'a, str>,
     replacements: Vec<(usize, char)>,
     markers: [Option<char>; 2],
@@ -45,7 +45,7 @@ fn is_punctuation(ch: char) -> bool {
 }
 
 impl<'a> CjkInlineSource<'a> {
-    pub(crate) fn new<'e, I>(source: &'a str, events: impl FnOnce() -> I) -> Self
+    pub fn new<'e, I>(source: &'a str, events: impl FnOnce() -> I) -> Self
     where
         I: Iterator<Item = (Event<'e>, Range<usize>)>,
     {
@@ -235,14 +235,14 @@ impl<'a> CjkInlineSource<'a> {
         result
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.source
     }
 
     /// Recover self-labelled references by unchanged source coordinates, not by
     /// a masked or re-normalized key. External definitions must go through
     /// `reference_allows_fallback` so changed unknown keys stay unresolved.
-    pub(crate) fn resolve_reference(
+    pub fn resolve_reference(
         &self,
         link: &BrokenLink<'_>,
     ) -> Option<(CowStr<'static>, CowStr<'static>)> {
@@ -258,7 +258,7 @@ impl<'a> CjkInlineSource<'a> {
             .then(|| (reference.destination.clone(), reference.title.clone()))
     }
 
-    pub(crate) fn reference_allows_fallback(&self, link: &BrokenLink<'_>) -> bool {
+    pub fn reference_allows_fallback(&self, link: &BrokenLink<'_>) -> bool {
         if !matches!(link.link_type, LinkType::Shortcut | LinkType::Collapsed) {
             return true;
         }
@@ -274,7 +274,7 @@ impl<'a> CjkInlineSource<'a> {
     }
 
     #[cfg(test)]
-    pub(crate) fn restore_event<'e>(&self, event: Event<'e>, range: Range<usize>) -> Event<'e> {
+    pub fn restore_event<'e>(&self, event: Event<'e>, range: Range<usize>) -> Event<'e> {
         let Event::Text(text) = event else {
             return event;
         };

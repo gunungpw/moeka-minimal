@@ -34,7 +34,7 @@ fn pad_cells(cells: &[String], count: usize) -> Vec<String> {
     result
 }
 
-pub(crate) fn cell_display_width(text: &str) -> usize {
+pub fn cell_display_width(text: &str) -> usize {
     text.chars()
         .map(|ch| {
             let code = ch as u32;
