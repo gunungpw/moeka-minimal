@@ -1452,7 +1452,6 @@ mod caret_tests {
                 crate::style::InputRole::Rename,
                 crate::style::InputRole::Settings,
                 crate::style::InputRole::Stepper,
-                crate::style::InputRole::ThemeDebugger,
             ] {
                 for scale in [1.0, 1.5] {
                     let input_styles = styles.input_styles(role, scale);

@@ -48,7 +48,6 @@ pub(crate) enum TabNavigationTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FileKind {
     Markdown,
-    Code { language: String },
     Text,
     Image,
     Binary,
@@ -56,7 +55,7 @@ pub(crate) enum FileKind {
 
 impl FileKind {
     pub(crate) fn supports_text_buffer(&self) -> bool {
-        matches!(self, Self::Markdown | Self::Code { .. } | Self::Text)
+        matches!(self, Self::Markdown | Self::Text)
     }
 
     pub(crate) fn supports_text_search(&self) -> bool {

@@ -117,7 +117,6 @@ actions!(
         ToggleFullscreen,
         ToggleOutline,
         ToggleInfoPanel,
-        ToggleThemeDebugger,
         AddCursorAbove,
         AddCursorBelow,
         SelectNextOccurrence,

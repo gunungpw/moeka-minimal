@@ -1653,7 +1653,6 @@ fn serialize_file_kind(kind: &FileKind) -> String {
         FileKind::Text => "text".to_string(),
         FileKind::Image => "image".to_string(),
         FileKind::Binary => "binary".to_string(),
-        FileKind::Code { language } => format!("code:{language}"),
     }
 }
 
@@ -1665,9 +1664,8 @@ fn deserialize_file_kind(value: &str) -> Option<FileKind> {
         "pdf" => Some(FileKind::Binary),
         "binary" => Some(FileKind::Binary),
         "whiteboard" => Some(FileKind::Text),
-        _ => value.strip_prefix("code:").map(|language| FileKind::Code {
-            language: language.to_string(),
-        }),
+        // Code-file editing was removed: legacy code tabs restore as text.
+        _ => value.strip_prefix("code:").map(|_| FileKind::Text),
     }
 }
 
@@ -2383,13 +2381,9 @@ mod tests {
     }
 
     #[test]
-    fn file_kind_roundtrip_preserves_code_language() {
-        let kind = FileKind::Code {
-            language: "rust".to_string(),
-        };
-        let encoded = serialize_file_kind(&kind);
-        let decoded = deserialize_file_kind(&encoded).unwrap();
-        assert_eq!(decoded, kind);
+    fn legacy_code_file_kinds_restore_as_plain_text() {
+        assert_eq!(deserialize_file_kind("code:rust"), Some(FileKind::Text));
+        assert_eq!(serialize_file_kind(&FileKind::Text), "text");
     }
 
     #[test]

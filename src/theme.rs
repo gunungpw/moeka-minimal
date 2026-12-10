@@ -370,17 +370,16 @@ macro_rules! hex_hsla {
 ///
 /// Kept intentionally dark so the rounded window edge stays clearly visible
 /// against bright surroundings. Used as the `window_border` field value for
-/// light theme builders; also tunable per-theme via the theme debugger.
+/// light theme builders.
 pub const LIGHT_WINDOW_BORDER: Hsla = hex_to_hsla("#00000033");
 /// Theme-independent caret colour.
 pub const EDITOR_CARET: Hsla = hex_to_hsla("#2F7CF6");
 
-/// Per-theme token colors for code block syntax highlighting.
+/// Per-theme token colors for code block presentation.
 ///
-/// Colors are packed as `0xRRGGBB` so the palette stays `Copy + Eq + Hash`
-/// and can key the syntect theme / highlight caches directly. The palette is
-/// carried on [`Theme`] but intentionally kept out of [`ThemeColorField`] /
-/// the theme debugger.
+/// Colors are packed as `0xRRGGBB` so the palette stays `Copy + Eq + Hash`.
+/// The palette is carried on [`Theme`] but intentionally kept out of
+/// [`ThemeColorField`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CodeSyntaxPalette {
     pub keyword: u32,
@@ -1717,7 +1716,7 @@ pub struct Theme {
     pub border_decorative: Hsla,
     pub border_code_block: Hsla,
     /// Outer window chrome border. Kept dark in light themes so the rounded
-    /// window edge stays visible; tunable via the theme debugger.
+    /// window edge stays visible.
     pub window_border: Hsla,
 
     // ── Editor / Markdown semantic colors ────────────────────────
@@ -1739,14 +1738,14 @@ pub struct Theme {
     pub status_success: Hsla,
     pub status_warning: Hsla,
 
-    // ── Code block syntax highlighting ──────────────────────
-    /// Token palette for code block / mermaid syntax highlighting.
-    /// Not part of [`ThemeColorField`]; not exposed in the theme debugger.
+    // ── Code block colors ──────────────────────
+    /// Token palette for code block / mermaid presentation.
+    /// Not part of [`ThemeColorField`].
     pub code_palette: CodeSyntaxPalette,
 }
 
 /// Native application semantic slots. Default values follow the existing
-/// debugger fields; `UiColorOverrides` gives each slot independent ownership
+/// theme fields; `UiColorOverrides` gives each slot independent ownership
 /// without mutating Markdown/editor colors. Resolve sidebar defaults against
 /// the sidebar theme, never the document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3655,55 +3654,6 @@ impl Theme {
     }
 }
 
-pub fn parse_hex_color(input: &str) -> Option<Hsla> {
-    let hex = input.trim().trim_start_matches('#');
-    let (r, g, b, a) = match hex.len() {
-        3 => {
-            let r = parse_runtime_hex_nibble(*hex.as_bytes().first()?)?;
-            let g = parse_runtime_hex_nibble(*hex.as_bytes().get(1)?)?;
-            let b = parse_runtime_hex_nibble(*hex.as_bytes().get(2)?)?;
-            (r * 17, g * 17, b * 17, 255)
-        }
-        4 => {
-            let r = parse_runtime_hex_nibble(*hex.as_bytes().first()?)?;
-            let g = parse_runtime_hex_nibble(*hex.as_bytes().get(1)?)?;
-            let b = parse_runtime_hex_nibble(*hex.as_bytes().get(2)?)?;
-            let a = parse_runtime_hex_nibble(*hex.as_bytes().get(3)?)?;
-            (r * 17, g * 17, b * 17, a * 17)
-        }
-        6 => {
-            let bytes = hex.as_bytes();
-            (
-                parse_runtime_hex_byte(bytes[0], bytes[1])?,
-                parse_runtime_hex_byte(bytes[2], bytes[3])?,
-                parse_runtime_hex_byte(bytes[4], bytes[5])?,
-                255,
-            )
-        }
-        8 => {
-            let bytes = hex.as_bytes();
-            (
-                parse_runtime_hex_byte(bytes[0], bytes[1])?,
-                parse_runtime_hex_byte(bytes[2], bytes[3])?,
-                parse_runtime_hex_byte(bytes[4], bytes[5])?,
-                parse_runtime_hex_byte(bytes[6], bytes[7])?,
-            )
-        }
-        _ => return None,
-    };
-
-    Some(rgb_to_hsla(
-        r as f32 / 255.0,
-        g as f32 / 255.0,
-        b as f32 / 255.0,
-        a as f32 / 255.0,
-    ))
-}
-
-pub fn hex_color_has_alpha(input: &str) -> bool {
-    matches!(input.trim().trim_start_matches('#').len(), 4 | 8)
-}
-
 pub fn hsla_to_hex_rgba(color: Hsla) -> String {
     let (r, g, b) = hsla_to_rgb(color.h, color.s, color.l);
     format!(
@@ -3713,19 +3663,6 @@ pub fn hsla_to_hex_rgba(color: Hsla) -> String {
         channel_to_byte(b),
         channel_to_byte(color.a)
     )
-}
-
-fn parse_runtime_hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn parse_runtime_hex_byte(high: u8, low: u8) -> Option<u8> {
-    Some((parse_runtime_hex_nibble(high)? << 4) | parse_runtime_hex_nibble(low)?)
 }
 
 fn channel_to_byte(channel: f32) -> u8 {
@@ -4310,7 +4247,7 @@ const fn rgb_to_hsla(r: f32, g: f32, b: f32, a: f32) -> Hsla {
 }
 
 /// App-only colors projected from the active editor palette, before contrast
-/// adjustments. This preserves the legacy chrome/preview/debugger boundary.
+/// adjustments. This preserves the legacy chrome/preview boundary.
 #[derive(Clone, Copy)]
 pub struct ApplicationUiPalette {
     pub caption_close_hover_background: Hsla,
@@ -4408,7 +4345,7 @@ impl SelfDrawnPalette {
 }
 
 /// Optional application-only overrides. A missing value follows the existing
-/// debugger source; setting one slot never mutates another slot or the document.
+/// theme source; setting one slot never mutates another slot or the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiColorOverrides {
     values: [Option<Hsla>; 35],
@@ -4433,12 +4370,4 @@ impl UiColorOverrides {
     pub fn resolve(&self, theme: &Theme, slot: UiColor) -> Hsla {
         self.get(slot).unwrap_or_else(|| theme.ui_color(slot))
     }
-    pub fn iter(&self) -> impl Iterator<Item = (UiColor, Hsla)> + '_ {
-        UiColor::ALL
-            .into_iter()
-            .filter_map(|slot| self.get(slot).map(|color| (slot, color)))
-    }
 }
-
-/// Picker handles use an invariant light edge against arbitrary sampled colors.
-pub const COLOR_PICKER_HANDLE: Hsla = hex_to_hsla("#FFFFFFFF");

@@ -313,11 +313,7 @@ impl EditorView {
 
     fn comment_style_for_line(&self, line: usize) -> Option<CommentStyle> {
         if self.active_tab_is_non_markdown_text() {
-            return match self.active_file_kind() {
-                Some(FileKind::Code { language }) => comment_style_for_language(language),
-                Some(FileKind::Text) => None,
-                _ => None,
-            };
+            return None;
         }
 
         if self.active_tab_is_markdown() {

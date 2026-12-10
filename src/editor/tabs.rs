@@ -3084,7 +3084,7 @@ mod tests {
             false,
             false,
         );
-        assert!(matches!(tab.file_kind, Some(FileKind::Code { .. })));
+        assert!(matches!(tab.file_kind, Some(FileKind::Text)));
         assert!(tab.snapshot.text.contains("loaded bytes"));
         assert_eq!(
             tab.history.saved_text.as_deref(),
@@ -3536,9 +3536,7 @@ mod tests {
                 );
                 editor.tabs[1].set_snapshot_text("No heading here".into());
                 assert_eq!(editor.tab_display_title(&editor.tabs[1]).0, "long.md");
-                editor.tabs[1].file_kind = Some(FileKind::Code {
-                    language: "Python".into(),
-                });
+                editor.tabs[1].file_kind = Some(FileKind::Text);
                 editor.tabs[1].set_snapshot_text("# Python comment".into());
                 assert_eq!(editor.tab_display_title(&editor.tabs[1]).0, "long.md");
             })

@@ -815,7 +815,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                         label("menu_document_options"),
                         [
                             c(&[C::ToggleWordWrap, C::ToggleLeftAlign]),
-                            e(&[E::Language, E::Indentation, E::Whitespace, E::HighlightLine]),
+                            e(&[E::Indentation, E::Whitespace, E::HighlightLine]),
                         ],
                     ),
                     sub(
@@ -890,10 +890,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
                 e(&[E::Help, E::Website]),
                 sub(
                     label("Developer"),
-                    [
-                        e(&[E::ThemeDebugger, E::ExportTheme]),
-                        e(&[E::RuntimeProfile, E::ProfileSnapshot]),
-                    ],
+                    [e(&[E::RuntimeProfile, E::ProfileSnapshot])],
                 ),
             ]),
         },

@@ -1064,8 +1064,8 @@ impl EditorView {
             self.close_command_palette(window, cx);
             return;
         }
-        if self.language_picker_visible {
-            self.close_language_picker(window, cx);
+        if self.indentation_picker_visible {
+            self.close_indentation_picker(window, cx);
             return;
         }
         if self.workspace_search_visible {
@@ -3774,15 +3774,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.toggle_theme(cx);
-    }
-
-    pub(crate) fn on_toggle_theme_debugger(
-        &mut self,
-        _: &ToggleThemeDebugger,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.toggle_theme_debugger_visibility(cx);
     }
 
     pub(crate) fn on_toggle_editor_left_align(

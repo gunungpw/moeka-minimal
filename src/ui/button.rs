@@ -150,13 +150,3 @@ pub(crate) fn toggle_group(style: crate::style::ToggleGroupStyle, scale: f32) ->
     });
     group
 }
-
-pub(crate) fn compact_action(
-    style: crate::style::CompactActionStyle,
-    state: ControlState,
-    scale: f32,
-) -> Div {
-    button_frame(style.control, state, scale)
-        .h_auto()
-        .py(px(style.padding_y_px * scale))
-}

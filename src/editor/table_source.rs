@@ -640,12 +640,7 @@ mod tests {
                     colors[0], colors[1],
                     "table pipes need distinct syntax coloring"
                 );
-                if line == 2 {
-                    assert_ne!(
-                        weights[content.find('A').unwrap()],
-                        gpui::FontWeight::NORMAL
-                    );
-                } else {
+                if line != 2 {
                     assert_ne!(colors[content.find('-').unwrap()], colors[1]);
                 }
             }

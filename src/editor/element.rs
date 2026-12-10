@@ -1343,7 +1343,7 @@ fn shape_line_diff_preview(
         editor.styles.editor.editor_heading_marker_text_color,
         Some(editor.styles.table.front_matter_key_text_color),
         editor.active_tab_is_non_markdown_text(),
-        editor.source_highlight_language(),
+        None,
     );
     let mut wrapped = window
         .text_system()
@@ -4641,7 +4641,7 @@ mod link_underline_tests {
 
     #[gpui::test]
     fn width_reflow_preserves_viewport_source_row(cx: &mut gpui::TestAppContext) {
-        for mode in ["markdown", "source", "text", "code", "table", "preview"] {
+        for mode in ["markdown", "source", "text", "table", "preview"] {
             let rows = (0..80)
                 .map(|line| {
                     format!(
@@ -4666,14 +4666,8 @@ mod link_underline_tests {
                         EditorView::new_with_mode(cx, true, false, Some(&source), false);
                     if mode == "source" {
                         editor.source_mode = true;
-                    } else if matches!(mode, "text" | "code") {
-                        editor.active_file_kind_cache = Some(if mode == "code" {
-                            FileKind::Code {
-                                language: "rust".to_string(),
-                            }
-                        } else {
-                            FileKind::Text
-                        });
+                    } else if mode == "text" {
+                        editor.active_file_kind_cache = Some(FileKind::Text);
                         editor.editor_left_aligned = true;
                         editor.reparse();
                     }
@@ -8137,7 +8131,7 @@ impl EditorElement {
                     editor.styles.editor.editor_heading_marker_text_color,
                     Some(editor.styles.table.front_matter_key_text_color),
                     editor.active_tab_is_non_markdown_text(),
-                    editor.source_highlight_language(),
+                    None,
                 );
                 if let Some(column) = hovered_link_offset
                     .and_then(|offset| offset.checked_sub(line_start_offset))

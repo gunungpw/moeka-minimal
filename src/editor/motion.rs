@@ -15,7 +15,7 @@ pub(super) enum OverlayKind {
     FontPicker,
     QuickOpen,
     CommandPalette,
-    LanguagePicker,
+    IndentationPicker,
     Dialog,
     Notifications,
 }
@@ -26,7 +26,7 @@ impl OverlayKind {
             Self::FontPicker => editor.settings_font_picker.is_some(),
             Self::QuickOpen => editor.quick_open_visible,
             Self::CommandPalette => editor.command_palette_visible,
-            Self::LanguagePicker => editor.language_picker_visible,
+            Self::IndentationPicker => editor.indentation_picker_visible,
             Self::Dialog => editor.dialog.is_some(),
             Self::Notifications => !editor.notifications.is_empty(),
         }
@@ -161,7 +161,7 @@ impl Render for MotionOverlay {
             ),
             OverlayKind::QuickOpen => editor.render_quick_open_overlay(cx),
             OverlayKind::CommandPalette => editor.render_command_palette_overlay(cx),
-            OverlayKind::LanguagePicker => editor.render_language_picker_overlay(cx),
+            OverlayKind::IndentationPicker => editor.render_indentation_picker_overlay(cx),
             OverlayKind::Dialog => editor.render_dialog(cx),
             OverlayKind::Notifications => editor.render_notifications(cx),
         });

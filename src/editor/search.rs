@@ -565,9 +565,12 @@ impl EditorView {
             self.quick_open_epoch = self.quick_open_epoch.wrapping_add(1);
             self.reset_quick_open_state(cx);
         }
-        for input in [&self.command_palette_editor, &self.language_picker_editor]
-            .into_iter()
-            .flatten()
+        for input in [
+            &self.command_palette_editor,
+            &self.indentation_picker_editor,
+        ]
+        .into_iter()
+        .flatten()
         {
             if !input.read(cx).text().is_empty() {
                 input.update(cx, |input, cx| {

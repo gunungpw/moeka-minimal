@@ -2,7 +2,7 @@
 //! their callers; visual rules belong to `style`, and palette values to `theme`.
 //!
 //! Shared controls preserve caller-owned focus, dismissal, keyboard navigation
-//! and IME behavior. Semantic slots default to debugger fields; application
+//! and IME behavior. Semantic slots default to theme fields; application
 //! overrides never recolor document diagrams.
 
 #[cfg(any(target_os = "linux", all(test, feature = "gpui-test-support")))]
@@ -688,13 +688,12 @@ mod tests {
                     styles.context_menu.menu_item_height_px
                 );
                 assert_eq!(styles.dialog_surface().background, styles.dialog.dialog_bg);
-                assert_eq!(styles.theme_debugger.foreground, theme.text_primary);
             }
         }
     }
 
     #[test]
-    fn semantic_slots_follow_debugger_source_without_a_second_palette() {
+    fn semantic_slots_follow_theme_source_without_a_second_palette() {
         for kind in ThemeKind::light_themes()
             .iter()
             .chain(ThemeKind::dark_themes())
@@ -875,7 +874,7 @@ mod semantic_override_tests {
     use gpui::{Styled, div};
 
     #[test]
-    fn each_semantic_override_is_independent_and_can_return_to_its_debugger_default() {
+    fn each_semantic_override_is_independent_and_can_return_to_its_theme_default() {
         let theme = ThemeKind::OneDark.build();
         let custom = crate::hex_hsla!("#4582A1");
         for selected in UiColor::ALL {
@@ -1020,23 +1019,6 @@ mod native_detail_tests {
                 .unwrap()
                 .fallback_list(),
             &["Noto Sans CJK SC"]
-        );
-    }
-
-    #[test]
-    fn picker_metrics_preserve_their_native_geometry_contract() {
-        let theme = ThemeKind::OneDark.build();
-        let mut spec = UiStyleSpec::default();
-        spec.application.color_slider_height_px = 28.0;
-        spec.application.color_sv_handle_size_px = 20.0;
-        let styles = Styles::from_theme_with_spec(&theme, &theme, true, spec);
-        assert_eq!(styles.theme_debugger.slider_height_px, 28.0);
-        assert_eq!(styles.debugger_picker_surface(true, false).radius_px, 14.0);
-        assert_eq!(
-            styles
-                .debugger_handle_surface(false, theme.text_primary)
-                .radius_px,
-            10.0
         );
     }
 }
@@ -1216,15 +1198,10 @@ mod composition_contract_tests {
     fn decoration_metrics_have_shared_native_leaves() {
         let theme = ThemeKind::OneDark.build();
         let mut spec = UiStyleSpec::default();
-        spec.application.debugger_swatch_size_px = 22.0;
-        spec.application.debugger_swatch_radius_px = 7.0;
         spec.application.format_more_dot_size_px = 4.0;
         spec.application.format_more_dot_count = 5;
         spec.application.info_share_hit_extra_px = 16.0;
         let styles = Styles::from_theme_with_spec(&theme, &theme, true, spec);
-        let mut swatch = super::decoration::swatch(styles.debugger_swatch(theme.text_primary), 2.0);
-        assert_eq!(swatch.style().size.width, Some(px(44.0).into()));
-        assert_eq!(swatch.style().corner_radii.top_left, Some(px(14.0).into()));
         let dots = styles.format_ellipsis(theme.text_primary);
         assert_eq!(dots.count, 5);
         assert_eq!(dots.dot_size_px, 4.0);

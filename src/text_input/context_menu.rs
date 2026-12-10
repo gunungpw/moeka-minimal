@@ -174,7 +174,6 @@ mod tests {
                 InputRole::QuickOpen,
                 InputRole::Settings,
                 InputRole::WorkspaceFilter,
-                InputRole::ThemeDebugger,
             ] {
                 let input = cx.update(|cx| {
                     cx.new(|cx| {

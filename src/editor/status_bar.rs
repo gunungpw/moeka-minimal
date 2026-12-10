@@ -1,6 +1,6 @@
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, div, prelude::*, px};
 
-use crate::markdown::{self, BlockType};
+use crate::markdown;
 
 use super::*;
 
@@ -201,7 +201,6 @@ impl EditorView {
         }
         let cursor_label = self.cursor_status_label();
         let (indent_title, indent_value) = self.indent_settings.status_parts(self.ui_language);
-        let language_value = self.language_status_label();
         bar.justify_end()
             .child(self.render_status_bar_label(cursor_label, value_color))
             .child(self.render_status_bar_button(
@@ -209,15 +208,7 @@ impl EditorView {
                 indent_value,
                 title_color,
                 value_color,
-                Some(StatusBarAction::OpenIndentationMenu),
-                cx,
-            ))
-            .child(self.render_status_bar_button(
-                crate::i18n::status_language_label(self.ui_language),
-                language_value,
-                title_color,
-                value_color,
-                Some(StatusBarAction::OpenLanguagePicker),
+                true,
                 cx,
             ))
             .into_any_element()
@@ -240,20 +231,10 @@ impl EditorView {
         value: String,
         title_color: gpui::Hsla,
         value_color: gpui::Hsla,
-        action: Option<StatusBarAction>,
+        opens_indentation_picker: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.language_picker_visible
-            && matches!(
-                (action, self.language_picker_mode),
-                (
-                    Some(StatusBarAction::OpenIndentationMenu),
-                    language_picker::LanguagePickerMode::Indentation
-                ) | (
-                    Some(StatusBarAction::OpenLanguagePicker),
-                    language_picker::LanguagePickerMode::Language
-                )
-            );
+        let open = opens_indentation_picker && self.indentation_picker_visible;
         let ss = self.styles.status_bar();
         let button = crate::ui::button::button_frame(
             self.styles.status_button(),
@@ -268,36 +249,21 @@ impl EditorView {
         .gap(px(0.0))
         .child(div().text_color(title_color).child(format!("{}: ", title)))
         .child(div().text_color(value_color).child(value))
-        .when_some(action, |this, action| {
+        .when(opens_indentation_picker, |this| {
             this.on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    match action {
-                        StatusBarAction::OpenIndentationMenu => {
-                            this.open_indentation_picker(event.position, window, cx);
-                        }
-                        StatusBarAction::OpenLanguagePicker => {
-                            this.open_language_picker(event.position, window, cx);
-                        }
-                    }
+                    this.open_indentation_picker(event.position, window, cx);
                 }),
             )
         })
         .into_any_element();
-        let bounds_cell = match action {
-            Some(StatusBarAction::OpenIndentationMenu) => {
-                Some(self.status_bar_indent_button_bounds.clone())
-            }
-            Some(StatusBarAction::OpenLanguagePicker) => {
-                Some(self.status_bar_language_button_bounds.clone())
-            }
-            None => None,
-        };
+        let bounds_cell = self.status_bar_indent_button_bounds.clone();
         div()
             .h_full()
             .flex_none()
-            .when_some(bounds_cell, |this, bounds_cell| {
+            .when(opens_indentation_picker, |this| {
                 this.on_children_prepainted(move |bounds: Vec<gpui::Bounds<gpui::Pixels>>, _, _| {
                     bounds_cell.set(bounds.first().copied());
                 })
@@ -329,31 +295,6 @@ impl EditorView {
             .map(|cursor| safe_selected_character_count(&self.buffer, cursor.selection_range()))
             .sum()
     }
-
-    fn language_status_label(&self) -> String {
-        if self.active_tab_is_markdown()
-            && let Some(decoration) = self.decorations.get(self.cursor_line())
-            && matches!(
-                decoration.block_type,
-                BlockType::CodeBlock | BlockType::CodeBlockFence
-            )
-        {
-            return decoration
-                .code_language
-                .clone()
-                .filter(|language| !language.trim().is_empty())
-                .unwrap_or_else(|| self.message(crate::i18n::MessageKey::PlainText).to_string());
-        }
-
-        match self.active_file_kind() {
-            Some(FileKind::Markdown) => "Markdown".to_string(),
-            Some(FileKind::Code { language }) => language.clone(),
-            Some(FileKind::Text) => self.message(crate::i18n::MessageKey::PlainText).to_string(),
-            Some(FileKind::Image) => self.t(crate::i18n::TextKey::Image).to_string(),
-            Some(FileKind::Binary) => self.message(crate::i18n::MessageKey::Binary).to_string(),
-            None => String::new(),
-        }
-    }
 }
 
 fn safe_selected_character_count(
@@ -368,12 +309,6 @@ fn safe_selected_character_count(
     buffer
         .character_offset_for_offset(end)
         .saturating_sub(buffer.character_offset_for_offset(start.min(end)))
-}
-
-#[derive(Clone, Copy)]
-enum StatusBarAction {
-    OpenIndentationMenu,
-    OpenLanguagePicker,
 }
 
 #[cfg(test)]

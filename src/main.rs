@@ -19,7 +19,6 @@ mod markdown;
 mod markdown_format;
 mod platform;
 mod style;
-mod syntax;
 mod table_ops;
 mod text_input;
 mod theme;
@@ -733,11 +732,6 @@ fn main() {
             KeyBinding::new("f11", ToggleFullscreen, Some("MarkdownEditor")),
             KeyBinding::new(keys::TOGGLE_OUTLINE, ToggleOutline, Some("MarkdownEditor")),
             KeyBinding::new("secondary-alt-i", ToggleInfoPanel, Some("MarkdownEditor")),
-            KeyBinding::new(
-                "secondary-alt-y",
-                ToggleThemeDebugger,
-                Some("MarkdownEditor"),
-            ),
             KeyBinding::new("alt-secondary-up", AddCursorAbove, Some("MarkdownEditor")),
             KeyBinding::new("alt-secondary-down", AddCursorBelow, Some("MarkdownEditor")),
             KeyBinding::new("secondary-d", SelectNextOccurrence, Some("MarkdownEditor")),

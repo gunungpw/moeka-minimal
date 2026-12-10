@@ -47,7 +47,7 @@ macro_rules! commands {
                     E::SearchRegex => Box::new(ToggleSearchRegex),
                     E::SplitLeft => Box::new(SplitPaneLeft), E::SplitUp => Box::new(SplitPaneUp),
                     E::Palette => Box::new(ToggleCommandPalette), E::Quit => Box::new(Quit),
-                    E::Fullscreen => Box::new(ToggleFullscreen), E::ThemeDebugger => Box::new(ToggleThemeDebugger),
+                    E::Fullscreen => Box::new(ToggleFullscreen),
                     E::RuntimeProfile => Box::new(ToggleRuntimeProfile),
                     E::ProfileSnapshot => Box::new(WriteRuntimeProfileSnapshot),
                     _ => Box::new(RunCommand { id: self.key().into() }),
@@ -141,7 +141,6 @@ commands! {
     SourceMode => ("source_mode", "View", "Switch to Source mode"),
     CycleMode => ("cycle_document_mode", "View", "Next document mode"),
     PreviousMode => ("previous_document_mode", "View", "Previous document mode"),
-    Language => ("document_language", "View", "Choose document language"),
     Indentation => ("document_indentation", "View", "Choose document indentation"),
     FileList => ("toggle_file_list", "View", "Toggle file list"),
     OutlinePanel => ("toggle_outline_panel", "View", "Toggle outline panel"),
@@ -189,8 +188,6 @@ commands! {
     Maximize => ("maximize_window", "Window", "Maximize or restore current window"),
     Fullscreen => ("fullscreen", "Window", "Toggle fullscreen"),
     CloseWindow => ("close_window", "Window", "Close current window"),
-    ThemeDebugger => ("theme_debugger", "Developer", "Toggle theme debugger"),
-    ExportTheme => ("export_theme", "Developer", "Export debugger theme"),
     RuntimeProfile => ("runtime_profile", "Developer", "Toggle runtime profiling"),
     ProfileSnapshot => ("profile_snapshot", "Developer", "Write diagnostic snapshot"),
 }
@@ -254,7 +251,6 @@ impl ExtraCommand {
                 };
                 format!("{prefix} · {}", i18n::search_option_label(language, option))
             }
-            Language => i18n::status_language_label(language).into(),
             FilterFiles => t(TextKey::SidebarFilterPlaceholder),
             CollapseDirectories => t(TextKey::CollapseAllDirectories),
             ExpandDirectories => t(TextKey::ExpandAllDirectories),
@@ -301,7 +297,6 @@ impl ExtraCommand {
             Help => t(TextKey::HelpManual),
             Website => t(TextKey::OfficialWebsite),
             Quit => t(TextKey::QuitApp),
-            ThemeDebugger => t(TextKey::ThemeDebugger),
             _ => i18n::menu_command_label(language, self.key()).into(),
         }
     }
@@ -707,7 +702,6 @@ impl EditorView {
                     | E::SelectDocumentStart
                     | E::SelectDocumentEnd
                     | E::ToggleFold
-                    | E::Language
                     | E::Indentation => require(text && !input, "requires_text"),
                     E::DeleteWordLeft | E::DeleteWordRight | E::DeleteToStart | E::DeleteToEnd => {
                         require(input || writable, "requires_editable")
@@ -865,7 +859,6 @@ impl EditorView {
             C::Extra(E::Monochrome) => {
                 Some(self.editor_theme_mode == crate::theme::EditorThemeMode::Monochrome)
             }
-            C::Extra(E::ThemeDebugger) => Some(self.theme_debugger_visible),
             C::Extra(E::RuntimeProfile) => Some(self.runtime_profiler.is_some()),
             C::Extra(E::Fullscreen) => Some(self.window_is_fullscreen),
             _ => None,
@@ -1069,7 +1062,6 @@ impl EditorView {
             ),
             E::CycleMode => self.cycle_document_mode(cx),
             E::PreviousMode => self.cycle_document_mode_backwards(cx),
-            E::Language => self.open_language_picker(anchor, window, cx),
             E::Indentation => self.open_indentation_picker(anchor, window, cx),
             E::FileList => self.toggle_file_list_visible(cx),
             E::OutlinePanel => self.toggle_outline_panel(cx),
@@ -1167,8 +1159,6 @@ impl EditorView {
             E::Maximize => crate::platform::window_chrome::toggle_maximize(window),
             E::Fullscreen => dispatch!(ToggleFullscreen),
             E::CloseWindow => window.remove_window(),
-            E::ThemeDebugger => self.toggle_theme_debugger_visibility(cx),
-            E::ExportTheme => self.export_theme_debugger_theme(cx),
             E::RuntimeProfile => dispatch!(ToggleRuntimeProfile),
             E::ProfileSnapshot => dispatch!(WriteRuntimeProfileSnapshot),
             E::ExportMarkdown
@@ -1310,7 +1300,6 @@ mod tests {
             "reading_mode",
             "source_mode",
             "cycle_document_mode",
-            "document_language",
             "document_indentation",
             "toggle_file_list",
             "toggle_outline_panel",
@@ -1360,8 +1349,6 @@ mod tests {
             "maximize_window",
             "fullscreen",
             "close_window",
-            "theme_debugger",
-            "export_theme",
             "runtime_profile",
             "profile_snapshot",
         ] {

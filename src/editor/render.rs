@@ -347,17 +347,6 @@ impl EditorView {
             .h_full()
             .flex()
             .flex_row()
-            .when(self.should_render_theme_debugger_panel(), |this| {
-                this.child(
-                    div()
-                        .id("theme-debugger-wrap")
-                        .h_full()
-                        .w(px(self.theme_debugger_width()))
-                        .overflow_hidden()
-                        .flex_shrink_0()
-                        .child(self.render_theme_debugger(cx)),
-                )
-            })
             .when(self.should_render_utility_panel(), |this| {
                 let ups = &self.styles.utility_panel;
                 let panel_w = self.utility_panel_width();
@@ -1251,7 +1240,6 @@ impl Render for EditorView {
         .on_key_down(cx.listener(Self::on_preview_overlay_key_down))
         .on_action(cx.listener(Self::on_toggle_outline))
         .on_action(cx.listener(Self::on_toggle_info_panel))
-        .on_action(cx.listener(Self::on_toggle_theme_debugger))
         .on_action(cx.listener(Self::on_add_cursor_above))
         .on_action(cx.listener(Self::on_add_cursor_below))
         .on_action(cx.listener(Self::on_select_next_occurrence))
@@ -1918,9 +1906,9 @@ impl Render for EditorView {
             });
             this
         })
-        .when(self.language_picker_visible, |this| {
+        .when(self.indentation_picker_visible, |this| {
             this.child(deferred(self.render_motion_overlay(
-                super::motion::OverlayKind::LanguagePicker,
+                super::motion::OverlayKind::IndentationPicker,
                 cx,
             )))
         })

@@ -25,14 +25,13 @@ mod handlers;
 mod helpers;
 mod history_store;
 mod image_view;
+mod indentation_picker;
 mod info_panel;
 mod input;
 mod input_entity;
 mod input_ime;
 mod input_table;
 mod input_wrap;
-mod language_detection;
-mod language_picker;
 mod line_diff;
 mod line_drag;
 mod list_viewport;
@@ -79,7 +78,6 @@ mod table_source;
 mod tabs;
 mod temp_store;
 mod text_layout;
-mod theme_debugger;
 mod tooltip;
 mod types;
 mod whitespace;
@@ -92,7 +90,6 @@ pub(crate) use app_settings::{AppSettings, theme_kind_to_string};
 pub(crate) use assets::*;
 pub(crate) use attachments::AttachmentPolicy;
 pub(crate) use file_list::FileListItem;
-use language_detection::classify_pasted_text_kind;
 pub(crate) use outline::MarkdownOutlineIndex;
 pub(crate) use pane::{
     Pane, PaneId, PaneLayout, PaneResizeDrag, PaneState, SplitAxis, SplitDirection,
@@ -127,7 +124,7 @@ use crate::buffer::Buffer;
 use crate::cursor::Cursor;
 use crate::i18n::{TextKey, UiLanguage};
 use crate::markdown::{self, BlockType, LineDecoration};
-use crate::theme::{EditorThemeMode, Theme, ThemeColorField, ThemeKind};
+use crate::theme::{EditorThemeMode, Theme, ThemeKind};
 
 const CODE_BLOCK_COPY_FEEDBACK_MS: u64 = 1000;
 const PANEL_ANIMATION_FRAME_MS: u64 = 8;
@@ -1808,20 +1805,12 @@ impl PendingLineDisplayTransfer {
     }
 
     /// Splice default (plain) decorations over the edited line range. Shared
-    /// by code/text tabs and by markdown edits that provably stay plain text;
-    /// `code_language` tags the inserted lines for syntax highlighting.
-    fn apply_plain_decoration_transfer(
-        &self,
-        decorations: &mut Vec<LineDecoration>,
-        code_language: Option<&str>,
-    ) {
+    /// by text tabs and by markdown edits that provably stay plain text.
+    fn apply_plain_decoration_transfer(&self, decorations: &mut Vec<LineDecoration>) {
         let replace_start = self.start_line.min(decorations.len());
         let replace_end = self.old_end_line_exclusive.min(decorations.len());
         let inserted_line_count = self.new_end_line_exclusive.saturating_sub(self.start_line);
-        let mut default_decoration = LineDecoration::default();
-        if let Some(language) = code_language {
-            default_decoration.code_language = Some(language.to_string());
-        }
+        let default_decoration = LineDecoration::default();
 
         if replace_end - replace_start == inserted_line_count {
             for decoration in &mut decorations[replace_start..replace_end] {
@@ -1830,19 +1819,17 @@ impl PendingLineDisplayTransfer {
         } else {
             decorations.splice(
                 replace_start..replace_end,
-                (0..inserted_line_count).map(move |_| default_decoration.clone()),
+                (0..inserted_line_count).map(|_| default_decoration.clone()),
             );
         }
-        if code_language.is_none() {
-            let line_delta =
-                self.new_end_line_exclusive as isize - self.old_end_line_exclusive as isize;
-            if line_delta != 0 || self.byte_delta != 0 {
-                for decoration in decorations
-                    .iter_mut()
-                    .skip(replace_start + inserted_line_count)
-                {
-                    offset_decoration_positions(decoration, line_delta, self.byte_delta);
-                }
+        let line_delta =
+            self.new_end_line_exclusive as isize - self.old_end_line_exclusive as isize;
+        if line_delta != 0 || self.byte_delta != 0 {
+            for decoration in decorations
+                .iter_mut()
+                .skip(replace_start + inserted_line_count)
+            {
+                offset_decoration_positions(decoration, line_delta, self.byte_delta);
             }
         }
         if decorations.is_empty() {
@@ -2701,24 +2688,6 @@ pub struct EditorView {
     pub(crate) utility_panel_width_target: f32,
     pub(crate) utility_panel_width_epoch: usize,
     pub(crate) utility_panel_width_task: Option<Task<()>>,
-    pub(crate) theme_debugger_visible: bool,
-    pub(crate) displayed_theme_debugger: bool,
-    pub(crate) theme_debugger_display_width: f32,
-    pub(crate) theme_debugger_width_target: f32,
-    pub(crate) theme_debugger_width_epoch: usize,
-    pub(crate) theme_debugger_width_task: Option<Task<()>>,
-    pub(crate) theme_debugger_scroll_handle: ScrollHandle,
-    pub(crate) theme_debugger_section: theme_debugger::ThemeDebuggerSection,
-    pub(crate) theme_debugger_selected_field: ThemeColorField,
-    pub(crate) theme_debugger_hex_editor: Option<gpui::Entity<crate::text_input::TextInput>>,
-    pub(crate) theme_debugger_alpha_editor: Option<gpui::Entity<crate::text_input::TextInput>>,
-    pub(crate) theme_debugger_drag_target: Option<theme_debugger::ThemeDebuggerDragTarget>,
-    pub(crate) theme_debugger_sv_bounds:
-        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    pub(crate) theme_debugger_hue_bounds:
-        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    pub(crate) theme_debugger_alpha_bounds:
-        std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     pub(crate) scroll_anim_epoch: usize,
     pub(crate) outline_navigation_epoch: Option<usize>,
     pub(crate) toolbar_hidden_by_scroll: bool,
@@ -2838,16 +2807,14 @@ pub struct EditorView {
     command_palette_pane_mode: bool,
     command_palette_workspace_mode: bool,
     command_palette_pending_pane: Option<PaneId>,
-    pub(crate) language_picker_visible: bool,
-    pub(crate) language_picker_mode: language_picker::LanguagePickerMode,
-    pub(crate) language_picker_anchor: Option<Bounds<Pixels>>,
+    pub(crate) indentation_picker_visible: bool,
+    pub(crate) indentation_picker_anchor: Option<Bounds<Pixels>>,
     pub(crate) status_bar_indent_button_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) status_bar_language_button_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) language_picker_query: String,
-    pub(crate) language_picker_items: Vec<language_picker::LanguagePickerItem>,
-    pub(crate) language_picker_selected_index: usize,
-    pub(crate) language_picker_scroll_handle: ScrollHandle,
-    pub(crate) language_picker_editor: Option<gpui::Entity<crate::text_input::TextInput>>,
+    pub(crate) indentation_picker_query: String,
+    pub(crate) indentation_picker_items: Vec<indentation_picker::IndentationPickerItem>,
+    pub(crate) indentation_picker_selected_index: usize,
+    pub(crate) indentation_picker_scroll_handle: ScrollHandle,
+    pub(crate) indentation_picker_editor: Option<gpui::Entity<crate::text_input::TextInput>>,
 
     pub(crate) code_block_display_overrides:
         HashMap<String, HashMap<usize, CodeBlockDisplayOverride>>,
@@ -3467,21 +3434,6 @@ impl EditorView {
             utility_panel_width_target: 0.0,
             utility_panel_width_epoch: 0,
             utility_panel_width_task: None,
-            theme_debugger_visible: false,
-            displayed_theme_debugger: false,
-            theme_debugger_display_width: 0.0,
-            theme_debugger_width_target: 0.0,
-            theme_debugger_width_epoch: 0,
-            theme_debugger_width_task: None,
-            theme_debugger_scroll_handle: ScrollHandle::new(),
-            theme_debugger_section: theme_debugger::ThemeDebuggerSection::Interface,
-            theme_debugger_selected_field: ThemeColorField::TextPrimary,
-            theme_debugger_hex_editor: None,
-            theme_debugger_alpha_editor: None,
-            theme_debugger_drag_target: None,
-            theme_debugger_sv_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
-            theme_debugger_hue_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
-            theme_debugger_alpha_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             scroll_anim_epoch: 0,
             outline_navigation_epoch: None,
             toolbar_hidden_by_scroll: false,
@@ -3589,16 +3541,14 @@ impl EditorView {
             command_palette_pane_mode: false,
             command_palette_workspace_mode: false,
             command_palette_pending_pane: None,
-            language_picker_visible: false,
-            language_picker_mode: language_picker::LanguagePickerMode::Language,
-            language_picker_anchor: None,
+            indentation_picker_visible: false,
+            indentation_picker_anchor: None,
             status_bar_indent_button_bounds: Rc::new(Cell::new(None)),
-            status_bar_language_button_bounds: Rc::new(Cell::new(None)),
-            language_picker_query: String::new(),
-            language_picker_items: Vec::new(),
-            language_picker_selected_index: 0,
-            language_picker_scroll_handle: ScrollHandle::new(),
-            language_picker_editor: None,
+            indentation_picker_query: String::new(),
+            indentation_picker_items: Vec::new(),
+            indentation_picker_selected_index: 0,
+            indentation_picker_scroll_handle: ScrollHandle::new(),
+            indentation_picker_editor: None,
             code_block_display_overrides: HashMap::new(),
             non_markdown_horizontal_scroll_states: HashMap::new(),
 
@@ -3673,14 +3623,7 @@ impl EditorView {
         }
         this.toolbar_opacity = this.desired_toolbar_opacity();
         this.toolbar_opacity_target = this.toolbar_opacity;
-        // Warm up the syntect syntax set off the UI thread so the first code
-        // block render doesn't pay the grammar-loading cost.
         if !embedded_editor {
-            cx.background_executor()
-                .spawn(async {
-                    let _ = helpers::syntax_set();
-                })
-                .detach();
             let (_, keybinding_warnings) =
                 shortcut::keybinding_overrides(&this.app_settings.keybindings);
             for warning in keybinding_warnings {
@@ -4846,29 +4789,8 @@ impl EditorView {
         self.utility_panel == Some(panel)
     }
 
-    pub(crate) fn theme_debugger_target_width(&self) -> f32 {
-        self.scaled(theme_debugger::THEME_DEBUGGER_WIDTH_PX)
-    }
-
-    pub(crate) fn theme_debugger_width(&self) -> f32 {
-        self.theme_debugger_display_width.max(0.0)
-    }
-
-    pub(crate) fn theme_debugger_layout_width(&self) -> f32 {
-        if self.theme_debugger_width_task.is_some() {
-            self.theme_debugger_width_target.max(0.0)
-        } else {
-            self.theme_debugger_display_width.max(0.0)
-        }
-    }
-
-    pub(crate) fn should_render_theme_debugger_panel(&self) -> bool {
-        self.displayed_theme_debugger
-            && (self.theme_debugger_width_task.is_some() || self.theme_debugger_width() > 0.5)
-    }
-
     pub(crate) fn should_render_right_panels(&self) -> bool {
-        self.should_render_theme_debugger_panel() || self.should_render_utility_panel()
+        self.should_render_utility_panel()
     }
 
     pub(crate) fn set_sidebar_width_immediately(&mut self, width: f32) {
@@ -4919,16 +4841,6 @@ impl EditorView {
         self.utility_panel_layout_width = utility_width;
         self.utility_panel_width_target = utility_width;
         self.utility_panel_width_task = None;
-
-        self.displayed_theme_debugger = self.theme_debugger_visible;
-        let theme_debugger_width = if self.theme_debugger_visible {
-            self.theme_debugger_target_width()
-        } else {
-            0.0
-        };
-        self.theme_debugger_display_width = theme_debugger_width;
-        self.theme_debugger_width_target = theme_debugger_width;
-        self.theme_debugger_width_task = None;
     }
 
     pub(crate) fn sync_sidebar_width_animation(&mut self, cx: &mut Context<Self>) {
@@ -5060,87 +4972,6 @@ impl EditorView {
                                 this.displayed_utility_panel = None;
                             } else {
                                 this.displayed_utility_panel = this.utility_panel;
-                            }
-                            this.notify_panel_presentation(cx);
-                            return true;
-                        }
-
-                        this.notify_panel_presentation(cx);
-                        false
-                    })
-                    .unwrap_or(true);
-                if done {
-                    return;
-                }
-
-                cx.background_executor()
-                    .timer(Duration::from_millis(PANEL_ANIMATION_FRAME_MS))
-                    .await;
-            }
-        }));
-    }
-
-    pub(crate) fn sync_theme_debugger_width_animation(&mut self, cx: &mut Context<Self>) {
-        if !self.animations_enabled() {
-            self.theme_debugger_width_epoch = self.theme_debugger_width_epoch.wrapping_add(1);
-            self.theme_debugger_display_width = if self.theme_debugger_visible {
-                self.theme_debugger_target_width()
-            } else {
-                0.0
-            };
-            self.theme_debugger_width_target = self.theme_debugger_display_width;
-            self.theme_debugger_width_task = None;
-            self.displayed_theme_debugger = self.theme_debugger_visible;
-            return;
-        }
-        if self.theme_debugger_visible {
-            self.displayed_theme_debugger = true;
-        }
-
-        let target = if self.theme_debugger_visible {
-            self.theme_debugger_target_width()
-        } else {
-            0.0
-        };
-
-        if (self.theme_debugger_display_width - target).abs() <= 0.01
-            && (self.theme_debugger_width_target - target).abs() <= 0.01
-        {
-            self.theme_debugger_display_width = target;
-            self.theme_debugger_width_target = target;
-            if target <= 0.01 {
-                self.displayed_theme_debugger = false;
-            }
-            return;
-        }
-
-        let start = self.theme_debugger_display_width;
-        self.theme_debugger_width_target = target;
-        self.theme_debugger_width_epoch += 1;
-        let epoch = self.theme_debugger_width_epoch;
-        let duration_ms = self
-            .styles
-            .utility_panel
-            .utility_panel_visibility_animation_ms
-            .max(1);
-        self.theme_debugger_width_task = Some(cx.spawn(async move |this, cx| {
-            let started_at = Instant::now();
-            loop {
-                let t = (started_at.elapsed().as_secs_f32() * 1000.0 / duration_ms as f32)
-                    .clamp(0.0, 1.0);
-                let ease = ease_in_out_cubic(t);
-                let done = this
-                    .update(cx, |this, cx| {
-                        if this.theme_debugger_width_epoch != epoch {
-                            return true;
-                        }
-
-                        this.theme_debugger_display_width = start + (target - start) * ease;
-                        if t >= 1.0 {
-                            this.theme_debugger_display_width = target;
-                            this.theme_debugger_width_task = None;
-                            if target <= 0.01 {
-                                this.displayed_theme_debugger = false;
                             }
                             this.notify_panel_presentation(cx);
                             return true;
@@ -5322,6 +5153,101 @@ impl EditorView {
         self.set_theme(next, cx);
     }
 
+    fn resolve_theme_styles(&mut self) {
+        self.styles.ui.base_spec.animations_enabled =
+            crate::ui::motion::enabled(self.system_reduced_motion);
+        let ui_theme = self.app_settings.ui_theme_for(self.theme_kind);
+        let dark_sidebar_theme = self.app_settings.dark_theme_kind().build();
+        self.styles = self.styles.retheme_with_sidebar_theme(
+            &self.theme,
+            &ui_theme,
+            self.app_settings.sidebar_always_dark,
+            &dark_sidebar_theme,
+        );
+        self.styles.editor.editor_font_size_px = self.app_settings.effective_editor_font_size();
+        self.styles.editor.editor_paragraph_line_height_factor = self.app_settings.line_height;
+        self.styles.editor.editor_heading_line_height_factor = self.app_settings.line_height;
+        self.styles.editor.editor_letter_spacing_px = self.app_settings.letter_spacing;
+        self.styles.editor.editor_max_width_px = self.app_settings.effective_editor_content_width();
+        self.styles.ui_font_family =
+            crate::platform::fonts::intern_family(&self.app_settings.ui_font);
+        self.styles.editor.editor_body_latin_font_family =
+            crate::platform::fonts::intern_family(&self.app_settings.body_latin_font);
+        self.styles.editor.editor_body_cjk_font_family =
+            crate::platform::fonts::intern_family(&self.app_settings.body_cjk_font);
+        self.styles.editor.editor_heading_latin_font_family =
+            self.styles.editor.editor_body_latin_font_family;
+        self.styles.editor.editor_heading_cjk_font_family =
+            self.styles.editor.editor_body_cjk_font_family;
+        self.styles.editor.editor_monospace_font_family =
+            crate::platform::fonts::intern_family(&self.app_settings.code_font);
+    }
+
+    pub(crate) fn set_ui_style_spec(
+        &mut self,
+        spec: crate::style::UiStyleSpec,
+        cx: &mut Context<Self>,
+    ) {
+        self.styles.ui.base_spec = spec;
+        self.resolve_theme_styles();
+        self.sync_overlay_text_input_styles(cx);
+        self.sync_panel_display_state();
+        self.sync_control_style_metrics(cx);
+        self.settle_disabled_motion(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_ui_appearance(
+        &mut self,
+        corners: crate::style::UiCorners,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app_settings.ui_corners == corners {
+            return;
+        }
+
+        self.app_settings.ui_corners = corners;
+        self.set_ui_style_spec(self.app_settings.ui_style_spec(), cx);
+        self.app_settings.save();
+    }
+
+    pub(crate) fn refresh_theme_styles(
+        &mut self,
+        recreate_settings_editors: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.resolve_theme_styles();
+        self.clear_all_tab_layout_caches();
+        self.invalidate_generated_block_preview_render_caches();
+        self.rerender_generated_block_previews();
+        self.sync_overlay_text_input_styles(cx);
+        self.sync_control_style_metrics(cx);
+        self.settle_disabled_motion(cx);
+
+        if recreate_settings_editors {
+            self.settings_font_size_editor = None;
+            self.settings_ui_font_size_editor = None;
+            self.settings_line_height_editor = None;
+            self.settings_letter_spacing_editor = None;
+            self.settings_editor_content_width_editor = None;
+            self.settings_stepper_blur_subscriptions.clear();
+            self.ensure_font_size_editor(cx);
+            self.ensure_ui_font_size_editor(cx);
+        }
+    }
+
+    pub(crate) fn right_panel_width(&self) -> f32 {
+        if self.tabs.is_empty() {
+            return 0.0;
+        }
+
+        if self.should_render_utility_panel() {
+            self.utility_panel_width()
+        } else {
+            0.0
+        }
+    }
+
     pub(crate) fn sync_overlay_text_input_styles(&mut self, cx: &mut Context<Self>) {
         self.refresh_localized_inputs(cx);
         use crate::style::InputRole;
@@ -5371,7 +5297,7 @@ impl EditorView {
             let styles = self.quick_open_text_input_styles();
             editor.update(cx, |input, cx| input.set_styles(styles, cx));
         }
-        if let Some(editor) = &self.language_picker_editor {
+        if let Some(editor) = &self.indentation_picker_editor {
             let styles = self.search_menu_text_input_styles();
             editor.update(cx, |input, cx| input.set_styles(styles, cx));
         }
@@ -5382,7 +5308,6 @@ impl EditorView {
                 .update(cx, |input, cx| input.set_styles(styles, cx));
         }
         self.sync_settings_text_input_styles(cx);
-        self.update_theme_debugger_input_styles(cx);
     }
 
     pub(crate) fn set_theme(&mut self, kind: ThemeKind, cx: &mut Context<Self>) {
@@ -6553,43 +6478,6 @@ impl EditorView {
         self.pause_blinking(cx);
     }
 
-    fn active_tab_is_blank_untitled_text_editor(&self) -> bool {
-        let Some(index) = self.active_tab_index() else {
-            return false;
-        };
-        let Some(tab) = self.tabs.get(index) else {
-            return false;
-        };
-        tab.kind == TabKind::Editor
-            && tab.path.is_none()
-            && tab
-                .file_kind
-                .as_ref()
-                .is_some_and(FileKind::supports_text_buffer)
-            && self.buffer.text().is_empty()
-            && !self.cursor.has_selection()
-            && !self.has_extra_cursors()
-    }
-
-    fn apply_pasted_text_file_kind_to_active_tab(&mut self, file_kind: FileKind) {
-        let Some(index) = self.active_tab_index() else {
-            return;
-        };
-        let is_code_or_text = matches!(file_kind, FileKind::Code { .. } | FileKind::Text);
-        self.active_file_kind_cache = Some(file_kind.clone());
-        if let Some(tab) = self.tabs.get_mut(index) {
-            tab.file_kind = Some(file_kind);
-            if is_code_or_text {
-                tab.editor_left_aligned = true;
-            }
-        }
-        if is_code_or_text {
-            self.editor_left_aligned = true;
-        }
-        self.layout_dirty = true;
-        session_store::persist_session(self);
-    }
-
     fn import_clipboard_resources(
         &mut self,
         item: &ClipboardItem,
@@ -7243,7 +7131,7 @@ impl EditorView {
             || self.settings_font_picker.is_some()
             || self.quick_open_visible
             || self.command_palette_visible
-            || self.language_picker_visible
+            || self.indentation_picker_visible
     }
 
     pub(crate) fn render_dialog(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -7730,19 +7618,15 @@ impl EditorView {
             // `parse_decorations_for_file_kind` (the single full-parse entry
             // point for every file kind).
             let incremental_applied = match (&file_kind, pending_line_display_transfer.as_ref()) {
-                (FileKind::Code { .. } | FileKind::Text, Some(transfer)) => {
-                    let code_language = match &file_kind {
-                        FileKind::Code { language } => Some(language.as_str()),
-                        _ => None,
-                    };
-                    transfer.apply_plain_decoration_transfer(&mut self.decorations, code_language);
+                (FileKind::Text, Some(transfer)) => {
+                    transfer.apply_plain_decoration_transfer(&mut self.decorations);
                     self.invalidate_line_geometry_cache();
                     true
                 }
                 (FileKind::Markdown, Some(transfer))
                     if transfer.markdown_plain_decoration_transfer =>
                 {
-                    transfer.apply_plain_decoration_transfer(&mut self.decorations, None);
+                    transfer.apply_plain_decoration_transfer(&mut self.decorations);
                     if let Some(lazy) = self.lazy_markdown_decorations.as_mut() {
                         if lazy.line_count != self.buffer.line_count() {
                             lazy.resize_after_structural_edit(
@@ -7805,7 +7689,7 @@ impl EditorView {
                     } else if self.decorations.len() != self.buffer.line_count()
                         && let Some(transfer) = pending_line_display_transfer.as_ref()
                     {
-                        transfer.apply_plain_decoration_transfer(&mut self.decorations, None);
+                        transfer.apply_plain_decoration_transfer(&mut self.decorations);
                         if let Some(lazy) = self.lazy_markdown_decorations.as_mut() {
                             lazy.resize_after_structural_edit(
                                 self.buffer.line_count(),
@@ -8861,13 +8745,6 @@ impl EditorView {
 
     pub(crate) fn editor_uses_horizontal_text_scroll(&self) -> bool {
         self.editor_uses_code_gutter() && !self.editor_wraps_to_available_width()
-    }
-
-    pub(crate) fn source_highlight_language(&self) -> Option<&str> {
-        match self.active_file_kind() {
-            Some(FileKind::Code { language }) => Some(language),
-            _ => None,
-        }
     }
 
     /// Buffer ranges of all occurrences of the currently selected text, excluding
@@ -10555,13 +10432,6 @@ impl EditorView {
                 self.pause_blinking(cx);
                 return;
             }
-            let detected_kind = self
-                .active_tab_is_blank_untitled_text_editor()
-                .then(|| classify_pasted_text_kind(&text))
-                .flatten();
-            if let Some(file_kind) = detected_kind {
-                self.apply_pasted_text_file_kind_to_active_tab(file_kind);
-            }
             self.insert_pasted_text(&text, cx);
         }
     }
@@ -12221,21 +12091,6 @@ pub(crate) fn classify_file_kind_for_bytes(path: &Path, bytes: &[u8]) -> FileKin
         ContentKind::Text => {}
     }
 
-    let first_line = String::from_utf8_lossy(
-        bytes
-            .split(|byte| *byte == b'\n')
-            .next()
-            .unwrap_or_default(),
-    );
-    if let Some(syntax) = helpers::find_syntax_for_path(path, &first_line)
-        && syntax.name != "Plain Text"
-        && syntax.name != "Markdown"
-    {
-        return FileKind::Code {
-            language: syntax.name.to_string(),
-        };
-    }
-
     FileKind::Text
 }
 
@@ -12430,12 +12285,11 @@ pub(crate) fn parse_decorations_for_file_kind(
 ) -> Vec<LineDecoration> {
     match file_kind {
         FileKind::Markdown => markdown::parse_decorations(text),
-        FileKind::Code { language } => plain_text_decorations(text, Some(language.clone())),
-        FileKind::Text | FileKind::Image | FileKind::Binary => plain_text_decorations(text, None),
+        FileKind::Text | FileKind::Image | FileKind::Binary => plain_text_decorations(text),
     }
 }
 
-fn plain_text_decorations(text: &str, _code_language: Option<String>) -> Vec<LineDecoration> {
+fn plain_text_decorations(text: &str) -> Vec<LineDecoration> {
     let line_count = text.lines().count().max(1);
     let line_count = if text.ends_with('\n') {
         line_count + 1
@@ -14586,22 +14440,18 @@ mod tests {
     }
 
     #[test]
-    fn syntax_aliases_do_not_turn_binary_files_into_code() {
+    fn binary_detection_wins_over_code_like_extensions() {
         assert_eq!(
             classify_file_kind_for_bytes(Path::new("module.wasm"), b"\0asm\x01\0\0\0"),
             super::FileKind::Binary
         );
         assert_eq!(
             classify_file_kind_for_bytes(Path::new("module.wat"), b"(module)"),
-            super::FileKind::Code {
-                language: "WebAssembly".into()
-            }
+            super::FileKind::Text
         );
         assert_eq!(
             classify_file_kind_for_bytes(Path::new("schema.fbs"), b"table User {}"),
-            super::FileKind::Code {
-                language: "FlatBuffers".into()
-            }
+            super::FileKind::Text
         );
     }
 

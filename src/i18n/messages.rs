@@ -25,8 +25,6 @@ messages! {
         "Digite / para comandos ou clique com o botão direito para inserir formatação…", "Введите / для команд или нажмите правую кнопку для форматирования…",
         "اكتب / للأوامر أو انقر بالزر الأيمن لإدراج التنسيق…", "कमांड के लिए / लिखें या फ़ॉर्मेट जोड़ने के लिए दायाँ क्लिक करें…"
     ],
-    PlainText => ["Plain Text", "纯文本", "純文字", "プレーンテキスト", "일반 텍스트", "Texte brut", "Nur Text", "Texto sin formato", "Texto simples", "Простой текст", "نص عادي", "सादा पाठ"],
-    Binary => ["Binary", "二进制", "二進位", "バイナリ", "바이너리", "Binaire", "Binär", "Binario", "Binário", "Двоичный файл", "ملف ثنائي", "बाइनरी"],
     ChooseImage => ["Choose Image", "选择图片", "選擇圖片", "画像を選択", "이미지 선택", "Choisir une image", "Bild auswählen", "Elegir imagen", "Escolher imagem", "Выбрать изображение", "اختيار صورة", "छवि चुनें"],
     AnchorMissing => ["Heading or anchor not found: {anchor}", "未找到标题或锚点：{anchor}", "找不到標題或錨點：{anchor}", "見出しまたはアンカーが見つかりません: {anchor}", "제목 또는 앵커를 찾을 수 없음: {anchor}", "Titre ou ancre introuvable : {anchor}", "Überschrift oder Anker nicht gefunden: {anchor}", "No se encontró el título o ancla: {anchor}", "Título ou âncora não encontrado: {anchor}", "Заголовок или якорь не найден: {anchor}", "لم يُعثر على العنوان أو الرابط الداخلي: {anchor}", "शीर्षक या एंकर नहीं मिला: {anchor}"],
     CopyImageFailed => ["Could not copy image", "无法复制图片", "無法複製圖片", "画像をコピーできません", "이미지를 복사할 수 없음", "Impossible de copier l'image", "Bild konnte nicht kopiert werden", "No se pudo copiar la imagen", "Não foi possível copiar a imagem", "Не удалось скопировать изображение", "تعذر نسخ الصورة", "छवि कॉपी नहीं हो सकी"],

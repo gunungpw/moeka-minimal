@@ -4251,7 +4251,7 @@ impl EditorView {
             self.styles.editor.editor_heading_marker_text_color,
             Some(self.styles.table.front_matter_key_text_color),
             self.active_tab_is_non_markdown_text(),
-            self.source_highlight_language(),
+            None,
         );
 
         if front_matter_summary.is_some() {
@@ -5631,7 +5631,7 @@ mod tests {
                 "quoted text ".repeat(24),
                 "let value = 42; ".repeat(24),
             );
-            for mode in 0..3 {
+            for mode in 0..2 {
                 for selecting in [false, true] {
                     for goal_x in [0.0, 100.0, 10000.0] {
                         let editor = cx.update(|cx| {
@@ -5646,14 +5646,6 @@ mod tests {
                                 editor.source_mode = mode == 1;
                                 editor.vertical_move_goal_x = Some(goal_x);
                                 editor.cursor = Cursor::new();
-                                if mode == 2 {
-                                    let kind = FileKind::Code {
-                                        language: "Rust".into(),
-                                    };
-                                    let index = editor.active_tab_index().unwrap();
-                                    editor.tabs[index].file_kind = Some(kind.clone());
-                                    editor.active_file_kind_cache = Some(kind);
-                                }
                                 editor
                             })
                         });
@@ -6463,7 +6455,7 @@ mod tests {
         fn line_diff_current_wrapped_rows_support_pointer_keyboard_selection_and_edits(
             cx: &mut gpui::TestAppContext,
         ) {
-            for mode in 0..3 {
+            for mode in 0..2 {
                 let current = format!("new value {}\nlast", "wide 字 words ".repeat(60));
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
@@ -6475,13 +6467,6 @@ mod tests {
                         editor.source_mode = mode == 1;
                         editor.editor_left_aligned = false;
                         let index = editor.active_tab_index().unwrap();
-                        if mode == 2 {
-                            let kind = FileKind::Code {
-                                language: "Rust".into(),
-                            };
-                            editor.tabs[index].file_kind = Some(kind.clone());
-                            editor.active_file_kind_cache = Some(kind);
-                        }
                         editor.tabs[index].history.saved_text = Some("old value\nlast".into());
                         editor.refresh_line_diff();
                         editor.toggle_line_diff_hunk(0, cx);
@@ -6597,7 +6582,7 @@ mod tests {
         fn line_diff_live_comparison_survives_edits_no_difference_and_history_until_cursor_leaves(
             cx: &mut gpui::TestAppContext,
         ) {
-            for mode in 0..3 {
+            for mode in 0..2 {
                 let saved = "old value\nlast";
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
@@ -6613,13 +6598,6 @@ mod tests {
                         editor.styles.ui.spec.animations_enabled = false;
                         editor.source_mode = mode == 1;
                         let index = editor.active_tab_index().unwrap();
-                        if mode == 2 {
-                            let kind = FileKind::Code {
-                                language: "Rust".into(),
-                            };
-                            editor.tabs[index].file_kind = Some(kind.clone());
-                            editor.active_file_kind_cache = Some(kind);
-                        }
                         editor.tabs[index].history.saved_text = Some(saved.into());
                         editor.refresh_line_diff();
                         editor.toggle_line_diff_hunk(0, cx);

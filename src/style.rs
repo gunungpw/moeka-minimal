@@ -40,7 +40,6 @@ pub struct Styles {
     pub line_diff: LineDiffStyles,
     pub self_drawn: SelfDrawnStyles,
     pub ui: UiStyles,
-    pub theme_debugger: ThemeDebuggerStyles,
     pub ui_font_family: &'static str,
     pub ui_font_size_px: f32,
     pub anchored_popup_gap_px: f32,
@@ -595,9 +594,6 @@ impl UiStyleSpec {
         for radius in [
             &mut a.binary_action_radius_px,
             &mut a.info_share_radius_px,
-            &mut a.debugger_swatch_radius_px,
-            &mut a.debugger_segment_radius_px,
-            &mut a.color_picker_radius_px,
             &mut a.search_fold_radius_px,
             &mut a.drag_radius_px,
             &mut a.theme_card_radius_px,
@@ -1219,76 +1215,6 @@ impl Styles {
     }
 }
 
-pub struct ThemeDebuggerStyles {
-    pub header_height_px: f32,
-    pub row_height_px: f32,
-    pub header_padding_x_px: f32,
-    pub section_gap_px: f32,
-    pub card_padding_px: f32,
-    pub input_gap_px: f32,
-    pub label_font_size_px: f32,
-    pub row_gap_px: f32,
-    pub slider_height_px: f32,
-    pub slider_handle_width_px: f32,
-    pub sv_handle_size_px: f32,
-    pub border: Hsla,
-    pub divider: Hsla,
-    pub panel: Hsla,
-    pub card: Hsla,
-    pub hover: Hsla,
-    pub selected: Hsla,
-    pub foreground: Hsla,
-    pub muted: Hsla,
-}
-impl ThemeDebuggerStyles {
-    fn from_theme(theme: &Theme) -> Self {
-        use crate::theme::UiColor as C;
-        Self {
-            header_height_px: 30.0,
-            row_height_px: 30.0,
-            header_padding_x_px: 14.0,
-            section_gap_px: 12.0,
-            card_padding_px: 12.0,
-            input_gap_px: 8.0,
-            label_font_size_px: 12.0,
-            row_gap_px: 10.0,
-            slider_height_px: 16.0,
-            slider_handle_width_px: 12.0,
-            sv_handle_size_px: 14.0,
-            border: theme.border_secondary,
-            divider: theme.ui_color(C::Border),
-            panel: theme.ui_color(C::Secondary),
-            card: theme.ui_color(C::Card),
-            hover: theme.bg_hover,
-            selected: theme.ui_color(C::Accent),
-            foreground: theme.ui_color(C::Foreground),
-            muted: theme.ui_color(C::MutedForeground),
-        }
-    }
-}
-
-impl Styles {
-    pub fn debugger_item(&self) -> ListItemStyle {
-        let s = &self.theme_debugger;
-        let mut c = self.ui.control;
-        c.height_px = s.row_height_px;
-        c.padding_x_px = s.header_padding_x_px;
-        c.gap_px = s.row_gap_px;
-        c.font_size_px = s.label_font_size_px;
-        c.normal.foreground = s.foreground;
-        c.hover = ControlColors {
-            background: s.hover,
-            ..c.normal
-        };
-        c.selected = ControlColors {
-            background: s.selected,
-            ..c.normal
-        };
-        c.selected_hover = c.hover;
-        self.ui.item(c)
-    }
-}
-
 impl ContextMenuStyles {
     pub fn item(&self) -> ListItemStyle {
         let normal = ControlColors {
@@ -1375,7 +1301,6 @@ pub enum InputRole {
     WorkspaceSearch,
     SidebarFilter,
     Rename,
-    ThemeDebugger,
 }
 
 impl Styles {
@@ -1513,12 +1438,6 @@ impl Styles {
                 styles.text_input_text_color = sidebar_styles.sidebar_edit_input_text_color;
                 styles.text_input_placeholder_color =
                     sidebar_styles.sidebar_edit_input_placeholder_color;
-                styles
-            }
-            InputRole::ThemeDebugger => {
-                let mut styles = self.text_input.clone();
-                styles.text_input_height_px = 28.0;
-                styles.text_input_font_size_px = self.ui_font_size_px;
                 styles
             }
         };
@@ -2823,10 +2742,6 @@ impl Styles {
         let loading_opacity = ui.spec.loading_opacity;
         let switch_motion_duration = ui.spec.motion_duration(ui.spec.switch_motion_duration);
         let easing = ui.spec.easing;
-        let mut theme_debugger = ThemeDebuggerStyles::from_theme(switch_theme);
-        theme_debugger.slider_height_px = ui.spec.application.color_slider_height_px;
-        theme_debugger.slider_handle_width_px = ui.spec.application.color_slider_handle_width_px;
-        theme_debugger.sv_handle_size_px = ui.spec.application.color_sv_handle_size_px;
         let cursor = CursorStyles {
             cursor_color: crate::theme::EDITOR_CARET,
             cursor_width_px: 2.0,
@@ -2842,7 +2757,6 @@ impl Styles {
             line_diff: LineDiffStyles::from_theme(theme, is_light),
             ui,
             self_drawn,
-            theme_debugger,
             switch: SwitchStyles {
                 colors: switch_theme.switch_palette(settings_theme),
                 ring: switch_ring,
@@ -5191,20 +5105,12 @@ pub struct ApplicationMetrics {
     pub info_share_radius_px: f32,
     pub info_share_opacity: f32,
     pub info_share_hover_opacity: f32,
-    pub debugger_swatch_size_px: f32,
-    pub debugger_swatch_radius_px: f32,
-    pub debugger_segment_radius_px: f32,
     pub format_more_dot_size_px: f32,
     pub format_more_dot_count: usize,
     pub menu_disabled_label_opacity: f32,
     pub tab_preview_opacity: f32,
     pub table_grid_cell_px: f32,
     pub table_grid_gap_px: f32,
-    pub color_picker_radius_px: f32,
-    pub color_picker_handle_border_px: f32,
-    pub color_slider_height_px: f32,
-    pub color_slider_handle_width_px: f32,
-    pub color_sv_handle_size_px: f32,
     pub replace_button_size_px: f32,
     pub replace_icon_size_px: f32,
     pub search_fold_radius_px: f32,
@@ -5250,17 +5156,9 @@ impl Default for ApplicationMetrics {
             drag_radius_px: 4.0,
             drag_cursor_gap_px: 16.0,
             tab_drag_opacity: 0.85,
-            color_picker_radius_px: 10.0,
-            color_picker_handle_border_px: 2.0,
-            color_slider_height_px: 16.0,
-            color_slider_handle_width_px: 12.0,
-            color_sv_handle_size_px: 14.0,
             table_grid_cell_px: 9.0,
             table_grid_gap_px: 3.0,
             binary_action_radius_px: 8.0,
-            debugger_swatch_size_px: 14.0,
-            debugger_swatch_radius_px: 4.0,
-            debugger_segment_radius_px: 6.0,
             format_more_dot_size_px: 2.0,
             format_more_dot_count: 3,
             menu_disabled_label_opacity: 0.4,
@@ -5449,68 +5347,6 @@ pub struct CompactActionStyle {
     pub control: ControlStyle,
     pub padding_y_px: f32,
 }
-#[derive(Clone, Copy)]
-pub enum CompactActionRole {
-    DebuggerSection,
-    DebuggerText,
-}
-impl Styles {
-    pub fn compact_action(&self, role: CompactActionRole) -> CompactActionStyle {
-        let u = &self.utility_panel;
-        let d = &self.theme_debugger;
-        let mut c = self.ui.toggle;
-        c.min_width_px = 0.0;
-        c.border_width_px = 0.0;
-        c.radius_px = self.ui.spec.appearance.corners.factor() * 4.0;
-        c.disabled_opacity = 0.45;
-        c.normal.foreground = u.utility_panel_item_label_text_color;
-        c.hover = ControlColors {
-            background: u.utility_panel_button_hover_bg,
-            ..c.normal
-        };
-        c.selected = ControlColors {
-            foreground: u.utility_panel_item_value_text_color,
-            ..c.hover
-        };
-        c.selected_hover = c.selected;
-        let padding_y_px = match role {
-            CompactActionRole::DebuggerSection => {
-                c.padding_x_px = 10.0;
-                c.font_size_px = self.ui_font_size_px;
-                c.radius_px = 0.0;
-                c.normal.foreground = d.foreground;
-                c.hover = ControlColors {
-                    background: d.hover,
-                    ..c.normal
-                };
-                c.selected = ControlColors {
-                    foreground: d.panel,
-                    background: d.foreground,
-                    ..c.normal
-                };
-                c.selected_hover = c.selected;
-                5.0
-            }
-            CompactActionRole::DebuggerText => {
-                c.padding_x_px = 0.0;
-                c.font_size_px = self.ui_font_size_px;
-                c.radius_px = 0.0;
-                c.normal.foreground = d.foreground;
-                c.hover = ControlColors {
-                    opacity: 0.75,
-                    ..c.normal
-                };
-                0.0
-            }
-        };
-        c.pressed = c.hover;
-        CompactActionStyle {
-            control: c,
-            padding_y_px,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct DragPreviewStyle {
     pub surface: SurfaceStyle,
@@ -5681,8 +5517,8 @@ impl Styles {
             if let Some(color) = colors.get(UiColor::$slot) { $($field = color;)+ }
         }; }
         apply!(Background => self.window.window_bg);
-        apply!(Foreground => self.settings_panel.settings_primary_text_color, self.ui.colors.status_title, self.text_input.text_input_text_color, self.theme_debugger.foreground);
-        apply!(Card => self.utility_panel.utility_panel_bg, self.theme_debugger.card);
+        apply!(Foreground => self.settings_panel.settings_primary_text_color, self.ui.colors.status_title, self.text_input.text_input_text_color);
+        apply!(Card => self.utility_panel.utility_panel_bg);
         apply!(CardForeground => self.utility_panel.utility_panel_item_value_text_color, self.utility_panel.utility_panel_header_text_color);
         apply!(Popover => self.context_menu.menu_bg, self.quick_open.quick_open_panel_bg, self.search.search_bar_bg, self.tooltip.tooltip_bg);
         apply!(PopoverForeground => self.context_menu.menu_item_primary_text_color, self.context_menu.menu_item_text_color,
@@ -5690,18 +5526,18 @@ impl Styles {
         apply!(Primary => self.settings_panel.settings_option_button_active_bg, self.settings_panel.settings_option_button_active_border_color,
             self.switch.colors.checked_background, self.switch.colors.checked_hover_background);
         apply!(PrimaryForeground => self.settings_panel.settings_option_button_active_text_color, self.switch.colors.thumb);
-        apply!(Secondary => self.settings_panel.settings_option_button_bg, self.settings_panel.settings_site_button_bg, self.switch.colors.unchecked_background, self.theme_debugger.panel);
+        apply!(Secondary => self.settings_panel.settings_option_button_bg, self.settings_panel.settings_site_button_bg, self.switch.colors.unchecked_background);
         apply!(SecondaryForeground => self.settings_panel.settings_option_button_text_color, self.settings_panel.settings_site_button_text_color);
         apply!(Muted => self.ui.colors.status_background, self.tab_bar.tab_item_bg);
         apply!(MutedForeground => self.settings_panel.settings_secondary_text_color, self.utility_panel.utility_panel_item_label_text_color,
-            self.quick_open.quick_open_result_secondary_text_color, self.ui.colors.status_value, self.theme_debugger.muted, self.switch.colors.description);
+            self.quick_open.quick_open_result_secondary_text_color, self.ui.colors.status_value, self.switch.colors.description);
         apply!(Accent => self.context_menu.menu_item_selected_bg, self.quick_open.quick_open_result_selected_bg,
-            self.search.search_option_btn_active_bg, self.settings_panel.settings_theme_option_active_bg, self.theme_debugger.selected);
+            self.search.search_option_btn_active_bg, self.settings_panel.settings_theme_option_active_bg);
         apply!(AccentForeground => self.search.search_option_btn_active_icon_color, self.settings_panel.settings_theme_option_active_text_color);
         apply!(Destructive => self.ui.colors.danger, self.sidebar.sidebar_error_text_color);
         apply!(Border => self.window.window_border_color, self.context_menu.menu_border_color, self.quick_open.quick_open_panel_border_color,
             self.search.search_bar_border_color, self.utility_panel.utility_panel_border_color, self.settings_panel.settings_contrast_border_color,
-            self.settings_panel.settings_option_button_border_color, self.theme_debugger.border, self.theme_debugger.divider);
+            self.settings_panel.settings_option_button_border_color);
         apply!(Input => self.text_input.text_input_border_color, self.sidebar.sidebar_edit_input_border_color);
         apply!(Ring => self.switch.ring.color, self.text_input.text_input_focus_border_color);
         apply!(Sidebar => self.sidebar.sidebar_bg, self.sidebar.sidebar_header_bg, self.sidebar.file_list_item_bg);
@@ -5757,46 +5593,6 @@ impl UiStyles {
                 SpaceStep::Three => 3.0,
                 SpaceStep::Four => 4.0,
             }
-    }
-}
-
-impl Styles {
-    pub fn debugger_card_surface(&self) -> SurfaceStyle {
-        let d = &self.theme_debugger;
-        SurfaceStyle {
-            background: d.card,
-            foreground: d.foreground,
-            border_color: d.divider,
-            border_width_px: self.ui.spec.border_width_px,
-            radius_px: self.ui.spec.application.color_picker_radius_px,
-            scale_border: false,
-            scale_shadow: false,
-            opacity: 1.0,
-            shadow: ShadowStyle::default(),
-        }
-    }
-    pub fn debugger_picker_surface(&self, slider: bool, alpha: bool) -> SurfaceStyle {
-        let mut surface = self.debugger_card_surface();
-        surface.background = if alpha {
-            self.theme_debugger.panel
-        } else {
-            gpui::transparent_black()
-        };
-        if slider {
-            surface.radius_px = self.theme_debugger.slider_height_px * 0.5;
-        }
-        surface
-    }
-    pub fn debugger_handle_surface(&self, slider: bool, sample: Hsla) -> SurfaceStyle {
-        let mut surface = self.debugger_picker_surface(slider, false);
-        surface.background = sample;
-        surface.shadow = self.ui.small_shadow.clone();
-        if !slider {
-            surface.radius_px = self.theme_debugger.sv_handle_size_px * 0.5;
-            surface.border_width_px = self.ui.spec.application.color_picker_handle_border_px;
-            surface.border_color = crate::theme::COLOR_PICKER_HANDLE;
-        }
-        surface
     }
 }
 
@@ -5880,15 +5676,6 @@ pub struct ThumbnailStyle {
     pub border: Hsla,
 }
 impl Styles {
-    pub fn debugger_swatch(&self, sample: Hsla) -> DecorationStyle {
-        DecorationStyle {
-            size_px: self.ui.spec.application.debugger_swatch_size_px,
-            radius_px: self.ui.spec.application.debugger_swatch_radius_px,
-            border_width_px: self.ui.spec.border_width_px,
-            border: self.theme_debugger.divider,
-            background: sample,
-        }
-    }
     pub fn format_ellipsis(&self, color: Hsla) -> EllipsisStyle {
         EllipsisStyle {
             dot_size_px: self.ui.spec.application.format_more_dot_size_px,
