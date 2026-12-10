@@ -1,0 +1,13 @@
+[package]
+name = "moeka-line-diff"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Line-based text diffing for the Moeka editor"
+
+[dependencies]
+moeka-markdown = { path = "../moeka-markdown" }
+moeka-text = { path = "../moeka-text" }
+unicode-segmentation = "1.10"

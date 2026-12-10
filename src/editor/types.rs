@@ -14,11 +14,7 @@ pub(crate) struct EditorSnapshot {
     pub extra_cursors: Vec<(usize, usize)>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum WrapBoundaryAffinityKind {
-    Upstream,
-    Downstream,
-}
+pub(crate) use moeka_line_diff::WrapBoundaryAffinityKind;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct WrapBoundaryAffinity {

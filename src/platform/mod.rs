@@ -7,7 +7,7 @@
 pub(crate) mod capabilities;
 pub(crate) mod clipboard;
 pub(crate) mod dialog;
-pub(crate) mod fonts;
+pub(crate) use moeka_ui::fonts;
 pub(crate) mod fs_task;
 pub(crate) mod image_decode;
 pub(crate) mod keys;

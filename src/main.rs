@@ -7,13 +7,18 @@ macro_rules! log_error {
     }};
 }
 
-mod actions;
 mod editor;
-mod i18n;
+#[cfg(test)]
+mod i18n_audit;
 #[cfg(test)]
 mod large_document_bench;
+
+use moeka_i18n as i18n;
+use moeka_ui::actions;
+use moeka_ui::style;
+use moeka_ui::ui;
+use moeka_ui::wrapped_line;
 mod platform;
-mod style;
 mod text_input;
 
 use moeka_markdown::front_matter;
@@ -22,9 +27,9 @@ use moeka_markdown::markdown_format;
 use moeka_markdown::table_ops;
 use moeka_text::buffer;
 use moeka_text::cursor;
-mod theme;
-mod ui;
-mod wrapped_line;
+use moeka_theme as theme;
+#[cfg(test)]
+use moeka_theme::hex_hsla;
 
 use crate::i18n::system_application_display_name;
 use moeka_fs::local::native as local_fs;

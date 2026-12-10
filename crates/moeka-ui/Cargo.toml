@@ -1,0 +1,15 @@
+[package]
+name = "moeka-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shared UI controls, styles, and text wrapping for Moeka"
+
+[dependencies]
+moeka-theme = { path = "../moeka-theme" }
+gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+serde = { version = "1", features = ["derive"] }
+smallvec = "1"

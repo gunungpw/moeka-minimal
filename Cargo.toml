@@ -1,5 +1,13 @@
 [workspace]
-members = ["crates/moeka-fs", "crates/moeka-markdown", "crates/moeka-text"]
+members = [
+    "crates/moeka-fs",
+    "crates/moeka-i18n",
+    "crates/moeka-line-diff",
+    "crates/moeka-markdown",
+    "crates/moeka-text",
+    "crates/moeka-theme",
+    "crates/moeka-ui",
+]
 
 [package]
 name = "moeka"
@@ -28,8 +36,12 @@ profiling = ["dep:pprof"]
 
 [dependencies]
 moeka-fs = { path = "crates/moeka-fs" }
+moeka-i18n = { path = "crates/moeka-i18n" }
+moeka-line-diff = { path = "crates/moeka-line-diff" }
 moeka-markdown = { path = "crates/moeka-markdown" }
 moeka-text = { path = "crates/moeka-text" }
+moeka-theme = { path = "crates/moeka-theme" }
+moeka-ui = { path = "crates/moeka-ui" }
 anyhow = "1"
 base64 = "0.22"
 # Moeka embeds its own Windows manifest; keep GPUI's other default features.
@@ -45,7 +57,6 @@ pulldown-cmark = { version = "0.13.0", default-features = false, features = [
 ] }
 unicode-segmentation = "1.10"
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
-smallvec = "1"
 image = "0.25"
 notify = "8"
 rfd = "0.15"
@@ -55,7 +66,6 @@ directories = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
-sys-locale = "0.3"
 sysinfo = "0.31.4"
 pinyin = "0.10"
 trash = "5"
