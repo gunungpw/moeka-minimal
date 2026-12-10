@@ -17,13 +17,13 @@ impl HeifError {
             return Ok(());
         }
         let message = if self.message.is_null() {
-            crate::i18n::runtime::RuntimeText::ImageDecode
+            moeka_i18n::runtime::RuntimeText::ImageDecode
                 .to_string()
                 .into()
         } else {
             unsafe { CStr::from_ptr(self.message) }.to_string_lossy()
         };
-        anyhow::bail!(crate::i18n::runtime::rt!(
+        anyhow::bail!(moeka_i18n::runtime::rt!(
             ImageDecode,
             "libheif",
             self.code,
@@ -48,7 +48,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
     // Keep the system library alive until every handle and borrowed pixel plane is released.
     unsafe {
         let library = Library::new("libheif.so.1")
-            .context(crate::i18n::runtime::RuntimeText::HeifRequired.to_string())?;
+            .context(moeka_i18n::runtime::RuntimeText::HeifRequired.to_string())?;
         let alloc =
             library.get::<unsafe extern "C" fn() -> *mut c_void>(b"heif_context_alloc\0")?;
         let free = *library.get(b"heif_context_free\0")?;
@@ -58,7 +58,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         };
         anyhow::ensure!(
             !context.pointer.is_null(),
-            crate::i18n::runtime::RuntimeText::ImageDecode.to_string()
+            moeka_i18n::runtime::RuntimeText::ImageDecode.to_string()
         );
         let read =
             library.get::<unsafe extern "C" fn(
@@ -83,7 +83,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         primary(context.pointer, &mut handle).check()?;
         anyhow::ensure!(
             !handle.is_null(),
-            crate::i18n::runtime::RuntimeText::ImageDecode.to_string()
+            moeka_i18n::runtime::RuntimeText::ImageDecode.to_string()
         );
         let handle = Owned {
             pointer: handle,
@@ -93,7 +93,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
             .get::<unsafe extern "C" fn(*mut c_void) -> i32>(b"heif_image_handle_get_width\0")?;
         let height = library
             .get::<unsafe extern "C" fn(*mut c_void) -> i32>(b"heif_image_handle_get_height\0")?;
-        super::rgba_len(
+        moeka_platform::rgba_len(
             u32::try_from(width(handle.pointer))?,
             u32::try_from(height(handle.pointer))?,
         )?;
@@ -110,7 +110,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         decode(handle.pointer, &mut image, 1, 11, std::ptr::null()).check()?;
         anyhow::ensure!(
             !image.is_null(),
-            crate::i18n::runtime::RuntimeText::ImageDecode.to_string()
+            moeka_i18n::runtime::RuntimeText::ImageDecode.to_string()
         );
         let image = Owned {
             pointer: image,
@@ -122,7 +122,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
             .get::<unsafe extern "C" fn(*mut c_void, i32) -> i32>(b"heif_image_get_height\0")?;
         let width = u32::try_from(width(image.pointer, 10))?;
         let height = u32::try_from(height(image.pointer, 10))?;
-        let length = super::rgba_len(width, height)?;
+        let length = moeka_platform::rgba_len(width, height)?;
         let plane = library.get::<unsafe extern "C" fn(*mut c_void, i32, *mut i32) -> *const u8>(
             b"heif_image_get_plane_readonly\0",
         )?;
@@ -132,13 +132,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         let row_bytes = width as usize * 4;
         anyhow::ensure!(
             !plane.is_null() && stride >= row_bytes,
-            crate::i18n::runtime::RuntimeText::InvalidImageData.to_string()
+            moeka_i18n::runtime::RuntimeText::InvalidImageData.to_string()
         );
         anyhow::ensure!(
             stride
                 .checked_mul(height as usize)
                 .is_some_and(|length| length <= isize::MAX as usize),
-            crate::i18n::runtime::RuntimeText::ImageTooLarge.to_string()
+            moeka_i18n::runtime::RuntimeText::ImageTooLarge.to_string()
         );
         let mut pixels = vec![0; length];
         for (row, destination) in pixels.chunks_exact_mut(row_bytes).enumerate() {
@@ -149,7 +149,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         }
         Ok(DynamicImage::ImageRgba8(
             RgbaImage::from_raw(width, height, pixels)
-                .context(crate::i18n::runtime::RuntimeText::InvalidDimensions.to_string())?,
+                .context(moeka_i18n::runtime::RuntimeText::InvalidDimensions.to_string())?,
         ))
     }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "moeka-platform-macos"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "macOS platform wiring for Moeka (NSWorkspace, ImageIO decoding)"
+
+[dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+anyhow = "1"
+image = "0.25"
+moeka-i18n = { path = "../moeka-i18n" }
+moeka-platform = { path = "../moeka-platform" }
+objc = "0.2"

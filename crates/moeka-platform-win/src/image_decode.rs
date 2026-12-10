@@ -28,7 +28,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         } else {
             initialized
                 .ok()
-                .context(crate::i18n::runtime::RuntimeText::ImageDecode.to_string())?;
+                .context(moeka_i18n::runtime::RuntimeText::ImageDecode.to_string())?;
             Some(Apartment)
         };
         let factory: IWICImagingFactory =
@@ -37,11 +37,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         stream.InitializeFromMemory(bytes)?;
         let decoder = factory
             .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
-            .context(crate::i18n::runtime::RuntimeText::WindowsHeifRequired.to_string())?;
+            .context(moeka_i18n::runtime::RuntimeText::WindowsHeifRequired.to_string())?;
         let frame = decoder.GetFrame(0)?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height)?;
-        let length = super::rgba_len(width, height)?;
+        let length = moeka_platform::rgba_len(width, height)?;
         let converter = factory.CreateFormatConverter()?;
         converter.Initialize(
             &frame,
@@ -55,7 +55,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         converter.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
         Ok(DynamicImage::ImageRgba8(
             RgbaImage::from_raw(width, height, pixels)
-                .context(crate::i18n::runtime::RuntimeText::InvalidDimensions.to_string())?,
+                .context(moeka_i18n::runtime::RuntimeText::InvalidDimensions.to_string())?,
         ))
     }
 }

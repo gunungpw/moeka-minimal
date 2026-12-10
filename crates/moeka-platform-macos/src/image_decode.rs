@@ -19,19 +19,16 @@ unsafe extern "C" {
     fn CGImageDestinationCreateWithData(data: Cf, kind: Cf, count: usize, options: Cf) -> Cf;
     fn CGImageDestinationAddImage(destination: Cf, image: Cf, properties: Cf);
     fn CGImageDestinationFinalize(destination: Cf) -> bool;
-    #[cfg(test)]
     fn CGImageSourceCreateImageAtIndex(source: Cf, index: usize, options: Cf) -> Cf;
     static kCGImagePropertyPixelWidth: Cf;
     static kCGImagePropertyPixelHeight: Cf;
-    #[cfg(test)]
     static kCGImagePropertyOrientation: Cf;
     static kCGImageSourceCreateThumbnailFromImageAlways: Cf;
     static kCGImageSourceCreateThumbnailWithTransform: Cf;
     static kCGImageSourceThumbnailMaxPixelSize: Cf;
 }
 
-#[cfg(test)]
-pub(crate) fn encode_test_heic(orientation: u32) -> Vec<u8> {
+pub fn encode_test_heic(orientation: u32) -> Vec<u8> {
     use std::io::Cursor;
     let original = image::RgbaImage::from_pixel(64, 48, image::Rgba([40, 100, 180, 255]));
     let mut png = Cursor::new(Vec::new());
@@ -76,7 +73,7 @@ pub(crate) fn encode_test_heic(orientation: u32) -> Vec<u8> {
 fn imageio_decodes_real_heic_pixels() {
     for orientation in [1u32, 6] {
         let encoded = encode_test_heic(orientation);
-        let decoded = super::decode(&encoded, Some("heic")).unwrap().to_rgba8();
+        let decoded = decode(&encoded).unwrap().to_rgba8();
         let expected = if orientation == 6 { (48, 64) } else { (64, 48) };
         assert_eq!(decoded.dimensions(), expected);
         for channel in 0..3 {
@@ -93,7 +90,7 @@ fn imageio_decodes_actual_avif_pixels() {
     original
         .write_to(&mut encoded, image::ImageFormat::Avif)
         .unwrap();
-    let decoded = super::decode(encoded.get_ref(), None).unwrap().to_rgb8();
+    let decoded = decode(encoded.get_ref()).unwrap().to_rgb8();
     assert_eq!(decoded.dimensions(), original.dimensions());
     for channel in 0..3 {
         assert!(decoded.get_pixel(8, 6)[channel].abs_diff(original.get_pixel(8, 6)[channel]) < 12);
@@ -106,7 +103,7 @@ impl Owned {
     fn new(value: Cf, operation: &str) -> Result<Self> {
         anyhow::ensure!(
             !value.is_null(),
-            crate::i18n::runtime::rt!(ImageDecode, operation)
+            moeka_i18n::runtime::rt!(ImageDecode, operation)
         );
         Ok(Self(value))
     }
@@ -146,7 +143,7 @@ unsafe fn decode_in_pool(bytes: &[u8]) -> Result<DynamicImage> {
             msg_send![properties, objectForKey: kCGImagePropertyPixelHeight];
         let width: u32 = msg_send![width, unsignedIntValue];
         let height: u32 = msg_send![height, unsignedIntValue];
-        super::rgba_len(width, height)?;
+        moeka_platform::rgba_len(width, height)?;
         let options: *mut objc::runtime::Object =
             msg_send![class!(NSMutableDictionary), dictionary];
         let yes: *mut objc::runtime::Object =
@@ -172,18 +169,18 @@ unsafe fn decode_in_pool(bytes: &[u8]) -> Result<DynamicImage> {
         CGImageDestinationAddImage(destination.0, image.0, ptr::null());
         anyhow::ensure!(
             CGImageDestinationFinalize(destination.0),
-            crate::i18n::runtime::RuntimeText::ImageDecode.to_string()
+            moeka_i18n::runtime::RuntimeText::ImageDecode.to_string()
         );
         let length: usize = msg_send![output, length];
         let bytes: *const u8 = msg_send![output, bytes];
         anyhow::ensure!(
             !bytes.is_null() && length > 0,
-            crate::i18n::runtime::RuntimeText::InvalidImageData.to_string()
+            moeka_i18n::runtime::RuntimeText::InvalidImageData.to_string()
         );
         image::load_from_memory_with_format(
             std::slice::from_raw_parts(bytes, length),
             image::ImageFormat::Png,
         )
-        .context(crate::i18n::runtime::RuntimeText::ImageDecode.to_string())
+        .context(moeka_i18n::runtime::RuntimeText::ImageDecode.to_string())
     }
 }

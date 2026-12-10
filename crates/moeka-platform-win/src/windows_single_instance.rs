@@ -11,7 +11,7 @@ fn encode_paths(paths: &[PathBuf]) -> io::Result<Vec<u8>> {
     if payload.len() > MAX_MESSAGE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            crate::i18n::runtime::RuntimeText::InvalidRequest.to_string(),
+            moeka_i18n::runtime::RuntimeText::InvalidRequest.to_string(),
         ));
     }
     Ok(payload)
@@ -21,7 +21,7 @@ fn decode_paths(payload: &[u8]) -> io::Result<Vec<PathBuf>> {
     if payload.len() > MAX_MESSAGE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            crate::i18n::runtime::RuntimeText::InvalidRequest.to_string(),
+            moeka_i18n::runtime::RuntimeText::InvalidRequest.to_string(),
         ));
     }
     let paths: Vec<PathBuf> = serde_json::from_slice(payload)
@@ -29,14 +29,14 @@ fn decode_paths(payload: &[u8]) -> io::Result<Vec<PathBuf>> {
     if paths.iter().any(|path| !path.is_absolute()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            crate::i18n::runtime::RuntimeText::AbsolutePathRequired.to_string(),
+            moeka_i18n::runtime::RuntimeText::AbsolutePathRequired.to_string(),
         ));
     }
     Ok(paths)
 }
 
 #[cfg(windows)]
-pub(crate) use backend::{InstanceRole, acquire, show_startup_error};
+pub use backend::{InstanceRole, acquire, show_startup_error};
 
 #[cfg(windows)]
 mod backend {
@@ -66,12 +66,12 @@ mod backend {
     const MUTEX_NAME: &str = "Local\\MoekaMarkdownEditorSingleInstance";
     const PIPE_NAME: &str = r"\\.\pipe\MoekaMarkdownEditorOpenPaths";
 
-    pub(crate) enum InstanceRole {
+    pub enum InstanceRole {
         Primary(Receiver<Vec<PathBuf>>, InstanceGuard),
         SecondaryForwarded,
     }
 
-    pub(crate) struct InstanceGuard(usize);
+    pub struct InstanceGuard(usize);
 
     impl Drop for InstanceGuard {
         fn drop(&mut self) {
@@ -88,7 +88,7 @@ mod backend {
             .collect()
     }
 
-    pub(crate) fn acquire(paths: &[PathBuf]) -> io::Result<InstanceRole> {
+    pub fn acquire(paths: &[PathBuf]) -> io::Result<InstanceRole> {
         let mutex_name = wide(MUTEX_NAME);
         let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
         if mutex.is_null() {
@@ -126,10 +126,10 @@ mod backend {
         ))
     }
 
-    pub(crate) fn show_startup_error(error: &io::Error) {
-        let message = wide(&crate::i18n::runtime::rt!(FileOpenDelivery, error).to_string());
-        let title = wide(crate::i18n::application_display_name(
-            crate::i18n::runtime::language(),
+    pub fn show_startup_error(error: &io::Error) {
+        let message = wide(&moeka_i18n::runtime::rt!(FileOpenDelivery, error).to_string());
+        let title = wide(moeka_i18n::application_display_name(
+            moeka_i18n::runtime::language(),
         ));
         unsafe {
             MessageBoxW(
@@ -165,7 +165,7 @@ mod backend {
                 if std::time::Instant::now() >= deadline {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        crate::i18n::runtime::RuntimeText::FileOpenDelivery.to_string(),
+                        moeka_i18n::runtime::RuntimeText::FileOpenDelivery.to_string(),
                     ));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
@@ -230,14 +230,14 @@ mod backend {
                                     }
                                 }
                                 Err(error) => {
-                                    log_error!("invalid external file-open request: {error}")
+                                    eprintln!("invalid external file-open request: {error}")
                                 }
                             }
                         } else {
-                            log_error!("invalid external file-open request");
+                            eprintln!("invalid external file-open request");
                         }
                     } else {
-                        log_error!("external file-open request exceeds 1 MiB");
+                        eprintln!("external file-open request exceeds 1 MiB");
                     }
                 }
             }
@@ -248,7 +248,7 @@ mod backend {
             pipe = match create_pipe() {
                 Ok(pipe) => pipe,
                 Err(error) => {
-                    log_error!("file-open listener stopped: {error}");
+                    eprintln!("file-open listener stopped: {error}");
                     break;
                 }
             };
@@ -273,7 +273,7 @@ mod backend {
             if written == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::WriteZero,
-                    crate::i18n::runtime::RuntimeText::FileOpenDelivery.to_string(),
+                    moeka_i18n::runtime::RuntimeText::FileOpenDelivery.to_string(),
                 ));
             }
             bytes = &bytes[written as usize..];

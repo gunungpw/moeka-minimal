@@ -1,0 +1,17 @@
+[package]
+name = "moeka-platform-linux"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Linux platform wiring for Moeka (libheif decoding)"
+
+[dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow = "1"
+image = "0.25"
+libloading = "0.8"
+moeka-i18n = { path = "../moeka-i18n" }
+moeka-platform = { path = "../moeka-platform" }

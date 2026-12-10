@@ -1,0 +1,13 @@
+[package]
+name = "moeka-platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shared platform services and native-decoder trait for Moeka"
+
+[dependencies]
+anyhow = "1"
+image = "0.25"
+moeka-i18n = { path = "../moeka-i18n" }

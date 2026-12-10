@@ -2,19 +2,29 @@ use std::{io::Cursor, path::Path};
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use moeka_platform::NativeImageDecoder as _;
 
-#[cfg(target_os = "macos")]
-#[path = "image_decode/macos.rs"]
-mod native;
-#[cfg(target_os = "linux")]
-#[path = "image_decode/linux.rs"]
-mod native;
 #[cfg(windows)]
-#[path = "image_decode/windows.rs"]
-mod native;
+type NativeDecoder = moeka_platform_win::WindowsDecoder;
+#[cfg(target_os = "macos")]
+type NativeDecoder = moeka_platform_macos::MacosDecoder;
+#[cfg(target_os = "linux")]
+type NativeDecoder = moeka_platform_linux::LinuxDecoder;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+struct UnsupportedDecoder;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+type NativeDecoder = UnsupportedDecoder;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+impl moeka_platform::NativeImageDecoder for UnsupportedDecoder {
+    fn decode(_bytes: &[u8]) -> Result<DynamicImage> {
+        Err(anyhow::anyhow!(
+            crate::i18n::runtime::RuntimeText::ImageDecode.to_string()
+        ))
+    }
+}
 
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) use native::encode_test_heic;
+pub(crate) use moeka_platform_macos::encode_test_heic;
 
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = moeka_fs::content::IMAGE_EXTENSIONS;
 
@@ -45,17 +55,7 @@ fn is_heif(bytes: &[u8]) -> bool {
         })
 }
 
-pub(super) fn rgba_len(width: u32, height: u32) -> Result<usize> {
-    let length = u64::from(width)
-        .checked_mul(u64::from(height))
-        .and_then(|pixels| pixels.checked_mul(4))
-        .context(crate::i18n::runtime::RuntimeText::InvalidDimensions.to_string())?;
-    anyhow::ensure!(
-        width > 0 && height > 0 && length <= 512 * 1024 * 1024,
-        crate::i18n::runtime::rt!(ImageTooLarge, "512 MiB", format!("{width}×{height}"))
-    );
-    Ok(usize::try_from(length)?)
-}
+use moeka_platform::rgba_len;
 
 pub(crate) fn decode(bytes: &[u8], extension: Option<&str>) -> Result<DynamicImage> {
     if is_heif(bytes)
@@ -66,7 +66,7 @@ pub(crate) fn decode(bytes: &[u8], extension: Option<&str>) -> Result<DynamicIma
             )
         })
     {
-        return native::decode(bytes)
+        return NativeDecoder::decode(bytes)
             .context(crate::i18n::runtime::RuntimeText::ImageDecode.to_string());
     }
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;

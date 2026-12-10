@@ -3436,6 +3436,10 @@ dependencies = [
  "moeka-i18n",
  "moeka-line-diff",
  "moeka-markdown",
+ "moeka-platform",
+ "moeka-platform-linux",
+ "moeka-platform-macos",
+ "moeka-platform-win",
  "moeka-text",
  "moeka-theme",
  "moeka-ui",
@@ -3504,6 +3508,50 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+]
+
+[[package]]
+name = "moeka-platform"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "moeka-i18n",
+]
+
+[[package]]
+name = "moeka-platform-linux"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "libloading",
+ "moeka-i18n",
+ "moeka-platform",
+]
+
+[[package]]
+name = "moeka-platform-macos"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "moeka-i18n",
+ "moeka-platform",
+ "objc",
+]
+
+[[package]]
+name = "moeka-platform-win"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "moeka-i18n",
+ "moeka-platform",
+ "serde_json",
+ "windows 0.61.3",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

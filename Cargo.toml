@@ -4,6 +4,10 @@ members = [
     "crates/moeka-i18n",
     "crates/moeka-line-diff",
     "crates/moeka-markdown",
+    "crates/moeka-platform",
+    "crates/moeka-platform-linux",
+    "crates/moeka-platform-macos",
+    "crates/moeka-platform-win",
     "crates/moeka-text",
     "crates/moeka-theme",
     "crates/moeka-ui",
@@ -39,6 +43,7 @@ moeka-fs = { path = "crates/moeka-fs" }
 moeka-i18n = { path = "crates/moeka-i18n" }
 moeka-line-diff = { path = "crates/moeka-line-diff" }
 moeka-markdown = { path = "crates/moeka-markdown" }
+moeka-platform = { path = "crates/moeka-platform" }
 moeka-text = { path = "crates/moeka-text" }
 moeka-theme = { path = "crates/moeka-theme" }
 moeka-ui = { path = "crates/moeka-ui" }
@@ -90,6 +95,7 @@ pprof = { version = "0.15", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8"
+moeka-platform-linux = { path = "crates/moeka-platform-linux" }
 
 # macOS reaches the desktop through NSWorkspace instead, so that the App Store
 # build never spawns an `open` child process.
@@ -97,12 +103,14 @@ libloading = "0.8"
 opener = { version = "0.8", features = ["reveal"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+moeka-platform-macos = { path = "crates/moeka-platform-macos" }
 objc = "0.2"
 block = "0.1"
 core-graphics = "0.24"
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
+moeka-platform-win = { path = "crates/moeka-platform-win" }
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = [
   "Win32_Graphics_Imaging",

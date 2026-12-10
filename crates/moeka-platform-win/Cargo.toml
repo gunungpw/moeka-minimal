@@ -1,0 +1,41 @@
+[package]
+name = "moeka-platform-win"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Windows platform wiring for Moeka (single instance, WIC decoding)"
+
+[dependencies]
+moeka-i18n = { path = "../moeka-i18n" }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+anyhow = "1"
+image = "0.25"
+moeka-platform = { path = "../moeka-platform" }
+windows = { version = "0.61", features = [
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Shell",
+] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
