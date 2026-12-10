@@ -119,7 +119,7 @@ pub(crate) struct WorkspaceConfig {
     #[serde(default)]
     pub active_root: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub order: Vec<super::workspace_strip::WorkspaceKey>,
+    pub order: Vec<super::app_settings::LegacyWorkspaceKey>,
     /// Base64 security-scoped bookmarks keyed by root, so the sandboxed build
     /// can reopen folders the user granted access to in an earlier launch.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -505,6 +505,7 @@ mod tests {
             file_list_display_mode: "title".to_string(),
             date_time_format: "%Y-%m-%d %H:%M".to_string(),
             starred_files: Vec::new(),
+            starred_collapsed: false,
             workspace_stars: Vec::new(),
             keybindings: std::collections::BTreeMap::new(),
         }
@@ -613,7 +614,7 @@ mod tests {
                 roots: vec![PathBuf::from("/tmp/project")],
                 active_root: Some(PathBuf::from("/tmp/project")),
                 bookmarks: BTreeMap::from([(PathBuf::from("/tmp/project"), "Ym9va".to_string())]),
-                order: vec![crate::editor::workspace_strip::WorkspaceKey::Local(
+                order: vec![crate::editor::app_settings::LegacyWorkspaceKey::Local(
                     PathBuf::from("/tmp/project"),
                 )],
             },

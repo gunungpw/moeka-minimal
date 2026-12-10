@@ -1,96 +1,11 @@
 use super::*;
-use gpui::{
-    AnyElement, Context, DragMoveEvent, MouseButton, SharedString, div, prelude::*, px, svg,
-};
-
-#[derive(Clone)]
-struct DraggedWorkspace(PathBuf);
+use gpui::{AnyElement, Context, MouseButton, SharedString, div, prelude::*, px, svg};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TreeEntryKind {
     Starred,
     Workspace,
     File,
-}
-
-impl EditorView {
-    fn scroll_workspace_drag(
-        &mut self,
-        position: gpui::Point<gpui::Pixels>,
-        bounds: gpui::Bounds<gpui::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        let zone = self.sidebar_item_height_px();
-        let delta = if !bounds.contains(&position) {
-            0.0
-        } else if position.y < bounds.origin.y + px(zone) {
-            zone / 4.0
-        } else if position.y > bounds.origin.y + bounds.size.height - px(zone) {
-            -zone / 4.0
-        } else {
-            0.0
-        };
-        if delta == 0.0 {
-            self.workspace_drag_scroll = None;
-            return;
-        }
-        let handle = self.workspace_roots_scroll.clone();
-        self.workspace_drag_scroll = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let moving = this
-                    .update(cx, |editor, cx| {
-                        if !cx.has_active_drag() || editor.workspace_drag_scroll.is_none() {
-                            return false;
-                        }
-                        let offset = handle.offset();
-                        let y = (offset.y + px(delta)).clamp(-handle.max_offset().height, px(0.0));
-                        if y == offset.y {
-                            return false;
-                        }
-                        handle.set_offset(gpui::point(offset.x, y));
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !moving {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-            }
-        }));
-    }
-    pub(crate) fn reorder_workspace(
-        &mut self,
-        source: &Path,
-        target: &Path,
-        after: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if source == target {
-            return;
-        }
-        let Some(from) = self.workspaces.iter().position(|root| root == source) else {
-            return;
-        };
-        if !self.workspaces.iter().any(|root| root == target) {
-            return;
-        }
-        let root = self.workspaces.remove(from);
-        let to = self
-            .workspaces
-            .iter()
-            .position(|root| root == target)
-            .unwrap()
-            + usize::from(after);
-        self.workspaces.insert(to, root);
-        self.workspace_drop_target = None;
-        self.workspace_drag_scroll = None;
-        self.sidebar_drag_scroll_task = None;
-        session_store::persist_session(self);
-        cx.notify();
-    }
 }
 
 #[cfg(all(test, feature = "gpui-test-support"))]
@@ -111,7 +26,6 @@ mod tests {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
                 editor.sidebar_root = directory.path().to_path_buf();
-                editor.workspaces.push(editor.sidebar_root.clone());
                 editor.expanded_dirs.insert(editor.sidebar_root.clone());
                 editor.selected_sidebar_paths.insert(source.clone());
                 editor.sidebar_visible = true;
@@ -182,8 +96,7 @@ mod tests {
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                let workspace = editor.active_starred_workspace_key();
-                editor.app_settings.stars_for_mut(&workspace).files = vec![local.clone()];
+                editor.app_settings.starred_files = vec![local.clone()];
                 editor.sidebar_starred_collapsed = false;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor
@@ -207,15 +120,7 @@ mod tests {
         cx.simulate_click(remove.center(), Default::default());
         cx.update(|_, cx| {
             let editor = editor.read(cx);
-            let workspace = editor.active_starred_workspace_key();
-            assert!(
-                !editor
-                    .app_settings
-                    .stars_for(&workspace)
-                    .unwrap()
-                    .files
-                    .contains(&local)
-            );
+            assert!(!editor.app_settings.starred_files.contains(&local));
         });
     }
     #[gpui::test]
@@ -322,7 +227,6 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = vec![root.clone()];
                 editor.sidebar_root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
                 editor.sidebar_visible = true;
@@ -365,142 +269,16 @@ mod tests {
                     + px(20.0 * editor.sidebar_item_height_px())
                     + editor.sidebar_scroll_handle.offset().y;
                 assert_eq!(editor.sidebar_scroll_handle.offset().y, px(-500.0));
+                // GPUI 0.3.0 snaps element sizes to whole pixels, so each
+                // of the 20 rows accumulates up to 0.5px of rounding
+                // against the fractional logical height; allow that
+                // plus border-box bounds. The scroll regression this
+                // guards against is off by the full 500px offset.
+                let tolerance = 20.0 * 0.5 + 1.0;
                 assert!(
-                    (f32::from(row.origin.y - expected)).abs() < 1.0,
+                    (f32::from(row.origin.y - expected)).abs() < tolerance,
                     "row={row:?}, expected={expected:?}"
                 );
-            })
-        });
-    }
-
-    #[gpui::test]
-    fn workspace_root_click_restores_cached_tree_and_selection_on_first_frame(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let directory = tempfile::tempdir().unwrap();
-        let roots = [directory.path().join("a"), directory.path().join("b")];
-        for root in &roots {
-            moeka_fs::local::native::create_dir(root).unwrap();
-        }
-        let snapshots: Vec<Rc<Vec<SidebarItem>>> = roots
-            .iter()
-            .map(|root| {
-                Rc::new(
-                    (0..100)
-                        .map(|index| SidebarItem {
-                            name: format!("folder-{index}"),
-                            path: root.join(format!("folder-{index}")),
-                            depth: 1,
-                            is_dir: true,
-                            is_expanded: false,
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
-        let editor = cx.update(|cx| {
-            cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = roots.to_vec();
-                editor.sidebar_root = roots[0].clone();
-                editor.expanded_dirs.insert(roots[0].clone());
-                editor.sidebar_visible = true;
-                editor.set_sidebar_width_immediately(320.0);
-                editor.last_window_height = 600.0;
-                editor.app_settings.simple_mode = true;
-                editor.app_settings.workspace_stars.clear();
-                editor.sidebar_items_cache = snapshots[0].clone();
-                editor.sidebar_items_dirty = false;
-                editor
-            })
-        });
-        let (_, cx) = cx.add_window_view(|_, cx| {
-            TreeHarness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
-        });
-        let selected = snapshots[0][20].path.clone();
-        let retained_handle = cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.sidebar_select_item(&selected, false, false);
-                editor.pending_sidebar_scroll_top.set(None);
-                editor
-                    .sidebar_scroll_handle
-                    .set_offset(gpui::point(px(0.0), px(-500.0)));
-                editor
-                    .sidebar_directory_children
-                    .insert(roots[0].clone(), Vec::new());
-                cx.notify();
-                editor.sidebar_scroll_handle.clone()
-            })
-        });
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.activate_workspace_row(roots[1].clone(), cx);
-            })
-        });
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                assert_eq!(editor.sidebar_root, roots[1]);
-                assert_eq!(editor.sidebar_layout_width(), 320.0);
-                assert!(editor.sidebar_width_task.is_none());
-                assert_eq!(retained_handle.offset().y, px(-500.0));
-                editor.sidebar_items_cache = snapshots[1].clone();
-                editor.sidebar_items_dirty = false;
-                editor.pending_sidebar_scroll_top.set(None);
-                editor.sidebar_select_item(&snapshots[1][10].path, false, false);
-                editor
-                    .sidebar_scroll_handle
-                    .set_offset(gpui::point(px(0.0), px(-220.0)));
-                cx.notify();
-            })
-        });
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.activate_workspace_row(roots[0].clone(), cx);
-            })
-        });
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, _| {
-                assert_eq!(editor.sidebar_root, roots[0]);
-                assert!(Rc::ptr_eq(&editor.sidebar_items_cache, &snapshots[0]));
-                assert_eq!(
-                    editor.selected_sidebar_paths,
-                    HashSet::from([selected.clone()])
-                );
-                assert_eq!(editor.focused_sidebar_path.as_ref(), Some(&selected));
-                assert_eq!(editor.sidebar_selection_anchor.as_ref(), Some(&selected));
-                assert_eq!(editor.sidebar_scroll_handle.offset().y, px(-500.0));
-                assert!(editor.sidebar_directory_children.contains_key(&roots[0]));
-                retained_handle.set_offset(gpui::point(px(0.0), px(-510.0)));
-                assert_eq!(
-                    editor.sidebar_scroll_handle.offset().y,
-                    px(-510.0),
-                    "keep the original ScrollHandle"
-                );
-            })
-        });
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.activate_workspace_row(roots[1].clone(), cx);
-            })
-        });
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(20));
-        cx.run_until_parked();
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, _| {
-                assert!(Rc::ptr_eq(&editor.sidebar_items_cache, &snapshots[1]));
-                assert_eq!(
-                    editor.selected_sidebar_paths,
-                    HashSet::from([snapshots[1][10].path.clone()])
-                );
-                assert_eq!(editor.sidebar_scroll_handle.offset().y, px(-220.0));
-                assert_eq!(
-                    editor.focused_sidebar_path.as_ref(),
-                    Some(&snapshots[1][10].path)
-                );
-                assert_eq!(editor.focused_workspace_root.as_ref(), Some(&roots[1]));
             })
         });
     }
@@ -527,7 +305,6 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = vec![root.clone()];
                 editor.sidebar_root = root.clone();
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
@@ -557,7 +334,13 @@ mod tests {
     }
 
     #[gpui::test]
-    fn starred_files_belong_to_the_active_workspace(cx: &mut gpui::TestAppContext) {
+    fn starred_rows_render_below_header_and_click_opens_without_switching(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        // Editor/fs work completes on real threads and wakes this
+        // scheduler off-thread; upstream treats that as non-determinism
+        // unless parking is allowed.
+        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let roots = [directory.path().join("a"), directory.path().join("b")];
         for root in &roots {
@@ -570,15 +353,13 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = roots.to_vec();
                 editor.sidebar_root = roots[0].clone();
                 editor.expanded_dirs.insert(roots[0].clone());
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.simple_mode = true;
-                let workspace = editor.active_starred_workspace_key();
-                editor.app_settings.stars_for_mut(&workspace).files = stars.to_vec();
+                editor.app_settings.starred_files = stars.to_vec();
                 editor.sidebar_starred_collapsed = false;
                 editor
             })
@@ -586,10 +367,6 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, cx| {
             TreeHarness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
         });
-        let star_selectors: Vec<&'static str> = stars
-            .iter()
-            .map(|path| &*Box::leak(format!("sidebar-starred-{}", path.display()).into_boxed_str()))
-            .collect();
         let starred_bounds = cx.debug_bounds("sidebar-starred-section").unwrap();
         let active_root =
             &*Box::leak(format!("workspace-root-{}", roots[0].display()).into_boxed_str());
@@ -604,50 +381,56 @@ mod tests {
             .is_none()
         );
         let second = cx
-            .debug_bounds(star_selectors[1])
-            .expect("cross-workspace star");
-        cx.debug_bounds(star_selectors[0]).unwrap();
+            .debug_bounds(Box::leak(
+                format!("sidebar-starred-{}", stars[1].display()).into_boxed_str(),
+            ))
+            .expect("outside-folder star");
         cx.simulate_click(second.center(), Default::default());
+        cx.run_until_parked();
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                assert_eq!(editor.sidebar_root, roots[1]);
-                assert!(editor.visible_starred_sidebar_files().is_empty());
-            })
-        });
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.switch_workspace(roots[0].clone(), cx);
-                assert_eq!(editor.visible_starred_sidebar_files(), stars);
                 assert_eq!(editor.sidebar_root, roots[0]);
+                assert_eq!(editor.visible_starred_sidebar_files(), stars);
+                assert_eq!(
+                    editor.focused_starred_path.as_deref(),
+                    Some(stars[1].as_path())
+                );
+                assert_eq!(
+                    editor.suppress_next_sidebar_sync_path.as_deref(),
+                    Some(stars[1].as_path())
+                );
             })
         });
+        // Drain background fs work so no completion wakes this test's
+        // scheduler after it has finished (upstream test scheduler
+        // treats that as non-determinism).
+        for _ in 0..20 {
+            crate::platform::fs_task::wait_for_idle();
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            cx.run_until_parked();
+        }
     }
 
     #[gpui::test]
-    fn sidebar_shows_only_the_active_workspace_above_the_tree(cx: &mut gpui::TestAppContext) {
+    fn sidebar_shows_the_notes_folder_header_above_the_tree(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
-        let roots: Vec<_> = ["a", "b", "c", "d"]
-            .iter()
-            .map(|name| directory.path().join(name))
-            .collect();
-        for root in &roots {
-            moeka_fs::local::native::create_dir(root).unwrap();
-        }
+        let root = directory.path().join("notes");
+        moeka_fs::local::native::create_dir(&root).unwrap();
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = roots.clone();
-                editor.sidebar_root = roots[1].clone();
-                editor.expanded_dirs.insert(roots[1].clone());
+                editor.sidebar_root = root.clone();
+                editor.expanded_dirs.insert(root.clone());
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.simple_mode = true;
-                editor.app_settings.workspace_stars.clear();
+                editor.app_settings.starred_files.clear();
                 editor.sidebar_items_cache = Rc::new(
                     (0..100)
                         .map(|index| SidebarItem {
-                            path: roots[1].join(format!("file-{index}.md")),
+                            path: root.join(format!("file-{index}.md")),
                             name: format!("file-{index}.md"),
                             depth: 1,
                             is_dir: false,
@@ -662,29 +445,16 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, cx| {
             TreeHarness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
         });
-        let selectors: Vec<&'static str> = roots
-            .iter()
-            .map(|path| &*Box::leak(format!("workspace-root-{}", path.display()).into_boxed_str()))
-            .collect();
-        assert!(cx.debug_bounds(selectors[0]).is_none());
-        let active = cx.debug_bounds(selectors[1]).expect("active workspace");
-        assert!(cx.debug_bounds(selectors[2]).is_none());
-        assert!(cx.debug_bounds(selectors[3]).is_none());
+        let active = cx
+            .debug_bounds(Box::leak(
+                format!("workspace-root-{}", root.display()).into_boxed_str(),
+            ))
+            .expect("notes folder header");
         let subtree = cx.debug_bounds("sidebar-tree-region").unwrap();
         assert!(active.bottom() <= subtree.top());
         for action in ["sidebar-header-sort", "sidebar-header-create"] {
             assert!(active.contains(&cx.debug_bounds(action).unwrap().center()));
         }
-        cx.update(|_, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.switch_workspace(roots[2].clone(), cx);
-            })
-        });
-        cx.run_until_parked();
-        assert!(cx.debug_bounds(selectors[0]).is_none());
-        assert!(cx.debug_bounds(selectors[1]).is_none());
-        assert!(cx.debug_bounds(selectors[2]).is_some());
-        assert!(cx.debug_bounds(selectors[3]).is_none());
     }
 
     #[gpui::test]
@@ -700,7 +470,6 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = vec![root.clone()];
                 editor.sidebar_root = root.clone();
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
@@ -757,71 +526,68 @@ mod tests {
     }
 
     #[gpui::test]
-    fn workspace_row_click_resets_only_the_visible_file_list_to_its_root(
+    fn notes_folder_row_click_resets_only_the_visible_file_list_to_its_root(
         cx: &mut gpui::TestAppContext,
     ) {
         let directory = tempfile::tempdir().unwrap();
-        let roots = [directory.path().join("a"), directory.path().join("b")];
-        for root in &roots {
-            moeka_fs::local::native::create_dir(root).unwrap();
-        }
+        let root = directory.path().join("notes");
+        moeka_fs::local::native::create_dir(&root).unwrap();
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.workspaces = roots.to_vec();
-                editor.sidebar_root = roots[0].clone();
+                editor.sidebar_root = root.clone();
+                editor.expanded_dirs.insert(root.clone());
                 editor.sidebar_visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                editor.app_settings.workspace_stars.clear();
+                editor.app_settings.starred_files.clear();
                 editor.file_list_visible = true;
-                editor.file_list_dir = roots[0].join("nested");
-                editor.file_list_pending_reveal_path = Some(roots[0].join("nested/file.md"));
+                editor.file_list_dir = root.join("nested");
+                editor.file_list_pending_reveal_path = Some(root.join("nested/file.md"));
+                editor.sidebar_items_cache = Rc::new(vec![SidebarItem {
+                    name: "folder".into(),
+                    path: root.join("folder"),
+                    depth: 1,
+                    is_dir: true,
+                    is_expanded: false,
+                }]);
+                editor.sidebar_items_dirty = false;
                 editor
             })
         });
         let (_, cx) = cx.add_window_view(|_, cx| {
             TreeHarness(editor.clone(), cx.observe(&editor, |_, _, cx| cx.notify()))
         });
-        let selectors: Vec<&'static str> = roots
-            .iter()
-            .map(|root| &*Box::leak(format!("workspace-root-{}", root.display()).into_boxed_str()))
-            .collect();
-        for index in [0, 1, 0] {
-            cx.update(|_, cx| {
-                editor.update(cx, |editor, cx| {
-                    editor.switch_workspace(roots[index].clone(), cx);
-                })
-            });
-            cx.run_until_parked();
-            let bounds = cx.debug_bounds(selectors[index]).unwrap();
-            cx.simulate_click(bounds.center(), Default::default());
-            cx.update(|_, cx| {
-                editor.update(cx, |editor, _| {
-                    assert_eq!(editor.sidebar_root, roots[index]);
-                    assert_eq!(editor.file_list_dir, roots[index]);
-                    assert!(editor.file_list_pending_reveal_path.is_none());
-                    editor.file_list_dir = roots[index].join("nested");
-                })
-            });
-        }
+        let bounds = cx
+            .debug_bounds(Box::leak(
+                format!("workspace-root-{}", root.display()).into_boxed_str(),
+            ))
+            .unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                assert_eq!(editor.sidebar_root, root);
+                assert_eq!(editor.file_list_dir, root);
+                assert!(editor.file_list_pending_reveal_path.is_none());
+                editor.file_list_dir = root.join("nested");
+            })
+        });
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
                 editor.file_list_visible = false;
-                editor.activate_workspace_row(roots[0].clone(), cx);
+                editor.activate_workspace_row(root.clone(), cx);
                 assert!(!editor.file_list_visible);
-                assert_eq!(editor.file_list_dir, roots[0].join("nested"));
-                editor.focus_workspace_row(roots[0].clone(), cx);
+                assert_eq!(editor.file_list_dir, root.join("nested"));
+                editor.focus_workspace_row(root.clone(), cx);
                 editor.sidebar_nav_down(cx);
-                assert_ne!(editor.focused_workspace_root.as_ref(), Some(&roots[1]));
+                assert_ne!(editor.focused_workspace_root.as_ref(), Some(&root));
             })
         });
     }
 }
-
 impl EditorView {
     pub(super) fn activate_workspace_row(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.switch_workspace(root.clone(), cx);
+        self.set_notes_folder(root.clone(), cx);
         if self.file_list_visible {
             self.file_list_pending_reveal_path = None;
             self.set_file_list_dir_for_entry(&root, true, cx);
@@ -833,10 +599,7 @@ impl EditorView {
         self.pending_editor_focus = false;
         self.focused_starred_path = None;
         // Root focus is separate from the workspace's retained item selection.
-        self.focused_workspace_root = Some(root.clone());
-        if let Some(index) = self.workspaces.iter().position(|path| path == &root) {
-            self.workspace_roots_scroll.scroll_to_item(index);
-        }
+        self.focused_workspace_root = Some(root);
         cx.notify();
     }
 
@@ -850,12 +613,8 @@ impl EditorView {
                     .map(|path| (TreeEntryKind::Starred, path)),
             );
         }
-        for root in self
-            .workspaces
-            .iter()
-            .filter(|root| self.sidebar_lists_local_workspace(root))
-        {
-            rows.push((TreeEntryKind::Workspace, root.clone()));
+        if !self.sidebar_root.as_os_str().is_empty() {
+            rows.push((TreeEntryKind::Workspace, self.sidebar_root.clone()));
         }
         rows.extend(
             children
@@ -964,7 +723,7 @@ impl EditorView {
                 cx.stop_propagation();
                 window.prevent_default();
                 this.focus_workspace_row(root.clone(), cx);
-                window.focus(&this.focus_handle);
+                window.focus(&this.focus_handle, cx);
             })
         })
         .on_click({
@@ -973,66 +732,8 @@ impl EditorView {
                 this.activate_workspace_row(root.clone(), cx);
                 cx.stop_propagation();
             })
-        })
-        .on_mouse_down(MouseButton::Right, {
-            let root = root.clone();
-            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                this.open_workspace_resource_context_menu(
-                    moeka_fs::path::ResourcePath::local(&root),
-                    event,
-                    window,
-                    cx,
-                );
-            })
-        })
-        .on_drag(DraggedWorkspace(root.clone()), {
-            let style = self.styles.drag_preview(false, self.ui_scale);
-            move |_, offset, _, cx| {
-                cx.new(|_| DraggedSidebarItemsView {
-                    label: name.clone(),
-                    count: 1,
-                    style: style.clone(),
-                    cursor_offset: offset,
-                })
-            }
-        })
-        .on_drag_move({
-            let root = root.clone();
-            cx.listener(
-                move |this, event: &DragMoveEvent<DraggedWorkspace>, _, cx| {
-                    if !event.bounds.contains(&event.event.position) {
-                        return;
-                    }
-                    let after = event.event.position.y > event.bounds.center().y;
-                    let target = Some((root.clone(), after));
-                    if this.workspace_drop_target != target {
-                        this.workspace_drop_target = target;
-                        cx.notify();
-                    }
-                },
-            )
-        })
-        .on_drop({
-            let root = root.clone();
-            cx.listener(move |this, dragged: &DraggedWorkspace, _, cx| {
-                let after = this
-                    .workspace_drop_target
-                    .as_ref()
-                    .is_some_and(|(path, after)| path == &root && *after);
-                this.reorder_workspace(&dragged.0, &root, after, cx);
-            })
         });
-        if let Some((target, after)) = &self.workspace_drop_target
-            && target == &root
-        {
-            row = row
-                .border_color(ss.sidebar_item_selected_text_color)
-                .when(*after, |this| this.border_b(px(1.0)))
-                .when(!*after, |this| this.border_t(px(1.0)));
-        }
-        // Any workspace root accepts drops, so files can move between workspaces.
+        // The notes folder accepts drops, so files can move into it from anywhere.
         row = row.on_drop({
             let root = root.clone();
             cx.listener(move |this, dragged: &DraggedSidebarItems, _, cx| {
@@ -1074,19 +775,11 @@ impl EditorView {
                     .clamp(0.0, 0.5)))
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.workspace_roots_scroll)
-            .on_drag_move(cx.listener(
-                move |this, event: &DragMoveEvent<DraggedWorkspace>, _, cx| {
-                    this.scroll_workspace_drag(event.event.position, event.bounds, cx);
-                },
-            ))
-            .children(
-                self.workspaces
-                    .iter()
-                    .filter(|root| self.sidebar_lists_local_workspace(root))
-                    .map(|root| self.render_workspace_root(root.clone(), cx)),
-            )
+            .children(if self.sidebar_root.as_os_str().is_empty() {
+                Vec::new()
+            } else {
+                vec![self.render_workspace_root(self.sidebar_root.clone(), cx)]
+            })
             .into_any_element()
     }
 }

@@ -11,8 +11,8 @@ pub(crate) use crate::ui::self_drawn::LineFormatToolbarGeometry;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, Entity,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseMoveEvent, Pixels, Position,
-    Style, Window, px, relative, size,
+    GlobalElementId, InspectorElementId, LayoutId, MouseMoveEvent, Pixels, Position, Style, Window,
+    px, relative, size,
 };
 
 use super::{EditorView, PaneId};
@@ -269,14 +269,6 @@ pub(crate) struct LineFormatToolbarPrepaintState {
     interaction_bounds: Bounds<Pixels>,
 }
 
-impl IntoElement for LineFormatToolbarElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for LineFormatToolbarElement {
     type RequestLayoutState = ();
     type PrepaintState = Option<LineFormatToolbarPrepaintState>;
@@ -411,7 +403,7 @@ impl Element for LineFormatToolbarElement {
                 editor.update(cx, |this, cx| {
                     this.focus_pane(pane_id, cx);
                     if let Some(line) = this.line_format_toolbar_line {
-                        window.focus(&this.focus_handle);
+                        window.focus(&this.focus_handle, cx);
                         this.begin_line_drag(line, event.position, cx);
                     }
                 });

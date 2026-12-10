@@ -6,7 +6,7 @@ name = "moeka"
 default-run = "moeka"
 version = "0.1.41"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 description = "A local-first Markdown editor with live rendering, workspaces, and native desktop tools"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/MoekaProject/moeka"
@@ -29,18 +29,25 @@ moeka-fs = { path = "crates/moeka-fs" }
 anyhow = "1"
 base64 = "0.22"
 # Moeka embeds its own Windows manifest; keep GPUI's other default features.
-gpui = { version = "0.2.2", default-features = false, features = ["font-kit", "wayland", "x11"] }
+# Official release from the GPUI repository (not crates.io, which lags).
+gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = [
+  "font-kit",
+  "wayland",
+  "x11",
+] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 pulldown-cmark = { version = "0.13.0", default-features = false, features = [
   "html",
 ] }
 unicode-segmentation = "1.10"
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+smallvec = "1"
 image = "0.25"
 jxl-oxide = { version = "0.12.6", default-features = false, features = ["image", "moxcms"] }
 notify = "8"
 rfd = "0.15"
 ureq = "2.12"
 regex = "1"
-glob = "0.3"
 percent-encoding = "2"
 directories = "5"
 serde = { version = "1", features = ["derive"] }
@@ -80,14 +87,6 @@ libloading = "0.8"
 # build never spawns an `open` child process.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 opener = { version = "0.8", features = ["reveal"] }
-
-# Vendored so Windows builds can be cross-compiled from macOS: upstream only
-# runs its Windows build script (fxc shader compilation) when the *host* is
-# Windows. See packaging/windows/README.md.
-[patch.crates-io]
-gpui = { path = "vendor/gpui" }
-block = { path = "vendor/block" }
-proc-macro-error2 = { path = "vendor/proc-macro-error2" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc = "0.2"
@@ -149,3 +148,26 @@ debug = true
 strip = false
 lto = false
 codegen-units = 16
+
+
+# mathjax-svg-rs (via boa_engine) pins icu_normalizer ~2.0.0, conflicting with
+# GPUI 0.3.0's icu_segmenter 2.3 family (icu_collections ~2.3.0 vs ~2.0.0).
+# The vendored boa_engine copy raises only that requirement to ^2.3.0; boa's
+# other ICU4X deps are optional (Intl) and stay off. Remove once
+# mathjax-svg-rs moves to a boa with newer icu4x pins.
+[patch.crates-io]
+boa_engine = { path = "vendor/boa_engine" }
+boa_parser = { path = "vendor/boa_parser" }
+
+# Upstream gpui_platform enables gpui/windows-manifest on Windows, which
+# would embed a second application manifest next to Moeka's own (UTF-8
+# codepage). The vendored copy drops that feature; everything else is
+# pristine v0.3.0 sources with de-workspaced dependency specs.
+[patch."https://github.com/zed-industries/gpui"]
+gpui = { path = "vendor/gpui" }
+gpui_platform = { path = "vendor/gpui_platform" }
+# The vendored gpui_scheduler tolerates late wakes on a finished test
+# scheduler (see assert_correct_thread there): Moeka's real filesystem
+# worker threads can complete writes after a test ends, and upstream's
+# panic-then-drop sequence aborts the whole test process.
+gpui_scheduler = { path = "vendor/gpui_scheduler" }

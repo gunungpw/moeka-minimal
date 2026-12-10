@@ -6,9 +6,7 @@ pub(crate) fn label(style: TextStyle, scale: f32) -> Div {
         .text_size(px(style.size_px * scale))
         .font_weight(style.weight)
         .when_some(style.font_fallbacks, |mut this, families| {
-            this.text_style()
-                .get_or_insert_with(Default::default)
-                .font_fallbacks = Some(gpui::FontFallbacks::from_fonts(
+            this.text_style().font_fallbacks = Some(gpui::FontFallbacks::from_fonts(
                 families.iter().map(|family| (*family).to_owned()).collect(),
             ));
             this

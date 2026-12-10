@@ -47,9 +47,7 @@ pub(crate) fn window_frame(style: crate::style::WindowFrameStyle, radius: f32, s
         .overflow_hidden()
         .font_family(gpui::SharedString::from(style.font_family))
         .when_some(style.font_fallbacks, |mut this, families| {
-            this.text_style()
-                .get_or_insert_with(Default::default)
-                .font_fallbacks = Some(gpui::FontFallbacks::from_fonts(
+            this.text_style().font_fallbacks = Some(gpui::FontFallbacks::from_fonts(
                 families.iter().map(|family| (*family).to_owned()).collect(),
             ));
             this

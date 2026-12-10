@@ -18,14 +18,6 @@ pub(crate) struct ImageViewPrepaintState {
     dragging: bool,
 }
 
-impl gpui::IntoElement for ImageViewElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl ImageViewElement {
     fn prepaint_impl(
         &mut self,
@@ -170,7 +162,7 @@ impl Element for ImageViewElement {
         let hitbox = prepaint.hitbox.clone();
         let editor = self.editor.clone();
         let pane_id = self.pane_id;
-        window.on_mouse_event(move |event: &gpui::MagnifyEvent, phase, window, cx| {
+        window.on_mouse_event(move |event: &gpui::PinchEvent, phase, window, cx| {
             if phase != gpui::DispatchPhase::Bubble
                 || !hitbox.is_hovered(window)
                 || !event.delta.is_finite()
@@ -200,7 +192,14 @@ impl Element for ImageViewElement {
             &prepaint.hitbox,
         );
         if let Some((bounds, image)) = &prepaint.image {
-            let _ = window.paint_image(*bounds, Corners::all(px(0.0)), image.clone(), 0, false);
+            let _ = window.paint_image(
+                *bounds,
+                *bounds,
+                Corners::all(px(0.0)),
+                image.clone(),
+                0,
+                false,
+            );
         }
     }
 }

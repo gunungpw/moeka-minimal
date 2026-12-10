@@ -355,8 +355,6 @@ impl EditorView {
         self.table_source = Some(TableSource::new(text_start..text_end, &self.buffer));
         self.buffer.track_range(Some(text_start..text_end));
         self.pending_code_fence = None;
-        self.table_boundary_caret = None;
-        self.table_boundary_drag_origin = None;
         self.clear_extra_cursors();
         self.clear_marked_ranges();
         self.cursor.move_to(text_start, &self.buffer);

@@ -75,7 +75,7 @@ impl Render for SidebarMotionView {
             (content, running)
         });
         if running {
-            window.request_presentation_frame();
+            window.request_animation_frame();
         }
         content
     }
@@ -152,8 +152,7 @@ impl TreeFrame {
 impl EditorView {
     pub(super) fn toggle_starred_section(&mut self, cx: &mut Context<Self>) {
         self.sidebar_starred_collapsed = !self.sidebar_starred_collapsed;
-        let workspace = self.active_starred_workspace_key();
-        self.app_settings.stars_for_mut(&workspace).collapsed = self.sidebar_starred_collapsed;
+        self.app_settings.starred_collapsed = self.sidebar_starred_collapsed;
         self.save_settings_in_background(cx);
         let expanding = !self.sidebar_starred_collapsed;
         let paths = self.visible_starred_resources();

@@ -6,7 +6,7 @@ use crate::ui::self_drawn::{DropIndicatorControl, ResizeHandleControl, Scrollbar
 
 use gpui::{
     AnyElement, Bounds, CursorStyle, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Point, ScrollWheelEvent, SharedString, Window, canvas, deferred, div, prelude::*, px, relative,
+    Point, ScrollEvent, SharedString, Window, canvas, deferred, div, prelude::*, px, relative,
 };
 
 use super::tooltip::toolbar_anchor_bounds;
@@ -58,7 +58,10 @@ impl EditorView {
         &mut self,
         pane_id: PaneId,
         cx: &mut Context<Self>,
-    ) -> (gpui::AnyView, gpui::Entity<super::caret::CaretOverlayView>) {
+    ) -> (
+        gpui::Entity<super::caret::EditorContentView>,
+        gpui::Entity<super::caret::CaretOverlayView>,
+    ) {
         if !self.pane_editor_content_views.contains_key(&pane_id) {
             let geometry = std::rc::Rc::new(std::cell::RefCell::new(
                 super::caret::CaretGeometrySnapshot::default(),
@@ -87,24 +90,6 @@ impl EditorView {
             .get(&pane_id)
             .expect("caret overlay view inserted")
             .clone();
-        let content = gpui::AnyView::from(content);
-        // Keep ordinary caret-only frames cached, but prepaint focused Markdown
-        // selection and line-format-trigger frames.
-        let content = if self.table_handles.needs_render()
-            || self.hovering_handle.is_some()
-            || !self.table_border_segment_areas.is_empty()
-            || (pane_id == self.focused_pane_id
-                && self.active_tab_is_markdown()
-                && (self.cursor.has_selection()
-                    || self.hovering_format_line.is_some()
-                    || self.line_drag.is_some()
-                    || self.line_drop_flash.is_some()
-                    || self.line_format_toolbar_line.is_some()))
-        {
-            content
-        } else {
-            content.cached(gpui::StyleRefinement::default().size_full())
-        };
         (content, overlay)
     }
 
@@ -570,7 +555,6 @@ impl EditorView {
                         let hovering = *hovering;
                         this.with_pane(pane_id, |this| {
                             if !hovering {
-                                this.clear_table_handle_hover(cx);
                                 let had_hover = this.hovered_editor_position.take().is_some();
                                 let had_checkbox_hover = this.hovering_checkbox_bounds.take().is_some();
                                 this.hovering_checkbox_line = None;
@@ -598,8 +582,8 @@ impl EditorView {
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                         this.with_pane(pane_id, |this| this.on_mouse_move(event, window, cx))
                     }))
-                    .on_scroll_wheel(cx.listener(
-                        move |this, event: &ScrollWheelEvent, window, cx| {
+                    .on_scroll(cx.listener(
+                        move |this, event: &ScrollEvent, window, cx| {
                             this.with_pane(pane_id, |this| this.on_scroll(event, window, cx))
                         },
                     ))
@@ -637,12 +621,26 @@ impl EditorView {
                     } else if self.active_tab_is_binary() {
                         self.render_binary_placeholder(cx)
                     } else {
-                        editor_pane_views
+                        let view = editor_pane_views
                             .as_ref()
                             .expect("document pane views initialized")
                             .0
-                            .clone()
-                            .into_any_element()
+                            .clone();
+                        // Keep ordinary caret-only frames cached, but prepaint
+                        // focused Markdown selection and line-format-trigger frames.
+                        if pane_id == self.focused_pane_id
+                            && self.active_tab_is_markdown()
+                            && (self.cursor.has_selection()
+                                || self.hovering_format_line.is_some()
+                                || self.line_drag.is_some()
+                                || self.line_drop_flash.is_some()
+                                || self.line_format_toolbar_line.is_some())
+                        {
+                            view.into_any_element()
+                        } else {
+                            view.cached(gpui::StyleRefinement::default().size_full())
+                                .into_any_element()
+                        }
                     })
                     .when_some(editor_pane_views.map(|(_, overlay)| overlay), |this, overlay| {
                         this.child(overlay)

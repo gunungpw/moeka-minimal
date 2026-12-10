@@ -114,14 +114,6 @@ pub(super) struct FileListImageElement {
     pub(super) radius: Pixels,
 }
 
-impl IntoElement for FileListImageElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for FileListImageElement {
     type RequestLayoutState = ();
     type PrepaintState = Option<(Bounds<Pixels>, Arc<RenderImage>)>;
@@ -179,6 +171,7 @@ impl Element for FileListImageElement {
         };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             let _ = window.paint_image(
+                *image_bounds,
                 *image_bounds,
                 Corners::all(self.radius),
                 image.clone(),
@@ -1356,7 +1349,11 @@ impl EditorView {
 
         self.file_list_images.insert(cache_key.clone(), None);
         let workspace_root = self.sidebar_root.clone();
-        let workspaces = self.workspaces.clone();
+        let workspaces = if workspace_root.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            vec![workspace_root.clone()]
+        };
         let index = self.file_list_link_index.clone();
         let epoch = self.file_list_epoch;
         cx.spawn(async move |this, cx| {
@@ -1625,7 +1622,7 @@ impl EditorView {
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
                 let mods = event.modifiers();
-                let secondary = mods.secondary();
+                let secondary = mods.secondary(cx);
                 let has_modifier = secondary || mods.shift;
                 this.select_file_list_resource(
                     &moeka_fs::path::ResourcePath::local(&click_path),
@@ -1859,7 +1856,7 @@ impl EditorView {
                             let Some(scroll_top) = pending_scroll_top.take() else {
                                 return;
                             };
-                            let max_scroll = f32::from(file_list_scroll_handle.max_offset().height);
+                            let max_scroll = f32::from(file_list_scroll_handle.max_offset().y);
                             let offset = file_list_scroll_handle.offset();
                             file_list_scroll_handle
                                 .set_offset(gpui::point(offset.x, px(-scroll_top.min(max_scroll))));
@@ -1871,7 +1868,7 @@ impl EditorView {
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.file_list_scroll_handle)
-                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            .on_scroll(cx.listener(|this, _, _, cx| {
                                 this.pending_file_list_scroll_top.set(None);
                                 this.reveal_panel_scrollbar(PanelScrollbarKind::FileList, cx);
                             }))

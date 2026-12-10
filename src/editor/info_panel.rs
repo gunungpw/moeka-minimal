@@ -76,7 +76,7 @@ fn export_copy_icons_have_explicit_visible_colors_in_each_state() {
                     ..Default::default()
                 };
                 let mut icon = export_copy_icon(style, state, 1.5);
-                let color = icon.style().text.as_ref().unwrap().color;
+                let color = icon.style().text.color;
                 assert_eq!(color, Some(style.resolve(state).foreground));
                 assert!(color.unwrap().a > 0.0);
                 assert_eq!(
@@ -490,11 +490,11 @@ impl EditorView {
             return Some(file_dir.join(expanded));
         }
 
-        Some(
-            self.workspaces
-                .first()
-                .map_or(expanded.clone(), |root| root.join(&expanded)),
-        )
+        Some(if self.sidebar_root.as_os_str().is_empty() {
+            expanded.clone()
+        } else {
+            self.sidebar_root.join(&expanded)
+        })
     }
 
     fn classify_info_panel_reference_target(&self, raw: &str) -> Option<InfoPanelReferenceTarget> {
@@ -1187,7 +1187,7 @@ impl EditorView {
                     .h_full()
                     .w_full()
                     .overflow_y_scroll()
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                    .on_scroll(cx.listener(|this, _, _, cx| {
                         this.reveal_panel_scrollbar(PanelScrollbarKind::Info, cx);
                     }))
                     .track_scroll(&self.info_panel_scroll_handle)

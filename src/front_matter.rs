@@ -39,21 +39,6 @@ impl Default for LexicalState {
     }
 }
 
-impl LexicalState {
-    pub(crate) fn open(&self) -> bool {
-        self.quote.is_some() || self.flow_depth > 0
-    }
-
-    pub(crate) fn scan(&mut self, source: &str) -> Option<usize> {
-        if !self.open() {
-            self.node_start = true;
-            self.non_plain_node = false;
-        }
-        let (_, end) = scan(source, 0, self);
-        (end < source.len()).then_some(end)
-    }
-}
-
 pub(crate) fn node_property_end(token: &str) -> usize {
     // Verbatim tags may contain flow punctuation in their URI.
     if token.starts_with("!<") {
@@ -298,25 +283,6 @@ struct ScalarBody {
 /// Invalid documents retain lexical keys but never hide or decode their values.
 pub(crate) fn parse_lines(lines: &[&str]) -> Vec<FrontMatterLineInfo> {
     parse_lines_with_references(lines, &mut |_, _| {})
-}
-
-/// Alias identities are source offsets of their most recent anchor definition,
-/// not resolved values: equal-valued or shadowed anchors are still distinct.
-pub(crate) fn alias_bindings(source: &str) -> Vec<(usize, Option<usize>)> {
-    let mut anchors = std::collections::HashMap::new();
-    let mut aliases = Vec::new();
-    parse_lines_with_references(
-        &source.split('\n').collect::<Vec<_>>(),
-        &mut |range, anchor| {
-            let name = &source[range.start + 1..range.end];
-            if anchor {
-                anchors.insert(name, range.start);
-            } else {
-                aliases.push((range.start, anchors.get(name).copied()));
-            }
-        },
-    );
-    aliases
 }
 
 /// Validity is per top-level entry, so an incomplete sibling leaves unrelated
@@ -576,56 +542,6 @@ fn parse_lines_with_references(
         });
     }
     rows
-}
-
-/// Exact source spans for decoded characters, including YAML quote/escape syntax.
-/// A formatted date or another unrelated replacement has no character identity;
-/// its caller must anchor it to the token boundaries instead of interpolating bytes.
-pub(crate) fn decoded_char_ranges(token: &str, decoded: &str) -> Option<Vec<Range<usize>>> {
-    if token == decoded {
-        return Some(
-            token
-                .char_indices()
-                .map(|(i, ch)| i..i + ch.len_utf8())
-                .collect(),
-        );
-    }
-    let quote = *token.as_bytes().first()?;
-    if !matches!(quote, b'\'' | b'"') || token.as_bytes().last() != Some(&quote) {
-        return None;
-    }
-    let mut result = String::new();
-    let mut ranges = Vec::new();
-    let mut i = 1;
-    while i < token.len() - 1 {
-        let start = i;
-        let ch = token[i..].chars().next()?;
-        if quote == b'\'' && ch == '\'' && token.as_bytes().get(i + 1) == Some(&b'\'') {
-            i += 2;
-            result.push('\'');
-            ranges.push(start..i);
-        } else if quote == b'"' && ch == '\\' {
-            let escape = *token.as_bytes().get(i + 1)?;
-            let len = match escape {
-                b'x' => 4,
-                b'u' => 6,
-                b'U' => 10,
-                _ => 2,
-            };
-            i += len;
-            let fragment = token.get(start..i)?;
-            let decoded_escape = serde_yaml::from_str::<String>(&format!("\"{fragment}\"")).ok()?;
-            for ch in decoded_escape.chars() {
-                result.push(ch);
-                ranges.push(start..i);
-            }
-        } else {
-            i += ch.len_utf8();
-            result.push(ch);
-            ranges.push(start..i);
-        }
-    }
-    (result == decoded).then_some(ranges)
 }
 
 #[cfg(test)]
@@ -951,47 +867,6 @@ mod tests {
             assert!(rows[2].key_range.is_none());
             assert_eq!(rows.last().unwrap().value, FrontMatterValue::Boolean(true));
         }
-    }
-
-    #[test]
-    fn front_matter_alias_bindings_track_shadowed_definitions_not_scalar_data() {
-        let metadata = "original: &child earlier\nvalue:\n  nested: &child later\ncopy: *child\nliteral: |-\n  &child *child\nplain: first\n  &child *child\nflow: [&empty, *empty]\nquote: \"&child *child\"\nlast: *child";
-        assert!(serde_yaml::from_str::<serde_yaml::Value>(metadata).is_ok());
-        let aliases = alias_bindings(metadata);
-        let child = metadata.find("&child later").unwrap();
-        let empty = metadata.find("&empty").unwrap();
-        assert_eq!(
-            aliases,
-            vec![
-                (metadata.find("copy: *child").unwrap() + 6, Some(child)),
-                (metadata.find("*empty").unwrap(), Some(empty)),
-                (metadata.find("last: *child").unwrap() + 6, Some(child)),
-            ]
-        );
-    }
-
-    #[test]
-    fn front_matter_quotes_comments_and_escape_ranges_are_exact() {
-        let rows = parse_lines(&[
-            "author: O'Reilly",
-            "hash: abc#def",
-            "url: https://example.com/a:b",
-            "escape: \"中\\u263a\\\"x\" # tail",
-        ]);
-        assert_eq!(rows[0].value, FrontMatterValue::Text("O'Reilly".into()));
-        assert_eq!(rows[1].value, FrontMatterValue::Text("abc#def".into()));
-        assert_eq!(
-            rows[2].value,
-            FrontMatterValue::Text("https://example.com/a:b".into())
-        );
-        let token = "\"中\\u263a\\\"x\"";
-        let ranges = decoded_char_ranges(token, "中☺\"x").unwrap();
-        assert_eq!(&token[ranges[0].clone()], "中");
-        assert_eq!(&token[ranges[1].clone()], "\\u263a");
-        assert_eq!(&token[ranges[2].clone()], "\\\"");
-        assert!(!has_mapping_key("https://example.com"));
-        assert!(!has_mapping_key("\"not: a key\""));
-        assert!(has_mapping_key("\"键:名\": value"));
     }
 
     #[test]

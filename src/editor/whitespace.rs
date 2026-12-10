@@ -1,4 +1,6 @@
-use gpui::{Bounds, Corners, PaintQuad, Pixels, Point, WrappedLine, fill, point, px, size};
+use gpui::{Bounds, Corners, PaintQuad, Pixels, Point, fill, point, px, size};
+
+use crate::wrapped_line::WrappedLine;
 
 use crate::markdown::{BlockType, InlineKind, LineDecoration};
 use crate::style::WhitespaceMarkerStyle;

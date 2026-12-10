@@ -205,7 +205,7 @@ class CommunityChecksTest
 
   def test_ci_selects_native_changes_and_pr_matrix_without_hiding_failures
     assert_equal false, CiChanges.native?(%w[README.md Casks/moeka.rb packaging/release-notes/v0.1.38.md])
-    %w[src/main.rs Cargo.lock build.rs Makefile vendor/gpui/src/app.rs assets/icon.png docs/help-en.md .github/workflows/ci.yml scripts/ci-changes.rb].each do |path|
+    %w[src/main.rs Cargo.lock build.rs Makefile src/wrapped_line.rs assets/icon.png docs/help-en.md .github/workflows/ci.yml scripts/ci-changes.rb].each do |path|
       assert_equal true, CiChanges.native?(['README.md', path])
     end
     assert_equal nil, CiChanges.changed_paths('0' * 40)

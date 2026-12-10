@@ -267,7 +267,7 @@ impl EditorView {
                 .when(!fixed_corner_padding, |this| this.pb(px(bottom_padding)))
                 .when_some(scroll_handle, |this, handle| this.track_scroll(handle))
                 .when_some(on_scroll_extend, |this, extend| {
-                    this.on_scroll_wheel(cx.listener(move |this, _, _, cx| {
+                    this.on_scroll(cx.listener(move |this, _, _, cx| {
                         extend(this, cx);
                     }))
                 })

@@ -354,18 +354,6 @@ enum FrontMatterVerticalTarget {
     Source(usize),
 }
 
-fn front_matter_visible_navigation_line(
-    plans: &[helpers::FrontMatterGroupPlan],
-    line: usize,
-    editable: bool,
-) -> usize {
-    if !editable && let Some(plan) = plans.iter().find(|plan| plan.hides_line(line)) {
-        plan.label_line()
-    } else {
-        line
-    }
-}
-
 fn front_matter_value_endpoint(
     buffer: &Buffer,
     decorations: &[LineDecoration],
@@ -395,10 +383,8 @@ fn front_matter_value_endpoint(
 fn front_matter_vertical_neighbor(
     buffer: &Buffer,
     decorations: &[LineDecoration],
-    plans: &[helpers::FrontMatterGroupPlan],
     line: usize,
     downward: bool,
-    editable: bool,
     delimiters_visible: bool,
     cache_rows: impl Fn(usize) -> Option<usize>,
 ) -> Option<FrontMatterVerticalTarget> {
@@ -421,64 +407,6 @@ fn front_matter_vertical_neighbor(
             };
             continue;
         }
-        let plan = plans
-            .iter()
-            .find(|plan| plan.group.source_lines.contains(&target));
-        if editable {
-            if let Some(plan) = plan
-                && !plan.source_visible
-                && (plan.hides_line(target)
-                    || cache_rows(target).is_none_or(|rows| rows == 0)
-                    || (!plan.active
-                        && target == plan.group.header_line
-                        && matches!(plan.group.kind, super::front_matter_groups::GroupKind::List)))
-            {
-                if matches!(plan.group.kind, super::front_matter_groups::GroupKind::List) {
-                    let item = plan
-                        .group
-                        .items
-                        .iter()
-                        .find(|item| item.source_line == target)
-                        .or_else(|| {
-                            if downward {
-                                plan.group.items.first()
-                            } else {
-                                plan.group.items.last()
-                            }
-                        });
-                    if let Some(item) = item {
-                        return Some(FrontMatterVerticalTarget::Source(if downward {
-                            item.source_range.start
-                        } else {
-                            item.source_range.end
-                        }));
-                    }
-                }
-                let value_line = if downward && plan.hides_line(target) {
-                    plan.label_line()
-                } else {
-                    target
-                };
-                return Some(FrontMatterVerticalTarget::Source(
-                    front_matter_value_endpoint(buffer, decorations, value_line, downward),
-                ));
-            }
-        } else {
-            let front_matter = decorations
-                .get(target)
-                .and_then(|d| d.table_info.as_ref())
-                .is_some_and(|t| t.is_front_matter);
-            if plan.is_some_and(|plan| plan.hides_line(target))
-                || (front_matter && cache_rows(target) == Some(0))
-            {
-                target = if downward {
-                    target.checked_add(1)?
-                } else {
-                    target.checked_sub(1)?
-                };
-                continue;
-            }
-        }
         if decorations
             .get(target)
             .and_then(|d| d.table_info.as_ref())
@@ -498,13 +426,6 @@ impl EditorView {
     pub(crate) fn cursor_vertical_bounds(&self) -> Option<(f32, f32)> {
         if !self.active_tab_supports_text_buffer() || self.last_viewport_height <= 0.0 {
             return None;
-        }
-        if self.table_cursor_cell().is_some() {
-            let geometry = self.table_cursor_paint_bounds?;
-            if geometry.offset != self.cursor.offset {
-                return None;
-            }
-            return Some(geometry.vertical_bounds());
         }
         let line = self.cursor_line();
         let (row_top, row_bottom) =
@@ -532,7 +453,6 @@ impl EditorView {
         if self.layout_dirty
             || !self.active_tab_supports_text_buffer()
             || self.last_viewport_height <= 0.0
-            || self.table_cell_for_offset(offset).is_some()
         {
             return false;
         }
@@ -562,9 +482,6 @@ impl EditorView {
         self.scroll_offset = (self.scroll_offset + correction).max(0.0);
         self.clamp_scroll();
         let changed = (self.scroll_offset - before).abs() > 0.5;
-        if changed {
-            self.table_cursor_paint_bounds = None;
-        }
         changed
     }
 
@@ -875,11 +792,7 @@ impl EditorView {
 
     pub(crate) fn block_padding_for_line(&self, line: usize) -> (f32, f32) {
         let (base_top, base_bottom) = self.base_block_padding_for_line(line);
-        let table_handle_padding = super::table_handles::top_padding(
-            self.decorations.get(line),
-            self.scaled(self.styles.self_drawn.table_border_track_width_px),
-        );
-        (base_top + table_handle_padding, base_bottom)
+        (base_top, base_bottom)
     }
 
     pub(crate) fn line_diff_preview_height_for_line(&self, line: usize, trailing: bool) -> f32 {
@@ -1234,24 +1147,6 @@ impl EditorView {
         {
             return;
         }
-        if self.table_cursor_cell().is_some() {
-            let Some((top, bottom)) = self.cursor_vertical_bounds() else {
-                self.pending_scroll_to_cursor = true;
-                return;
-            };
-            let correction = cursor_visibility_scroll_delta(
-                top,
-                bottom,
-                self.scroll_offset,
-                self.editor_visible_height(),
-            );
-            if correction != 0.0 {
-                self.scroll_offset = (self.scroll_offset + correction).max(0.0);
-                self.clamp_scroll();
-                self.table_cursor_paint_bounds = None;
-            }
-            return;
-        }
         let cursor_line = self.cursor_line();
         let (_, cursor_visual_x) = self
             .cursor_visual_position(self.cursor.offset)
@@ -1426,14 +1321,7 @@ impl EditorView {
             .visual_row_vertical_bounds_for_offset(self.cursor.offset)
             .unwrap_or_else(|| (0.0, self.line_height_for_block(&BlockType::Normal)));
         let text_top = self.text_y_offset_for_line(line);
-        let (cursor_top, cursor_bottom) = if self.table_cursor_cell().is_some() {
-            let Some(bounds) = self.cursor_vertical_bounds() else {
-                return false;
-            };
-            bounds
-        } else {
-            (text_top + row_top, text_top + row_bottom)
-        };
+        let (cursor_top, cursor_bottom) = (text_top + row_top, text_top + row_bottom);
         let restored_offset = edit_scroll_target(
             guard.scroll_offset,
             guard.viewport_height,
@@ -1443,9 +1331,7 @@ impl EditorView {
 
         self.pending_scroll_to_cursor = false;
         self.pending_center_cursor_in_view = false;
-        if (self.scroll_offset - restored_offset).abs() > 0.5 {
-            self.table_cursor_paint_bounds = None;
-        }
+        if (self.scroll_offset - restored_offset).abs() > 0.5 {}
         self.scroll_offset = restored_offset;
         self.scroll_to_cursor();
         true
@@ -1464,7 +1350,6 @@ impl EditorView {
         if !animate {
             self.scroll_offset = target_scroll;
             self.clamp_scroll();
-            self.table_cursor_paint_bounds = None;
         }
         let epoch = self.scroll_anim_epoch;
         let pane_id = self.current_pane_id();
@@ -1501,7 +1386,6 @@ impl EditorView {
                                 if (editor.scroll_offset - next_scroll).abs() > 0.01 {
                                     editor.scroll_offset = next_scroll;
                                     editor.clamp_scroll();
-                                    editor.table_cursor_paint_bounds = None;
                                     scroll_changed = true;
                                 }
                                 true
@@ -1519,7 +1403,6 @@ impl EditorView {
                                     if (editor.scroll_offset - settled_target).abs() > 0.5 {
                                         editor.scroll_offset = settled_target;
                                         editor.clamp_scroll();
-                                        editor.table_cursor_paint_bounds = None;
                                         scroll_changed = true;
                                     }
                                     false
@@ -1659,7 +1542,6 @@ impl EditorView {
         // Reconcile the measured target within the next prepaint transaction,
         // so its estimated position is never published as an intermediate frame.
         self.center_cursor_confirm_frames = 1;
-        self.table_cursor_paint_bounds = None;
         cx.notify();
     }
 
@@ -1741,12 +1623,8 @@ impl EditorView {
         self.buffer.line_start(line) + buffer_col
     }
 
-    fn front_matter_navigation_origin(
-        &self,
-        offset: usize,
-    ) -> (usize, usize, Vec<helpers::FrontMatterGroupPlan>) {
+    fn front_matter_navigation_origin(&self, offset: usize) -> (usize, usize) {
         let (line, _) = self.buffer.offset_to_line_col(offset);
-        let plans = self.front_matter_group_plan();
         let visible = if self.front_matter_navigation_skips_line(line) {
             let end = self.decorations[line]
                 .table_info
@@ -1762,25 +1640,19 @@ impl EditorView {
             }
             .unwrap_or(line)
         } else {
-            front_matter_visible_navigation_line(
-                &plans,
-                line,
-                self.markdown_syntax_expansion_allowed(),
-            )
+            line
         };
         if visible != line {
             return (
                 visible,
                 front_matter_value_endpoint(&self.buffer, &self.decorations, visible, true),
-                plans,
             );
         }
-        (line, offset, plans)
+        (line, offset)
     }
 
     fn front_matter_vertical_neighbor(
         &self,
-        plans: &[helpers::FrontMatterGroupPlan],
         line: usize,
         downward: bool,
     ) -> Option<FrontMatterVerticalTarget> {
@@ -1799,10 +1671,8 @@ impl EditorView {
         front_matter_vertical_neighbor(
             &self.buffer,
             &self.decorations,
-            plans,
             line,
             downward,
-            self.markdown_syntax_expansion_allowed(),
             self.front_matter_delimiters_are_visible(),
             |line| {
                 self.line_display_info
@@ -1815,11 +1685,10 @@ impl EditorView {
 
     fn front_matter_unmeasured_vertical_offset(
         &self,
-        plans: &[helpers::FrontMatterGroupPlan],
         line: usize,
         downward: bool,
     ) -> Option<usize> {
-        self.front_matter_vertical_neighbor(plans, line, downward)
+        self.front_matter_vertical_neighbor(line, downward)
             .map(|target| match target {
                 FrontMatterVerticalTarget::Source(offset) => offset,
                 FrontMatterVerticalTarget::Line(line) => {
@@ -1834,7 +1703,7 @@ impl EditorView {
         {
             return Some(self.buffer.line_start(range.start - 1));
         }
-        let (line, current_offset, plans) = self.front_matter_navigation_origin(current_offset);
+        let (line, current_offset) = self.front_matter_navigation_origin(current_offset);
         let info = self
             .line_display_info
             .get(line)
@@ -1848,7 +1717,7 @@ impl EditorView {
                 .is_some_and(|table| table.is_front_matter)
         {
             return Some(
-                self.front_matter_unmeasured_vertical_offset(&plans, line, false)
+                self.front_matter_unmeasured_vertical_offset(line, false)
                     .unwrap_or(current_offset),
             );
         }
@@ -1884,7 +1753,7 @@ impl EditorView {
             };
             Some(self.disp_to_buffer_offset(info, line, new_disp))
         } else if line > 0 {
-            let Some(previous) = self.front_matter_vertical_neighbor(&plans, line, false) else {
+            let Some(previous) = self.front_matter_vertical_neighbor(line, false) else {
                 return Some(current_offset);
             };
             let previous_line = match previous {
@@ -1937,7 +1806,7 @@ impl EditorView {
                 self.buffer.line_end(range.start - 1)
             });
         }
-        let (line, current_offset, plans) = self.front_matter_navigation_origin(current_offset);
+        let (line, current_offset) = self.front_matter_navigation_origin(current_offset);
         let info = self
             .line_display_info
             .get(line)
@@ -1951,7 +1820,7 @@ impl EditorView {
                 .is_some_and(|table| table.is_front_matter)
         {
             return Some(
-                self.front_matter_unmeasured_vertical_offset(&plans, line, true)
+                self.front_matter_unmeasured_vertical_offset(line, true)
                     .unwrap_or(current_offset),
             );
         }
@@ -1987,7 +1856,7 @@ impl EditorView {
             };
             Some(self.disp_to_buffer_offset(info, line, new_disp))
         } else if line + 1 < self.buffer.line_count() {
-            let next = self.front_matter_vertical_neighbor(&plans, line, true)?;
+            let next = self.front_matter_vertical_neighbor(line, true)?;
             let next_line = match next {
                 FrontMatterVerticalTarget::Source(offset) => return Some(offset),
                 FrontMatterVerticalTarget::Line(line) => line,
@@ -2108,11 +1977,6 @@ impl EditorView {
             self.tabs[index].reading_mode = self.reading_mode;
             self.tabs[index].source_mode = self.source_mode;
         }
-        self.reset_table_handles();
-        self.hovering_table_start = None;
-        self.table_border_segment_areas.clear();
-        self.table_boundary_caret = None;
-        self.table_boundary_drag_origin = None;
         self.table_source = None;
         self.pending_code_fence = None;
         self.code_mode_preview_key = None;
@@ -2126,7 +1990,6 @@ impl EditorView {
         self.pending_line_display_transfer = None;
         self.clear_active_tab_layout_cache();
         self.reparse();
-        self.table_cursor_paint_bounds = None;
         if let Some(anchor) = scroll_anchor.as_mut() {
             anchor.epoch = self.scroll_anim_epoch;
         }
@@ -2181,22 +2044,6 @@ impl EditorView {
             return (top, true);
         }
         if let Some(table) = decoration.and_then(|row| row.table_info.as_ref()) {
-            if !self.layout_dirty
-                && let Some((table_start, source_line, column)) = self.table_cell_for_offset(offset)
-                && let Some(row) = self.table_visual_row_for_source_line(table_start, source_line)
-                && let Some((bounds, ..)) = self
-                    .table_click_areas
-                    .iter()
-                    .find(|(_, t, r, c)| *t == table_start && *r == row && *c == column)
-            {
-                let padding_y = self.scaled(self.styles.table.table_cell_padding_px) * 0.6;
-                return (
-                    f32::from(bounds.origin.y - self.content_origin.y)
-                        + self.scroll_offset
-                        + padding_y,
-                    true,
-                );
-            }
             return (self.text_y_offset_for_line(table.table_start_line), false);
         }
         let row = (!self.layout_dirty)
@@ -2244,26 +2091,6 @@ impl EditorView {
     }
 
     fn document_mode_viewport_anchor(&self) -> (usize, f32) {
-        let viewport_y = self.content_origin.y;
-        if !self.layout_dirty
-            && let Some((bounds, table, row, column)) = self
-                .table_click_areas
-                .iter()
-                .find(|(bounds, ..)| bounds.origin.y <= viewport_y && bounds.bottom() > viewport_y)
-            && let Some(line) = self.table_source_line_for_visual_row(*table, *row)
-            && let Some(cell) = self
-                .decorations
-                .get(line)
-                .and_then(|row| row.table_info.as_ref())
-                .and_then(|table| table.cell_ranges.get(*column))
-        {
-            let padding_y = self.scaled(self.styles.table.table_cell_padding_px) * 0.6;
-            return (
-                self.buffer.line_start(line) + cell.start,
-                f32::from(bounds.origin.y - viewport_y) + padding_y,
-            );
-        }
-
         let line = self.line_at_y(self.scroll_offset);
         let text_y = self.text_y_offset_for_line(line);
         if !self.layout_dirty
@@ -2380,9 +2207,7 @@ impl EditorView {
             self.clamp_scroll();
         }
         let changed = (self.scroll_offset - previous_scroll).abs() > 0.5;
-        if changed {
-            self.table_cursor_paint_bounds = None;
-        }
+        if changed {}
         self.pending_preview_reveal = None;
         self.document_mode_scroll_anchor = Some(anchor);
         changed
@@ -2827,156 +2652,31 @@ mod tests {
         use super::{FrontMatterVerticalTarget as Target, front_matter_vertical_neighbor};
         let buffer = crate::buffer::Buffer::from_text("---\ntitle: value\n---\nBody");
         let decorations = crate::markdown::parse_decorations(buffer.text());
-        // A reading-mode caret or an editable body caret must bypass hidden
-        // separators, even if the last frame still measured them as visible.
-        for editable in [false, true] {
-            for stale_cache in [None, Some(0), Some(1)] {
-                let neighbor = |line, downward, visible| {
-                    front_matter_vertical_neighbor(
-                        &buffer,
-                        &decorations,
-                        &[],
-                        line,
-                        downward,
-                        editable,
-                        visible,
-                        |_| stale_cache,
-                    )
-                };
-                let expected = if stale_cache.is_none() || (!editable && stale_cache == Some(0)) {
-                    if !editable && stale_cache == Some(0) {
-                        None
-                    } else {
-                        Some(Target::Source(buffer.line_end(1)))
-                    }
-                } else {
-                    Some(Target::Line(1))
-                };
-                assert_eq!(neighbor(3, false, false), expected);
-                assert_eq!(neighbor(1, true, false), Some(Target::Line(3)));
-                assert_eq!(neighbor(1, false, false), None);
-                if editable && stale_cache == Some(1) {
-                    assert_eq!(neighbor(1, false, true), Some(Target::Line(0)));
-                    assert_eq!(neighbor(1, true, true), Some(Target::Line(2)));
-                }
+        // Vertical movement bypasses hidden separators even if the last
+        // frame still measured them as visible.
+        for stale_cache in [None, Some(0), Some(1)] {
+            let neighbor = |line, downward, visible| {
+                front_matter_vertical_neighbor(
+                    &buffer,
+                    &decorations,
+                    line,
+                    downward,
+                    visible,
+                    |_| stale_cache,
+                )
+            };
+            let expected = if stale_cache.is_none() {
+                Some(Target::Source(buffer.line_end(1)))
+            } else {
+                Some(Target::Line(1))
+            };
+            assert_eq!(neighbor(3, false, false), expected);
+            assert_eq!(neighbor(1, true, false), Some(Target::Line(3)));
+            if stale_cache.is_some() {
+                assert_eq!(neighbor(1, false, true), Some(Target::Line(0)));
+                assert_eq!(neighbor(1, true, true), Some(Target::Line(2)));
             }
         }
-    }
-
-    #[test]
-    fn front_matter_vertical_navigation_enters_values_instead_of_hidden_column_zero() {
-        use super::super::helpers::front_matter_group_plan;
-        use super::{FrontMatterVerticalTarget as Target, front_matter_vertical_neighbor};
-        let source = "---\ntags:\n  - 'first'\n  - 二🌸\nnext: scalar\nbody: |-\n  first line\n  second line\n---";
-        let buffer = crate::buffer::Buffer::from_text(source);
-        let decorations = crate::markdown::parse_decorations(source);
-        let plans = front_matter_group_plan(&buffer, &decorations, &[], true);
-        let hidden = |line| Some(if [2, 3, 5].contains(&line) { 0 } else { 1 });
-        let neighbor = |line, downward| {
-            front_matter_vertical_neighbor(
-                &buffer,
-                &decorations,
-                &plans,
-                line,
-                downward,
-                true,
-                true,
-                hidden,
-            )
-        };
-        assert_eq!(
-            neighbor(0, true),
-            Some(Target::Source(plans[0].group.items[0].source_range.start))
-        );
-        assert_eq!(
-            neighbor(1, true),
-            Some(Target::Source(plans[0].group.items[0].source_range.start))
-        );
-        assert_eq!(
-            neighbor(4, false),
-            Some(Target::Source(plans[0].group.items[1].source_range.end))
-        );
-        let body_start = buffer.line_start(6)
-            + decorations[6]
-                .front_matter
-                .as_ref()
-                .unwrap()
-                .value_range
-                .start;
-        assert_eq!(neighbor(4, true), Some(Target::Source(body_start)));
-        // Focus has already changed, but the previous frame still has zero-height item/header caches.
-        let caret = plans[0].group.items[0].source_range.start;
-        let active = front_matter_group_plan(&buffer, &decorations, &[caret..caret], true);
-        assert_eq!(
-            front_matter_vertical_neighbor(
-                &buffer,
-                &decorations,
-                &active,
-                1,
-                true,
-                true,
-                true,
-                hidden
-            ),
-            Some(Target::Source(caret))
-        );
-        let caret = body_start;
-        let active = front_matter_group_plan(&buffer, &decorations, &[caret..caret], true);
-        assert_eq!(
-            front_matter_vertical_neighbor(
-                &buffer,
-                &decorations,
-                &active,
-                6,
-                false,
-                true,
-                true,
-                hidden
-            ),
-            Some(Target::Source(
-                buffer.line_start(5)
-                    + decorations[5]
-                        .front_matter
-                        .as_ref()
-                        .unwrap()
-                        .value_range
-                        .end
-            ))
-        );
-    }
-
-    #[test]
-    fn front_matter_reading_navigation_skips_hidden_rows_and_uses_visible_click_anchor() {
-        use super::super::helpers::front_matter_group_plan;
-        use super::{
-            FrontMatterVerticalTarget as Target, front_matter_vertical_neighbor,
-            front_matter_visible_navigation_line,
-        };
-        let source = "---\ntags:\n  - first\n  - second\nnext: scalar\nbody: |-\n  first line\n  second line\n---";
-        let buffer = crate::buffer::Buffer::from_text(source);
-        let decorations = crate::markdown::parse_decorations(source);
-        let plans = front_matter_group_plan(&buffer, &decorations, &[], false);
-        let hidden = |line| Some(if [2, 3, 5].contains(&line) { 0 } else { 1 });
-        let neighbor = |line, downward| {
-            front_matter_vertical_neighbor(
-                &buffer,
-                &decorations,
-                &plans,
-                line,
-                downward,
-                false,
-                false,
-                hidden,
-            )
-        };
-        assert_eq!(neighbor(1, true), Some(Target::Line(4)));
-        assert_eq!(neighbor(4, false), Some(Target::Line(1)));
-        assert_eq!(neighbor(4, true), Some(Target::Line(6)));
-        assert_eq!(neighbor(6, false), Some(Target::Line(4)));
-        assert_eq!(front_matter_visible_navigation_line(&plans, 3, false), 1);
-        assert_eq!(front_matter_visible_navigation_line(&plans, 5, false), 6);
-        assert_eq!(front_matter_visible_navigation_line(&plans, 3, true), 3);
-        assert_eq!(buffer.text(), source);
     }
 
     #[test]
@@ -2997,39 +2697,23 @@ mod tests {
 
     #[test]
     fn table_match_center_does_not_follow_the_mutated_scroll_offset() {
-        use super::super::TableCursorGeometry;
-        use gpui::{Bounds, point, px, size};
-
         for initial_scroll in [0.0, 1_000.0, 5_000.0] {
             let viewport_top = 85.0;
             let row_top = viewport_top + 3_000.0 - initial_scroll;
-            let mut geometry = TableCursorGeometry::from_paint(
-                100,
-                Bounds::new(
-                    point(px(10.0), px(3_000.0 - initial_scroll)),
-                    size(px(2.0), px(20.0)),
-                ),
-                3,
-                row_top..row_top + 24.0,
-                viewport_top,
-                initial_scroll,
-            );
+            // Content-space row bounds, independent of the painted scroll.
+            let content_top = row_top - viewport_top + initial_scroll;
             let mut scroll = initial_scroll;
             for _ in 0..3 {
-                let (top, bottom) = geometry.vertical_bounds();
+                let (top, bottom) = (content_top, content_top + 24.0);
                 scroll = centered_row_scroll_target(top, bottom, 600.0);
                 assert_eq!(scroll, 2_712.0);
                 assert_eq!((top + bottom) * 0.5 - scroll, 300.0);
-                // A later attempt paints at a different screen coordinate;
-                // content-space centering must remain unchanged.
-                geometry.paint_bounds.origin.y = px(top - scroll);
             }
             // Preview growth above the table shifts typing's saved caret top,
             // but preserving its screen position needs only that content delta.
-            geometry.content_top += 200.0;
-            let (top, _) = geometry.vertical_bounds();
+            let shifted_top = content_top + 200.0;
             assert_eq!(
-                typing_scroll_restore_offset(scroll, 0.0, Some(3_000.0), top),
+                typing_scroll_restore_offset(scroll, 0.0, Some(3_000.0), shifted_top),
                 scroll,
             );
         }

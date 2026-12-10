@@ -4,298 +4,15 @@ use std::time::Duration;
 
 use gpui::{
     Bounds, Context, FontFallbacks, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, ScrollWheelEvent, SharedString, TextRun, Window, WrappedLine, point, px, size,
+    Pixels, Point, ScrollEvent, SharedString, TextRun, Window, point, px, size,
 };
 
 use crate::markdown::{BlockType, InlineKind};
 
 use super::*;
 
-pub(super) struct TableCellDisplayInfo {
-    pub(super) wrapped_lines: Vec<WrappedLine>,
-    pub(super) hard_line_ranges: Vec<Range<usize>>,
-    pub(super) hanging_wraps: Vec<super::table_cell_render::HangingWrap>,
-    pub(super) alignment: crate::markdown::TableAlign,
-    pub(super) display_text: String,
-    pub(super) display_to_buffer: Vec<usize>,
-    pub(super) buffer_to_display: Vec<usize>,
-    pub(super) cell_range: Range<usize>,
-    pub(super) display_source_end: usize,
-    pub(super) line_height: f32,
-}
-
-impl TableCellDisplayInfo {
-    pub(super) fn hard_line_top(&self, hard_line_index: usize) -> f32 {
-        self.wrapped_lines
-            .iter()
-            .take(hard_line_index)
-            .map(|line| f32::from(line.size(px(self.line_height)).height))
-            .sum()
-    }
-}
-
-fn nearest_table_cell_in_row(
-    areas: &[(Bounds<Pixels>, usize, usize, usize)],
-    table: usize,
-    row: usize,
-    position: Point<Pixels>,
-) -> Option<(Bounds<Pixels>, usize, usize, usize)> {
-    areas
-        .iter()
-        .filter(|(bounds, start, visual_row, _)| {
-            *start == table
-                && *visual_row == row
-                && position.y >= bounds.origin.y
-                && position.y < bounds.origin.y + bounds.size.height
-        })
-        .min_by(|(left, ..), (right, ..)| {
-            let distance = |bounds: &Bounds<Pixels>| {
-                let x = f32::from(position.x);
-                let start = f32::from(bounds.origin.x);
-                (x - x.clamp(start, start + f32::from(bounds.size.width))).abs()
-            };
-            distance(left).total_cmp(&distance(right))
-        })
-        .copied()
-}
-
-fn table_cell_footnote_label_for_click(
-    decoration: &crate::markdown::LineDecoration,
-    column: usize,
-) -> Option<&str> {
-    decoration.footnote_references.iter().find_map(|reference| {
-        (reference.full_range.start <= column && column <= reference.full_range.end)
-            .then_some(reference.label.as_str())
-    })
-}
-
-fn table_cell_buffer_column_for_hit(
-    info: &TableCellDisplayInfo,
-    source: &str,
-    hard_line_start: usize,
-    soft_row: usize,
-    local_x: f32,
-    display_index: usize,
-) -> usize {
-    if soft_row == 0 && local_x <= 0.0 {
-        // Left padding belongs before a collapsed opening marker, not to the
-        // first visible glyph. Invert the map so accepted hard breaks work too.
-        if let Some(source_start) = info
-            .buffer_to_display
-            .iter()
-            .position(|&index| index == hard_line_start)
-            && let Some(tail) = source.get(source_start..)
-        {
-            let trimmed = tail.trim_start_matches([' ', '\t']);
-            return if trimmed.is_empty() {
-                source_start
-            } else {
-                source_start + tail.len() - trimmed.len()
-            };
-        }
-    }
-    info.display_to_buffer
-        .get(display_index)
-        .copied()
-        .unwrap_or(info.display_source_end)
-}
-
-fn table_cell_visual_line_count(info: &TableCellDisplayInfo) -> usize {
-    info.wrapped_lines
-        .iter()
-        .zip(&info.hard_line_ranges)
-        .map(|(line, range)| {
-            helpers::wrap_boundary_byte_indices(
-                line,
-                info.display_text.get(range.clone()).unwrap_or(""),
-            )
-            .len()
-                + 1
-        })
-        .sum::<usize>()
-        .max(1)
-}
-
-fn table_cell_wrapped_line_for_y(
-    info: &TableCellDisplayInfo,
-    local_y: f32,
-) -> Option<(usize, f32)> {
-    let mut line_top = 0.0;
-    for (index, wrapped) in info.wrapped_lines.iter().enumerate() {
-        let height = f32::from(wrapped.size(px(info.line_height)).height);
-        // A taller sibling cell can leave space below this cell's last hard line.
-        if local_y < line_top + height || index + 1 == info.wrapped_lines.len() {
-            let last_row = wrapped.wrap_boundaries().len();
-            let last_row_center = wrapped.row_top(last_row, px(info.line_height))
-                + wrapped.row_height(last_row, px(info.line_height)) * 0.5;
-            return Some((
-                index,
-                (local_y - line_top)
-                    .max(0.0)
-                    .min(f32::from(last_row_center)),
-            ));
-        }
-        line_top += height;
-    }
-    None
-}
-
-fn table_cell_position(
-    info: &TableCellDisplayInfo,
-    cell_offset: usize,
-    affinity: Option<WrapBoundaryAffinityKind>,
-) -> Option<(usize, Point<Pixels>)> {
-    let line_height = info.line_height;
-    let display_index = if cell_offset >= info.buffer_to_display.len() {
-        info.display_text.len()
-    } else {
-        helpers::buffer_to_display_offset(&info.buffer_to_display, cell_offset)
-    };
-    let hard_line_index = info
-        .hard_line_ranges
-        .iter()
-        .position(|range| display_index >= range.start && display_index <= range.end)
-        .unwrap_or_else(|| info.hard_line_ranges.len().saturating_sub(1));
-    let range = info.hard_line_ranges.get(hard_line_index)?;
-    let wrapped = info.wrapped_lines.get(hard_line_index)?;
-    let local_index = display_index.saturating_sub(range.start).min(range.len());
-    let position = info
-        .hanging_wraps
-        .get(hard_line_index)
-        .copied()
-        .unwrap_or_default()
-        .position(
-            wrapped,
-            info.display_text.get(range.clone())?,
-            local_index,
-            line_height,
-            affinity,
-        );
-    Some((hard_line_index, position))
-}
-
-fn table_cell_visual_position(
-    info: &TableCellDisplayInfo,
-    cell_offset: usize,
-    inner_width: f32,
-    affinity: Option<WrapBoundaryAffinityKind>,
-) -> Option<(usize, f32)> {
-    let (hard_line_index, position) = table_cell_position(info, cell_offset, affinity)?;
-    let wrapped = info.wrapped_lines.get(hard_line_index)?;
-    let line_height = info.line_height;
-    let prior_lines = info
-        .wrapped_lines
-        .iter()
-        .zip(&info.hard_line_ranges)
-        .take(hard_line_index)
-        .map(|(line, range)| {
-            helpers::wrap_boundary_byte_indices(
-                line,
-                info.display_text.get(range.clone()).unwrap_or(""),
-            )
-            .len()
-                + 1
-        })
-        .sum::<usize>();
-    let soft_line = wrapped.row_for_y(position.y, px(line_height));
-    let content_offset = helpers::table_cell_content_offset(
-        info.alignment,
-        inner_width,
-        f32::from(wrapped.unwrapped_layout.width),
-    );
-    Some((
-        prior_lines + soft_line,
-        content_offset + f32::from(position.x),
-    ))
-}
-
-fn table_cell_offset_for_visual_line(
-    info: &TableCellDisplayInfo,
-    target_visual_line: usize,
-    goal_x: f32,
-    inner_width: f32,
-) -> Option<(usize, Option<WrapBoundaryAffinityKind>)> {
-    let line_height = info.line_height;
-    let mut first_visual_line = 0usize;
-    for (hard_line, (wrapped, range)) in info
-        .wrapped_lines
-        .iter()
-        .zip(&info.hard_line_ranges)
-        .enumerate()
-    {
-        let hard_text = info.display_text.get(range.clone()).unwrap_or("");
-        let line_count = helpers::wrap_boundary_byte_indices(wrapped, hard_text).len() + 1;
-        if target_visual_line < first_visual_line + line_count {
-            let soft_line = target_visual_line - first_visual_line;
-            let content_offset = helpers::table_cell_content_offset(
-                info.alignment,
-                inner_width,
-                f32::from(wrapped.unwrapped_layout.width),
-            );
-            let target_y = wrapped.row_top(soft_line, px(line_height))
-                + wrapped.row_height(soft_line, px(line_height)) * 0.5;
-            let local_x = info
-                .hanging_wraps
-                .get(hard_line)
-                .copied()
-                .unwrap_or_default()
-                .hit_x(wrapped, goal_x - content_offset, target_y, line_height);
-            let local_display_index = match wrapped
-                .closest_index_for_position(point(local_x, target_y), px(line_height))
-            {
-                Ok(index) | Err(index) => index.min(range.len()),
-            };
-            let display_index = range.start + local_display_index;
-            let offset = if display_index < info.display_to_buffer.len() {
-                info.display_to_buffer[display_index]
-            } else {
-                info.display_source_end
-            };
-            return Some((
-                offset,
-                EditorView::wrap_boundary_affinity_for_row(
-                    wrapped,
-                    hard_text,
-                    local_display_index,
-                    soft_line,
-                ),
-            ));
-        }
-        first_visual_line += line_count;
-    }
-    None
-}
-
-#[derive(Clone)]
-pub(crate) struct FrontMatterTextHit {
-    pub bounds: Bounds<Pixels>,
-    pub origin: Point<Pixels>,
-    pub shaped: WrappedLine,
-    pub line_height: f32,
-    pub source_map: Vec<usize>,
-}
-
-impl FrontMatterTextHit {
-    pub fn offset_for_position(&self, position: Point<Pixels>) -> usize {
-        let local = point((position.x - self.origin.x).max(px(0.0)), px(0.0));
-        let index = match self
-            .shaped
-            .closest_index_for_position(local, px(self.line_height))
-        {
-            Ok(index) | Err(index) => index,
-        };
-        self.source_map
-            .get(index)
-            .copied()
-            .or_else(|| self.source_map.last().copied())
-            .unwrap_or(0)
-    }
-}
-
 pub(super) struct InlineLineDisplayInfo {
     pub(super) display_text: String,
-    pub(super) display_to_buffer: Vec<usize>,
-    pub(super) base_runs: Vec<TextRun>,
     pub(super) buffer_to_display: Vec<usize>,
     pub(super) font_size: f32,
     pub(super) line_height: f32,
@@ -372,7 +89,7 @@ fn compute_inline_wrap_boundary_upstream_xs(
             segment_text.to_string().into()
         };
 
-        if let Ok(segment_lines) = window.text_system().shape_text(
+        if let Ok(segment_lines) = window.text_system().shape_wrapped(
             segment_shared,
             px(font_size),
             &segment_runs,
@@ -413,7 +130,7 @@ impl EditorView {
         modifiers: gpui::Modifiers,
         cx: &mut Context<Self>,
     ) {
-        let held = modifiers.secondary();
+        let held = modifiers.secondary(cx);
         if self.command_held != held {
             self.command_held = held;
             cx.notify();
@@ -710,7 +427,7 @@ impl EditorView {
         self.selection_drag_scroll_task = Some(cx.spawn(async move |this, cx| {
             // EditorView is the window root. Resolve its own window after the
             // mouse event releases it, never the app's potentially different active window.
-            let Ok(Some(window_handle)) = cx.update(|cx| {
+            let Some(window_handle) = cx.update(|cx| {
                 cx.windows()
                     .into_iter()
                     .filter_map(|window| window.downcast::<Self>())
@@ -733,16 +450,11 @@ impl EditorView {
                         if (editor.scroll_offset - previous_scroll).abs() < f32::EPSILON {
                             return None;
                         }
-                        if editor.table_cell_selection.is_none()
-                            && !editor.update_table_boundary_drag_selection(position)
-                        {
-                            let offset =
-                                editor.selection_drag_offset_for_position(window, position);
-                            editor.update_wrap_boundary_affinity_for_position(offset, position);
-                            editor.cursor.select_to(offset, &editor.buffer);
-                            if editor.cursor.has_selection() {
-                                editor.suppress_fold_for_empty_selection_drag = false;
-                            }
+                        let offset = editor.selection_drag_offset_for_position(window, position);
+                        editor.update_wrap_boundary_affinity_for_position(offset, position);
+                        editor.cursor.select_to(offset, &editor.buffer);
+                        if editor.cursor.has_selection() {
+                            editor.suppress_fold_for_empty_selection_drag = false;
                         }
                         cx.notify();
                         Some(())
@@ -767,77 +479,8 @@ impl EditorView {
         window: &mut Window,
         position: Point<Pixels>,
     ) -> usize {
-        if self.layout_dirty {
-            return self.offset_for_position(position);
-        }
-        let cell = self
-            .table_click_areas
-            .iter()
-            .find(|(bounds, _, _, _)| bounds.contains(&position))
-            .copied()
-            .or_else(|| {
-                let (table, anchor_line, _) = self.table_cell_for_offset(self.cursor.anchor)?;
-                let row = self.table_visual_row_for_source_line(table, anchor_line)?;
-                nearest_table_cell_in_row(&self.table_click_areas, table, row, position)
-            });
-        let offset = cell
-            .and_then(|(bounds, table, row, column)| {
-                let hit_position =
-                    point(position.x.clamp(bounds.left(), bounds.right()), position.y);
-                self.table_cell_offset_for_position(
-                    window,
-                    table,
-                    row,
-                    column,
-                    &bounds,
-                    hit_position,
-                )
-            })
-            .unwrap_or_else(|| self.offset_for_position(position));
-        self.table_visible_selection_target(self.cursor.anchor, offset)
-    }
-
-    fn update_table_boundary_drag_selection(&mut self, position: Point<Pixels>) -> bool {
-        if !self.selection_drag_has_moved {
-            return false;
-        }
-        let Some(origin) = self.table_boundary_drag_origin else {
-            return false;
-        };
-        if !self
-            .table_click_areas
-            .iter()
-            .any(|(bounds, table_start, _, _)| {
-                *table_start == origin.table_start_line && bounds.contains(&position)
-            })
-        {
-            return false;
-        }
-        let Some(table_info) = self
-            .decorations
-            .get(origin.table_start_line)
-            .and_then(|decoration| decoration.table_info.as_ref())
-        else {
-            return false;
-        };
-        let table_start = self.buffer.line_start(table_info.table_start_line);
-        let table_end = self
-            .buffer
-            .line_end(table_info.table_end_line.saturating_sub(1));
-        match origin.side {
-            TableBoundarySide::Above => {
-                self.cursor.anchor = table_start;
-                self.cursor.offset = table_end;
-            }
-            TableBoundarySide::Below => {
-                self.cursor.anchor = table_end;
-                self.cursor.offset = table_start;
-            }
-        }
-        self.table_boundary_caret = None;
-        self.clear_wrap_boundary_affinity();
-        self.suppress_fold_for_empty_selection_drag = false;
-        true
+        let _ = window;
+        self.offset_for_position(position)
     }
 
     pub(crate) fn primary_cursor_has_inline_edit_headroom(&self) -> bool {
@@ -862,89 +505,14 @@ impl EditorView {
 
     // Mouse handlers
 
-    pub(super) fn remove_front_matter_list_item_for_position(
-        &mut self,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.layout_dirty
-            || self.active_tab_is_read_only()
-            || self.context_menu.is_some()
-            || self.preview_overlay.is_some()
-        {
-            return false;
-        }
-        let Some((_, header, item)) = self
-            .front_matter_delete_areas
-            .iter()
-            .find(|(bounds, _, _)| bounds.contains(&position))
-            .copied()
-        else {
-            return false;
-        };
-        if !self.front_matter_group_plan().iter().any(|plan| {
-            plan.group.header_line == header
-                && !plan.active
-                && !plan.source_visible
-                && item < plan.group.items.len()
-        }) {
-            return false;
-        }
-        self.is_selecting = false;
-        self.selection_drag_position = None;
-        self.selection_drag_scroll_task = None;
-        self.suppress_next_editor_mouse_up = true;
-        self.remove_front_matter_list_item(header, item, cx);
-        true
-    }
-
-    pub(super) fn open_front_matter_type_menu_for_position(
-        &mut self,
-        position: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.context_menu.is_some() || self.preview_overlay.is_some() {
-            return false;
-        }
-        let Some((bounds, line)) = self
-            .front_matter_type_areas
-            .iter()
-            .find(|(bounds, _)| bounds.contains(&position))
-            .copied()
-        else {
-            return false;
-        };
-        if super::front_matter::property_type(&self.buffer, &self.decorations, line).is_none() {
-            return false;
-        }
-        let menu = ContextMenu {
-            position: point(bounds.left(), bounds.bottom()),
-            kind: ContextMenuKind::FrontMatterType {
-                line,
-                pane_id: self.current_pane_id(),
-                tab_id: self.active_tab_id.clone(),
-                source: Arc::from(self.buffer.text()),
-            },
-        };
-        self.is_selecting = false;
-        self.selection_drag_position = None;
-        self.selection_drag_scroll_task = None;
-        self.last_mouse_down_target = None;
-        self.suppress_next_editor_mouse_up = true;
-        self.open_context_menu(menu, false, cx);
-        true
-    }
-
     pub(crate) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.refresh_front_matter_input_geometry(window, self.front_matter_input_viewport_bounds());
         self.on_mouse_down_inner(event, window, cx);
         self.sync_line_diff_comparison_cursor(cx);
-        self.refresh_front_matter_input_geometry(window, self.front_matter_input_viewport_bounds());
     }
 
     pub(super) fn handle_line_diff_mouse_down(
@@ -1009,8 +577,6 @@ impl EditorView {
             self.cursor.anchor = self.cursor.offset;
             self.extra_cursors.clear();
             self.extra_marked_ranges.clear();
-            self.table_cell_selection = None;
-            self.table_boundary_caret = None;
             self.is_selecting = false;
             self.selection_drag_position = None;
             self.selection_drag_scroll_task = None;
@@ -1038,7 +604,7 @@ impl EditorView {
             return;
         }
         if self.handle_line_diff_mouse_down(event, window, cx) {
-            window.focus(&self.focus_handle);
+            window.focus(&self.focus_handle, cx);
             return;
         }
         self.last_mouse_down_target = None;
@@ -1055,22 +621,6 @@ impl EditorView {
             && event.position.x >= px(self.last_content_left)
         {
             self.toggle_fold(range.start - 1, cx);
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-
-        if event.button == MouseButton::Left
-            && self.remove_front_matter_list_item_for_position(event.position, cx)
-        {
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-
-        if event.button == MouseButton::Left
-            && self.open_front_matter_type_menu_for_position(event.position, cx)
-        {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -1095,7 +645,7 @@ impl EditorView {
         }
 
         if self.active_tab_supports_text_buffer() {
-            window.focus(&self.focus_handle(cx));
+            window.focus(&self.focus_handle(cx), cx);
         }
 
         if event.button == MouseButton::Left && self.line_format_toolbar_line.is_some() {
@@ -1105,7 +655,7 @@ impl EditorView {
         if event.button == MouseButton::Left
             && event.click_count == 1
             && !event.modifiers.shift
-            && !event.modifiers.secondary()
+            && !event.modifiers.secondary(cx)
             && self.append_line_after_final_rendered_block(event.position, cx)
         {
             window.prevent_default();
@@ -1282,7 +832,6 @@ impl EditorView {
             return;
         }
 
-        self.selected_handle = None;
         if event.button == MouseButton::Left && self.line_diff_selection.take().is_some() {
             self.line_diff_selection_dragging = false;
             cx.notify();
@@ -1316,42 +865,6 @@ impl EditorView {
             return;
         }
 
-        if !self.active_tab_is_read_only()
-            && let Some(&(_, table_start, col)) = self
-                .table_column_border_segments
-                .iter()
-                .find(|(bounds, _, _)| bounds.contains(&event.position))
-        {
-            self.begin_table_handle_press(
-                (table_start, true, col),
-                event.position,
-                event.modifiers.shift,
-                event.modifiers.secondary(),
-                cx,
-            );
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-
-        if !self.active_tab_is_read_only()
-            && let Some(&(_, table_start, visual_row)) = self
-                .table_row_border_segments
-                .iter()
-                .find(|(bounds, _, _)| bounds.contains(&event.position))
-        {
-            self.begin_table_handle_press(
-                (table_start, false, visual_row),
-                event.position,
-                event.modifiers.shift,
-                event.modifiers.secondary(),
-                cx,
-            );
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
-        }
-
         if let Some(line_idx) = self
             .image_click_areas
             .iter()
@@ -1382,52 +895,7 @@ impl EditorView {
             .copied()
         {
             self.checkpoint();
-            if let Some((bounds, table, row, col)) = self
-                .table_click_areas
-                .iter()
-                .find(|(bounds, _, _, _)| bounds.contains(&event.position))
-                .copied()
-                .or_else(|| {
-                    let table = self
-                        .decorations
-                        .get(line)?
-                        .table_info
-                        .as_ref()?
-                        .table_start_line;
-                    let row = self.table_visual_row_for_source_line(table, line)?;
-                    nearest_table_cell_in_row(&self.table_click_areas, table, row, event.position)
-                })
-            {
-                let cell_offset = self
-                    .table_cell_offset_for_position(
-                        window,
-                        table,
-                        row,
-                        col,
-                        &bounds,
-                        event.position,
-                    )
-                    .and_then(|offset| {
-                        self.table_source_line_for_visual_row(table, row)
-                            .and_then(|line| {
-                                self.decorations
-                                    .get(line)?
-                                    .table_info
-                                    .as_ref()
-                                    .and_then(|info| {
-                                        info.cell_ranges.get(col).map(|range| {
-                                            offset.saturating_sub(
-                                                self.buffer.line_start(line) + range.start,
-                                            )
-                                        })
-                                    })
-                            })
-                    })
-                    .unwrap_or(0);
-                self.toggle_table_cell_checkbox(table, row, col, cell_offset);
-            } else {
-                self.toggle_checkbox(line);
-            }
+            self.toggle_checkbox(line);
             self.reparse();
             self.hovering_checkbox = true;
             self.hovering_checkbox_line = Some(line);
@@ -1439,124 +907,19 @@ impl EditorView {
         self.clear_vertical_move_goal_x();
 
         if event.button == MouseButton::Left {
-            if let Some(&(_, boundary)) = self
-                .table_boundary_caret_areas
-                .iter()
-                .find(|(bounds, _)| bounds.contains(&event.position))
+            if self.table_source.is_none()
+                && let Some(&(_, table_start)) = self
+                    .table_click_areas
+                    .iter()
+                    .find(|(bounds, _)| bounds.contains(&event.position))
             {
-                self.clear_extra_cursors();
-                self.clear_wrap_boundary_affinity();
-                self.marked_range = None;
-                self.extra_marked_ranges.clear();
-                self.selected_handle = None;
-                if self.focus_table_boundary(boundary) {
-                    self.table_boundary_drag_origin = Some(boundary);
-                    self.is_selecting = true;
-                    self.selection_drag_has_moved = false;
-                    self.selection_drag_position = Some(event.position);
-                    self.last_mouse_down_target = Some((event.position, self.cursor.offset));
-                    self.sync_selection_drag_scroll_task(cx);
-                    self.pause_blinking(cx);
-                    cx.notify();
-                    return;
-                }
-            }
-            self.table_boundary_caret = None;
-            if let Some(&(bounds, table_start, visual_row, col)) = self
-                .table_click_areas
-                .iter()
-                .find(|(bounds, _, _, _)| bounds.contains(&event.position))
-            {
-                self.table_cell_selection = None;
-                self.table_handles.selection = None;
-                if let Some(offset) = self.table_cell_offset_for_position(
-                    window,
-                    table_start,
-                    visual_row,
-                    col,
-                    &bounds,
-                    event.position,
-                ) {
-                    self.last_mouse_down_target = Some((event.position, offset));
-                    if event.modifiers.secondary() {
-                        let (line, column) = self.buffer.offset_to_line_col(offset);
-                        let footnote_label = self
-                            .decorations
-                            .get(line)
-                            .and_then(|decoration| {
-                                table_cell_footnote_label_for_click(decoration, column)
-                            })
-                            .map(str::to_string);
-                        if let Some(label) = footnote_label
-                            && self.navigate_to_footnote_label(&label, cx)
-                        {
-                            self.is_selecting = false;
-                            return;
-                        }
-                        let link_target = self
-                            .decorations
-                            .get(line)
-                            .and_then(|decoration| {
-                                crate::markdown::link_target_at_column(decoration, column)
-                            })
-                            .map(str::to_string);
-                        if let Some(target) = link_target
-                            && self.navigate_markdown_target(&target, true, cx)
-                        {
-                            self.is_selecting = false;
-                            return;
-                        }
-                    }
-                    ime_debug_log(format!(
-                        "table cell mouse_down table_start={} visual_row={} col={} offset={} shift={} click_count={}",
-                        table_start,
-                        visual_row,
-                        col,
-                        offset,
-                        event.modifiers.shift,
-                        event.click_count
-                    ));
-                    if event.click_count >= 3 {
-                        self.clear_extra_cursors();
-                        self.clear_wrap_boundary_affinity();
-                        self.select_logical_line_at_offset(offset, cx);
-                        self.selection_drag_position = None;
-                        self.is_selecting = false;
-                    } else if event.click_count == 2 {
-                        self.clear_extra_cursors();
-                        self.clear_wrap_boundary_affinity();
-                        self.select_word_at_offset(offset);
-                        self.is_selecting = false;
-                    } else if event.modifiers.shift {
-                        self.maybe_schedule_preview_reveal_for_click(
-                            self.cursor.offset,
-                            offset,
-                            event.position,
-                        );
-                        let offset =
-                            self.table_visible_selection_target(self.cursor.anchor, offset);
-                        self.cursor.select_to(offset, &self.buffer);
-                        self.is_selecting = false;
-                    } else {
-                        self.maybe_schedule_preview_reveal_for_click(
-                            self.cursor.offset,
-                            offset,
-                            event.position,
-                        );
-                        self.cursor.move_to(offset, &self.buffer);
-                        self.is_selecting = true;
-                        self.selection_drag_position = Some(event.position);
-                        self.sync_selection_drag_scroll_task(cx);
-                    }
-                    cx.notify();
-                    return;
-                }
+                self.show_table_source(table_start, cx);
+                return;
             }
         }
 
         if event.button == MouseButton::Left && event.click_count >= 2 {
             self.clear_extra_cursors();
-            self.table_handles.selection = None;
             self.clear_wrap_boundary_affinity();
             let offset = self.offset_for_position(event.position);
             self.last_mouse_down_target = Some((event.position, offset));
@@ -1573,14 +936,12 @@ impl EditorView {
 
         self.is_selecting = true;
         let prev_offset = self.cursor.offset;
-        self.table_cell_selection = None;
-        self.table_handles.selection = None;
         let offset = self.offset_for_position(event.position);
         self.selection_drag_position = Some(event.position);
         self.sync_selection_drag_scroll_task(cx);
         self.last_mouse_down_target = Some((event.position, offset));
         self.update_wrap_boundary_affinity_for_position(offset, event.position);
-        if event.modifiers.secondary() {
+        if event.modifiers.secondary(cx) {
             let (line, col) = self.buffer.offset_to_line_col(offset);
             let footnote_label = self.decorations.get(line).and_then(|dec| {
                 dec.footnote_references
@@ -1988,7 +1349,6 @@ impl EditorView {
     /// which reads as view jitter during keyboard navigation.
     pub(crate) fn navigate_scroll_to_cursor(&mut self) {
         self.cancel_pending_scroll_navigation();
-        self.sync_front_matter_group_focus();
         self.scroll_to_cursor();
     }
 
@@ -2273,23 +1633,6 @@ impl EditorView {
         }
         self.line_diff_selection = None;
         self.line_diff_selection_dragging = false;
-        if let Some((_, table, is_column, index)) = self
-            .table_border_segment_areas
-            .iter()
-            .find(|(bounds, _, _, _)| bounds.contains(&event.position))
-            .copied()
-        {
-            self.open_table_border_context_menu((table, is_column, index), event.position, cx);
-            return;
-        }
-        if !self
-            .table_click_areas
-            .iter()
-            .any(|(bounds, _, _, _)| bounds.contains(&event.position))
-        {
-            self.table_cell_selection = None;
-        }
-
         if self.active_tab_is_image() {
             self.open_context_menu(
                 ContextMenu {
@@ -2299,65 +1642,6 @@ impl EditorView {
                 true,
                 cx,
             );
-            return;
-        }
-
-        if let Some(&(bounds, table_start, visual_row, col)) = self
-            .table_click_areas
-            .iter()
-            .find(|(bounds, _, _, _)| bounds.contains(&event.position))
-        {
-            if let Some(selection) = self.table_cell_selection.as_ref()
-                && selection.contains(table_start, visual_row, col)
-            {
-                self.table_handles.selection = None;
-                self.open_context_menu(
-                    ContextMenu {
-                        position: event.position,
-                        kind: ContextMenuKind::Table {
-                            table_start_line: table_start,
-                            row: visual_row,
-                            col,
-                        },
-                    },
-                    true,
-                    cx,
-                );
-                return;
-            }
-            self.table_cell_selection = None;
-            self.table_handles.selection = None;
-            if let Some(offset) = self.table_cell_offset_for_position(
-                window,
-                table_start,
-                visual_row,
-                col,
-                &bounds,
-                event.position,
-            ) {
-                preserve_context_menu_selection(&mut self.cursor, offset, &self.buffer);
-            }
-            let is_front_matter = self
-                .decorations
-                .get(table_start)
-                .and_then(|dec| dec.table_info.as_ref())
-                .is_some_and(|ti| ti.is_front_matter);
-            self.open_context_menu(
-                ContextMenu {
-                    position: event.position,
-                    kind: ContextMenuKind::Table {
-                        table_start_line: table_start,
-                        row: visual_row,
-                        col,
-                    },
-                },
-                true,
-                cx,
-            );
-            if is_front_matter {
-                self.selected_handle = Some((table_start, false, visual_row));
-            }
-            cx.notify();
             return;
         }
 
@@ -2400,7 +1684,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.on_mouse_up_inner(event, window, cx);
-        self.refresh_front_matter_input_geometry(window, self.front_matter_input_viewport_bounds());
     }
 
     fn on_mouse_up_inner(
@@ -2416,11 +1699,6 @@ impl EditorView {
         }
         if self.line_diff_selection_dragging && event.button == MouseButton::Left {
             self.line_diff_selection_dragging = false;
-            cx.stop_propagation();
-            return;
-        }
-        if self.finish_table_handle_press(event, window, cx) {
-            window.prevent_default();
             cx.stop_propagation();
             return;
         }
@@ -2448,95 +1726,6 @@ impl EditorView {
             return;
         }
 
-        if let Some(drag) = self.table_drag.take() {
-            match drag {
-                TableDragState::DraggingColumn {
-                    table_start_line,
-                    source_indices,
-                    current_x,
-                } => {
-                    if let Some(insert_at) = self.table_col_insert_at_x(table_start_line, current_x)
-                    {
-                        if let Some((start, end, lines)) =
-                            self.table_lines_for_block(table_start_line)
-                        {
-                            let new_lines = crate::table_ops::move_selected_columns(
-                                &lines,
-                                &source_indices,
-                                insert_at,
-                            );
-                            if new_lines != lines {
-                                self.replace_table_block(start, end, &new_lines, cx);
-                                let count = source_indices.len();
-                                let selected_col = insert_at.saturating_sub(
-                                    source_indices
-                                        .iter()
-                                        .filter(|index| **index < insert_at)
-                                        .count(),
-                                );
-                                self.table_handles.selection =
-                                    Some(super::table_handles::TableBorderSelection {
-                                        table_start_line,
-                                        is_column: true,
-                                        anchor: selected_col,
-                                        indices: (selected_col..selected_col + count).collect(),
-                                    });
-                            }
-                        }
-                    }
-                }
-                TableDragState::DraggingRow {
-                    table_start_line,
-                    source_indices,
-                    current_y,
-                } => {
-                    if let Some(insert_visual) =
-                        self.table_row_insert_at_y(table_start_line, current_y)
-                    {
-                        if let Some((start, end, lines)) =
-                            self.table_lines_for_block(table_start_line)
-                        {
-                            let new_lines = if self.block_is_front_matter(table_start_line) {
-                                if source_indices.len() != 1 {
-                                    lines.clone()
-                                } else {
-                                    crate::table_ops::move_front_matter_row(
-                                        &lines,
-                                        source_indices[0],
-                                        insert_visual,
-                                    )
-                                }
-                            } else {
-                                crate::table_ops::move_selected_rows(
-                                    &lines,
-                                    &source_indices,
-                                    insert_visual,
-                                )
-                            };
-                            if new_lines != lines {
-                                self.replace_table_block(start, end, &new_lines, cx);
-                                let count = source_indices.len();
-                                let selected_row = insert_visual.saturating_sub(
-                                    source_indices
-                                        .iter()
-                                        .filter(|index| **index < insert_visual)
-                                        .count(),
-                                );
-                                self.table_handles.selection =
-                                    Some(super::table_handles::TableBorderSelection {
-                                        table_start_line,
-                                        is_column: false,
-                                        anchor: selected_row,
-                                        indices: (selected_row..selected_row + count).collect(),
-                                    });
-                            }
-                        }
-                    }
-                }
-            }
-            cx.notify();
-            return;
-        }
         let was_selecting = self.is_selecting;
         let had_selection = self.cursor.has_selection();
         self.is_selecting = false;
@@ -2545,7 +1734,6 @@ impl EditorView {
         self.suppress_fold_for_empty_selection_drag =
             was_selecting && self.selection_drag_has_moved && !had_selection;
         self.selection_drag_has_moved = false;
-        self.table_boundary_drag_origin = None;
         if was_selecting {
             cx.notify();
         }
@@ -2563,7 +1751,6 @@ impl EditorView {
             .map(|(head, anchor)| head.min(anchor)..head.max(anchor))
             .chain(self.marked_ranges().cloned())
             .collect();
-        self.refresh_front_matter_input_geometry(window, self.front_matter_input_viewport_bounds());
         self.on_mouse_move_inner(event, window, cx);
         let after: Vec<_> = self
             .all_cursor_ranges()
@@ -2571,12 +1758,7 @@ impl EditorView {
             .map(|(head, anchor)| head.min(anchor)..head.max(anchor))
             .chain(self.marked_ranges().cloned())
             .collect();
-        if before != after {
-            self.refresh_front_matter_input_geometry(
-                window,
-                self.front_matter_input_viewport_bounds(),
-            );
-        }
+        if before != after {}
     }
 
     fn on_mouse_move_inner(
@@ -2611,10 +1793,6 @@ impl EditorView {
             cx.stop_propagation();
             return;
         }
-        if self.update_table_handle_press(event, cx) {
-            cx.stop_propagation();
-            return;
-        }
         if self.runtime_profiler.is_some() {
             self.runtime_profile_mouse_move_events =
                 self.runtime_profile_mouse_move_events.wrapping_add(1);
@@ -2624,7 +1802,7 @@ impl EditorView {
         let previous_link_hovered =
             previous_hover_position.is_some_and(|position| self.link_at_position(position, window));
         self.hovered_editor_position = Some(event.position);
-        if event.modifiers.secondary()
+        if event.modifiers.secondary(cx)
             || previous_link_hovered
             || self.link_at_position(event.position, window)
         {
@@ -2689,23 +1867,10 @@ impl EditorView {
             }
         }
 
-        let cmd = event.modifiers.secondary();
+        let cmd = event.modifiers.secondary(cx);
         if cmd != self.command_held {
             self.command_held = cmd;
             cx.notify();
-        }
-
-        if let Some(ref mut drag) = self.table_drag {
-            match drag {
-                TableDragState::DraggingColumn { current_x, .. } => {
-                    *current_x = f32::from(event.position.x);
-                }
-                TableDragState::DraggingRow { current_y, .. } => {
-                    *current_y = f32::from(event.position.y);
-                }
-            }
-            cx.notify();
-            return;
         }
 
         if self.context_menu.is_some() {
@@ -2724,10 +1889,7 @@ impl EditorView {
             || !self.generated_preview_action_areas.is_empty()
             || !self.generated_preview_zoom_areas.is_empty()
             || !self.image_edit_areas.is_empty()
-            || !self.gutter_fold_areas.is_empty()
-            || !self.table_click_areas.is_empty()
-            || !self.table_column_border_segments.is_empty()
-            || !self.table_row_border_segments.is_empty();
+            || !self.gutter_fold_areas.is_empty();
         if !has_interactive_hover_targets && !self.is_selecting && !self.command_held {
             if toolbar_hover_changed {
                 cx.notify();
@@ -2927,45 +2089,6 @@ impl EditorView {
             cx.notify();
         }
 
-        let hovering_table = self
-            .table_click_areas
-            .iter()
-            .find(|(bounds, _, _, _)| {
-                let expanded = gpui::Bounds::new(
-                    gpui::point(
-                        bounds.origin.x - gpui::px(30.0),
-                        bounds.origin.y - gpui::px(30.0),
-                    ),
-                    gpui::size(
-                        bounds.size.width + gpui::px(60.0),
-                        bounds.size.height + gpui::px(60.0),
-                    ),
-                );
-                expanded.contains(&event.position)
-            })
-            .map(|(_, table_start, _, _)| *table_start)
-            .filter(|_| !self.active_tab_is_read_only());
-        if hovering_table != self.hovering_table_start {
-            self.hovering_table_start = hovering_table;
-            cx.notify();
-        }
-
-        let hovering_handle = self
-            .table_column_border_segments
-            .iter()
-            .find(|(bounds, _, _)| bounds.contains(&event.position))
-            .map(|(_, tsl, col)| (*tsl, true, *col))
-            .or_else(|| {
-                self.table_row_border_segments
-                    .iter()
-                    .find(|(bounds, _, _)| bounds.contains(&event.position))
-                    .map(|(_, tsl, row)| (*tsl, false, *row))
-            })
-            .filter(|_| !self.active_tab_is_read_only());
-        if hovering_handle != self.hovering_handle {
-            self.hovering_handle = hovering_handle;
-            cx.notify();
-        }
         if self.is_selecting {
             let old_cursor_offset = self.cursor.offset;
             let old_wrap_affinity = self.wrap_boundary_affinity_for_offset(old_cursor_offset);
@@ -3000,76 +2123,7 @@ impl EditorView {
                 self.clamp_scroll();
             }
 
-            let hovered_table_cell = self
-                .table_click_areas
-                .iter()
-                .find(|(bounds, _, _, _)| bounds.contains(&event.position))
-                .copied()
-                .or_else(|| {
-                    let (table, anchor_line, _) = self.table_cell_for_offset(self.cursor.anchor)?;
-                    let anchor_row = self.table_visual_row_for_source_line(table, anchor_line)?;
-                    nearest_table_cell_in_row(
-                        &self.table_click_areas,
-                        table,
-                        anchor_row,
-                        event.position,
-                    )
-                });
-            if let Some((start_position, _)) = self.last_mouse_down_target
-                && self.selection_drag_has_moved
-                && let Some((_, table, start_row, start_col)) = self
-                    .table_click_areas
-                    .iter()
-                    .find(|(bounds, _, _, _)| bounds.contains(&start_position))
-                    .copied()
-                && let Some((_, target_table, end_row, end_col)) = hovered_table_cell
-                && table == target_table
-                && (start_row != end_row || start_col != end_col)
-            {
-                self.table_cell_selection =
-                    Some(super::table_handles::TableCellSelection::between(
-                        table,
-                        (start_row, start_col),
-                        (end_row, end_col),
-                    ));
-                self.table_handles.selection = None;
-                self.cursor.anchor = self.cursor.offset;
-                cx.notify();
-                return;
-            }
-            if self.table_cell_selection.is_some() {
-                return;
-            }
-            if self.update_table_boundary_drag_selection(event.position) {
-                cx.notify();
-                return;
-            }
-
-            if self.selection_drag_has_moved && self.table_boundary_drag_origin.is_some() {
-                self.table_boundary_caret = None;
-            }
-
-            let offset = if let Some((bounds, table_start, visual_row, col)) = hovered_table_cell {
-                let position = point(
-                    px(f32::from(event.position.x).clamp(
-                        f32::from(bounds.origin.x),
-                        f32::from(bounds.origin.x + bounds.size.width),
-                    )),
-                    event.position.y,
-                );
-                self.table_cell_offset_for_position(
-                    window,
-                    table_start,
-                    visual_row,
-                    col,
-                    &bounds,
-                    position,
-                )
-                .unwrap_or_else(|| self.offset_for_position(event.position))
-            } else {
-                self.offset_for_position(event.position)
-            };
-            let offset = self.table_visible_selection_target(self.cursor.anchor, offset);
+            let offset = self.offset_for_position(event.position);
             self.update_wrap_boundary_affinity_for_position(offset, event.position);
             if offset != self.cursor.offset {
                 self.cursor.select_to(offset, &self.buffer);
@@ -3088,326 +2142,12 @@ impl EditorView {
         }
     }
 
-    pub(super) fn table_cell_display_info(
-        &self,
-        window: &mut Window,
-        source_line: usize,
-        col: usize,
-        cell_inner_width: f32,
-    ) -> Option<TableCellDisplayInfo> {
-        let dec = self.decorations.get(source_line)?;
-        let ti = dec.table_info.as_ref()?;
-        let (cell_content, cell_range) = super::table_cell_render::content_with_range(
-            ti,
-            self.buffer.line_content(source_line),
-            col,
-        );
-        let line_start = self.buffer.line_start(source_line);
-        let mut cell_decoration = helpers::table_cell_decoration(dec, &cell_content, &cell_range);
-        let mut cell_active_ranges = helpers::table_cell_active_ranges(
-            line_start,
-            &cell_range,
-            &self.table_cell_syntax_focus(),
-            &cell_decoration,
-        );
-
-        let text_style = window.text_style();
-        let editor_styles = &self.styles.editor;
-        let configured_font_family = |configured: &'static str| {
-            if configured == crate::platform::fonts::SYSTEM_UI {
-                text_style.font().family.clone()
-            } else {
-                configured.into()
-            }
-        };
-        let body_cjk_fallbacks = |configured: &'static str| {
-            (configured != editor_styles.editor_body_cjk_font_family).then(|| {
-                FontFallbacks::from_fonts(vec![
-                    editor_styles.editor_body_cjk_font_family.to_string(),
-                ])
-            })
-        };
-
-        let mut monospace_font = text_style.font();
-        monospace_font.family = configured_font_family(editor_styles.editor_monospace_font_family);
-        monospace_font.fallbacks = body_cjk_fallbacks(editor_styles.editor_monospace_font_family);
-
-        let mut body_font = text_style.font();
-        body_font.family = configured_font_family(editor_styles.editor_body_latin_font_family);
-        body_font.fallbacks = body_cjk_fallbacks(editor_styles.editor_body_latin_font_family);
-
-        let mut body_cjk_font = text_style.font();
-        body_cjk_font.family = configured_font_family(editor_styles.editor_body_cjk_font_family);
-        body_cjk_font.fallbacks = None;
-
-        let mut heading_font = text_style.font();
-        heading_font.family =
-            configured_font_family(editor_styles.editor_heading_latin_font_family);
-        heading_font.fallbacks = body_cjk_fallbacks(editor_styles.editor_heading_latin_font_family);
-
-        let mut heading_cjk_font = text_style.font();
-        heading_cjk_font.family =
-            configured_font_family(editor_styles.editor_heading_cjk_font_family);
-        heading_cjk_font.fallbacks = None;
-
-        let mut italic_font = text_style.font();
-        italic_font.family = configured_font_family(editor_styles.editor_italic_latin_font_family);
-        italic_font.fallbacks = body_cjk_fallbacks(editor_styles.editor_italic_latin_font_family);
-
-        let mut italic_cjk_font = text_style.font();
-        italic_cjk_font.family = configured_font_family(editor_styles.editor_body_cjk_font_family);
-        italic_cjk_font.fallbacks = body_cjk_fallbacks(editor_styles.editor_body_cjk_font_family);
-
-        let font_size = self.base_font_size();
-        let base_char_width = {
-            let test_run = TextRun {
-                len: 1,
-                font: monospace_font.clone(),
-                color: gpui::transparent_black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            window
-                .text_system()
-                .shape_text("x".into(), px(font_size), &[test_run], None, None)
-                .ok()
-                .and_then(|lines| lines.first().map(|line| f32::from(line.width())))
-                .unwrap_or(font_size * 0.6)
-        };
-        let body_space_width = {
-            let test_run = TextRun {
-                len: 1,
-                font: body_font.clone(),
-                color: gpui::transparent_black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            if let Ok(test_lines) =
-                window
-                    .text_system()
-                    .shape_text(" ".into(), px(font_size), &[test_run], None, None)
-            {
-                test_lines
-                    .first()
-                    .map(|line| f32::from(line.width()).max(1.0))
-                    .unwrap_or_else(|| base_char_width.max(1.0))
-            } else {
-                base_char_width.max(1.0)
-            }
-        };
-        helpers::add_inline_math_display_replacements(
-            &mut cell_decoration,
-            &cell_content,
-            &self.image_cache,
-            body_space_width,
-        );
-        let line_height = font_size * self.styles.editor.editor_paragraph_line_height_factor;
-        let letter_spacing = self.styles.editor.editor_letter_spacing_px;
-        let task_prefix_columns = super::table_cell_render::task_prefix_columns(
-            base_char_width + letter_spacing,
-            font_size * self.styles.checkbox.checkbox_size_factor + letter_spacing.max(0.0),
-            self.scaled(self.styles.checkbox.checkbox_text_gap_px),
-        );
-
-        let build_cell = |active: &[Range<usize>]| {
-            let (folded_raw, d2b_raw, b2d_raw, prefix_collapsed) = helpers::build_display_text(
-                &cell_content,
-                &cell_decoration,
-                active,
-                false,
-                None,
-                0,
-                task_prefix_columns,
-                task_prefix_columns,
-                self.styles.checkbox.checkbox_parent_prefix_chars as usize,
-                0,
-                self.styles.editor.editor_superscript_scale_factor,
-                self.styles.editor.editor_subscript_scale_factor,
-                self.styles.editor.editor_superscript_scale_factor,
-            );
-            let trimmed_range = helpers::table_cell_display_range(
-                &folded_raw,
-                &cell_content,
-                &cell_decoration,
-                &b2d_raw,
-                active,
-            );
-            let trim_start = trimmed_range.start;
-            let trimmed_len = trimmed_range.len();
-            let display_text = folded_raw[trimmed_range.clone()].to_string();
-            let display_to_buffer = d2b_raw[trimmed_range].to_vec();
-            let buffer_to_display = b2d_raw
-                .iter()
-                .map(|&display_index| display_index.saturating_sub(trim_start).min(trimmed_len))
-                .collect::<Vec<_>>();
-
-            let mut cell_runs = helpers::build_text_runs_for_display(
-                &display_text,
-                &cell_content,
-                &display_to_buffer,
-                &cell_decoration,
-                active,
-                false,
-                prefix_collapsed,
-                &body_font,
-                &body_cjk_font,
-                &monospace_font,
-                &heading_font,
-                &heading_cjk_font,
-                &italic_font,
-                &italic_cjk_font,
-                0,
-                font_size,
-                &self.theme,
-                self.styles.wiki_link.wiki_link_text_color,
-                self.styles.wiki_link.wiki_link_text_weight,
-                self.styles.editor.editor_list_marker_text_color,
-                self.styles.editor.editor_list_marker_font_weight,
-                self.styles.editor.editor_heading_marker_text_color,
-                None,
-                false,
-            );
-            if ti.is_header {
-                for run in &mut cell_runs {
-                    run.font.weight = gpui::FontWeight::BOLD;
-                }
-            }
-
-            (
-                display_text,
-                display_to_buffer,
-                buffer_to_display,
-                prefix_collapsed,
-                cell_runs,
-            )
-        };
-        let prepared = super::table_cell_render::prepare_cell(
-            window,
-            &cell_content,
-            &cell_decoration,
-            &mut cell_active_ranges,
-            cell_inner_width,
-            font_size,
-            letter_spacing,
-            line_height,
-            &self.image_cache,
-            build_cell,
-        )
-        .ok()?;
-        let (display_text, display_to_buffer, buffer_to_display, _, _) = prepared.display;
-        if prepared.lines.len() != prepared.hard_ranges.len() {
-            return None;
-        }
-
-        Some(TableCellDisplayInfo {
-            wrapped_lines: prepared.lines,
-            hard_line_ranges: prepared.hard_ranges,
-            hanging_wraps: prepared.wraps,
-            alignment: ti
-                .column_alignments
-                .get(col)
-                .copied()
-                .unwrap_or(crate::markdown::TableAlign::Left),
-            display_text,
-            display_to_buffer,
-            buffer_to_display,
-            cell_range,
-            display_source_end: helpers::table_cell_visible_source_range(
-                &cell_content,
-                &cell_decoration,
-                &cell_active_ranges,
-            )
-            .end,
-            line_height,
-        })
-    }
-
-    fn table_cell_display_geometry(
-        &self,
-        window: &mut Window,
-        table_start: usize,
-        source_line: usize,
-        column: usize,
-    ) -> Option<(TableCellDisplayInfo, f32)> {
-        let visual_row = self.table_visual_row_for_source_line(table_start, source_line)?;
-        let bounds = self
-            .table_click_areas
-            .iter()
-            .find(|(_, candidate_table, candidate_row, candidate_column)| {
-                *candidate_table == table_start
-                    && *candidate_row == visual_row
-                    && *candidate_column == column
-            })
-            .map(|(bounds, _, _, _)| *bounds)?;
-        let padding_x = self.scaled(self.styles.table.table_cell_padding_px);
-        let inner_width = (f32::from(bounds.size.width) - padding_x * 2.0).max(1.0);
-        let info = self.table_cell_display_info(window, source_line, column, inner_width)?;
-        Some((info, inner_width))
-    }
-
-    pub(crate) fn apply_table_cursor_target(
-        &mut self,
-        (offset, affinity): (usize, Option<WrapBoundaryAffinityKind>),
-    ) -> usize {
-        self.wrap_boundary_affinity = affinity.map(|kind| WrapBoundaryAffinity { offset, kind });
-        self.table_cursor_paint_bounds = None;
-        offset
-    }
-
-    pub(crate) fn table_row_bounds_for_offset(
-        &self,
-        window: &mut Window,
-        offset: usize,
-        affinity: Option<WrapBoundaryAffinityKind>,
-    ) -> Option<Bounds<Pixels>> {
-        let (table, line, column) = self.table_cell_for_offset(offset)?;
-        let row = self.table_visual_row_for_source_line(table, line)?;
-        let bounds = self
-            .table_click_areas
-            .iter()
-            .find_map(|(bounds, t, r, c)| {
-                (*t == table && *r == row && *c == column).then_some(*bounds)
-            })?;
-        let (info, inner_width) = self.table_cell_display_geometry(window, table, line, column)?;
-        let cell_offset =
-            offset.saturating_sub(self.buffer.line_start(line) + info.cell_range.start);
-        let (hard_line, position) = table_cell_position(&info, cell_offset, affinity)?;
-        let wrapped = info.wrapped_lines.get(hard_line)?;
-        let padding_x = self.scaled(self.styles.table.table_cell_padding_px);
-        let padding_y = padding_x * 0.6;
-        let content_offset = helpers::table_cell_content_offset(
-            info.alignment,
-            inner_width,
-            f32::from(wrapped.unwrapped_layout.width),
-        );
-        Some(Bounds::new(
-            point(
-                bounds.origin.x + px(padding_x + content_offset) + position.x,
-                bounds.origin.y + px(padding_y + info.hard_line_top(hard_line)) + position.y,
-            ),
-            size(
-                px(self.base_font_size() * 0.6),
-                wrapped.row_height(
-                    wrapped.row_for_y(position.y, px(info.line_height)),
-                    px(info.line_height),
-                ),
-            ),
-        ))
-    }
-
     pub(crate) fn document_row_bounds_for_offset(
         &self,
-        window: &mut Window,
+        _window: &mut Window,
         offset: usize,
         affinity: Option<WrapBoundaryAffinityKind>,
     ) -> Option<(f32, f32)> {
-        if self.table_cell_for_offset(offset).is_some() {
-            let bounds = self.table_row_bounds_for_offset(window, offset, affinity)?;
-            let top = f32::from(bounds.origin.y - self.content_origin.y) + self.scroll_offset;
-            return Some((top, top + f32::from(bounds.size.height)));
-        }
         let (line, col) = self.buffer.offset_to_line_col(offset);
         let info = self.line_display_info.get(line)?.as_ref()?;
         if info.visual_line_count == 0 {
@@ -3432,381 +2172,15 @@ impl EditorView {
         ))
     }
 
-    pub(crate) fn table_visual_x_for_offset(
-        &self,
-        window: &mut Window,
-        offset: usize,
-    ) -> Option<f32> {
-        let (table_start, source_line, column) = self.table_cell_for_offset(offset)?;
-        let (info, inner_width) =
-            self.table_cell_display_geometry(window, table_start, source_line, column)?;
-        let line_start = self.buffer.line_start(source_line);
-        let cell_offset = offset.saturating_sub(line_start + info.cell_range.start);
-        table_cell_visual_position(
-            &info,
-            cell_offset,
-            inner_width,
-            self.wrap_boundary_affinity_for_offset(offset),
-        )
-        .map(|(_, x)| x)
-    }
-
-    pub(crate) fn table_vertical_target(
-        &self,
-        window: &mut Window,
-        offset: usize,
-        down: bool,
-        goal_x: f32,
-    ) -> Option<(usize, Option<WrapBoundaryAffinityKind>)> {
-        let (table_start, source_line, column) = self.table_cell_for_offset(offset)?;
-        let (info, inner_width) =
-            self.table_cell_display_geometry(window, table_start, source_line, column)?;
-        let line_start = self.buffer.line_start(source_line);
-        let cell_offset = offset.saturating_sub(line_start + info.cell_range.start);
-        let (visual_line, _) = table_cell_visual_position(
-            &info,
-            cell_offset,
-            inner_width,
-            self.wrap_boundary_affinity_for_offset(offset),
-        )?;
-        let visual_line_count = table_cell_visual_line_count(&info);
-        let target_visual_line = if down {
-            visual_line
-                .checked_add(1)
-                .filter(|line| *line < visual_line_count)
-        } else {
-            visual_line.checked_sub(1)
-        };
-        if let Some(target_visual_line) = target_visual_line {
-            let (target_cell_offset, affinity) =
-                table_cell_offset_for_visual_line(&info, target_visual_line, goal_x, inner_width)?;
-            return Some((
-                line_start + info.cell_range.start + target_cell_offset,
-                affinity,
-            ));
-        }
-
-        let rows = super::input_table::visible_table_line_indices(&self.decorations, table_start)?;
-        let row = rows.iter().position(|line| *line == source_line)?;
-        let target_row = if down {
-            row.checked_add(1).filter(|target| *target < rows.len())
-        } else {
-            row.checked_sub(1)
-        }?;
-        let target_line = rows[target_row];
-        let target_column = self
-            .decorations
-            .get(target_line)
-            .and_then(|decoration| decoration.table_info.as_ref())
-            .map(|table_info| column.min(table_info.cell_ranges.len().saturating_sub(1)))?;
-        let (target_info, target_inner_width) =
-            self.table_cell_display_geometry(window, table_start, target_line, target_column)?;
-        let target_visual_line = if down {
-            0
-        } else {
-            table_cell_visual_line_count(&target_info).saturating_sub(1)
-        };
-        let (target_cell_offset, affinity) = table_cell_offset_for_visual_line(
-            &target_info,
-            target_visual_line,
-            goal_x,
-            target_inner_width,
-        )?;
-        Some((
-            self.buffer.line_start(target_line) + target_info.cell_range.start + target_cell_offset,
-            affinity,
-        ))
-    }
-
-    pub(super) fn front_matter_input_viewport_bounds(&self) -> Bounds<Pixels> {
-        Bounds::new(
-            self.content_origin,
-            size(px(self.last_viewport_width), px(self.last_viewport_height)),
-        )
-    }
-
-    /// Input callbacks can precede prepaint. Shape the small metadata region
-    /// synchronously so hits, caret scrolling, and native IME share current rows.
-    pub(super) fn refresh_front_matter_input_geometry(
-        &mut self,
-        window: &mut Window,
-        bounds: Bounds<Pixels>,
-    ) {
-        let columns = self.measure_front_matter_columns(window);
-        if self.front_matter_columns != columns {
-            self.front_matter_columns = columns;
-            self.front_matter_group_geometry_dirty = true;
-            self.last_stable_input_bounds = None;
-            self.pending_input_bounds = None;
-            if let Some(table) = self
-                .decorations
-                .first()
-                .and_then(|d| d.table_info.as_ref())
-                .filter(|table| table.is_front_matter)
-            {
-                let rows = table.table_start_line..table.table_end_line;
-                for line in rows.clone() {
-                    if let Some(info) = self.line_display_info.get_mut(line) {
-                        *info = None;
-                    }
-                }
-                self.clear_sparse_line_geometry_range(rows);
-                self.invalidate_line_geometry_cache();
-            }
-        }
-        let width = f32::from(bounds.size.width);
-        if width > 0.0
-            && (self.last_viewport_width - width).abs() > 0.5
-            && let Some(table) = self
-                .decorations
-                .first()
-                .and_then(|d| d.table_info.as_ref())
-                .filter(|table| table.is_front_matter)
-        {
-            let rows = table.table_start_line..table.table_end_line;
-            self.last_viewport_width = width;
-            self.front_matter_group_geometry_dirty = true;
-            self.last_stable_input_bounds = None;
-            self.pending_input_bounds = None;
-            for line in rows.clone() {
-                if let Some(info) = self.line_display_info.get_mut(line) {
-                    *info = None;
-                }
-            }
-            self.clear_sparse_line_geometry_range(rows);
-            self.invalidate_line_geometry_cache();
-        }
-        self.sync_front_matter_group_focus_for_width(width);
-        if !self.front_matter_group_geometry_dirty || bounds.size.width <= px(0.0) {
-            return;
-        }
-        let Some(table) = self
-            .decorations
-            .first()
-            .and_then(|d| d.table_info.as_ref())
-            .filter(|table| table.is_front_matter)
-        else {
-            return;
-        };
-        let rows = table.table_start_line..table.table_end_line;
-        let plans = self.front_matter_group_plan_for_width(f32::from(bounds.size.width));
-        let hidden = |line| {
-            self.front_matter_line_is_hidden(line)
-                || (self.front_matter_summary_line() != Some(line)
-                    && plans.iter().any(|plan| plan.hides_line(line)))
-        };
-        if rows.clone().all(|line| {
-            hidden(line)
-                || self
-                    .line_display_info
-                    .get(line)
-                    .and_then(|info| info.as_ref())
-                    .is_some_and(|info| info.visual_line_count > 0)
-        }) {
-            return;
-        }
-        let mut updates = Vec::new();
-        for line in rows.clone() {
-            let info = self.inline_line_display_info_with_group_plan(window, line, bounds, &plans);
-            let padding = self.block_padding_for_line(line);
-            updates.push((
-                line,
-                info.map(|info| LineDisplayInfo {
-                    visual_line_count: info.wrapped_line.wrap_boundaries().len() + 1,
-                    wrap_width_px: info.wrapped_line.wrap_width.map(f32::from),
-                    unwrapped_width_px: f32::from(info.wrapped_line.unwrapped_layout.width),
-                    display_text: info.display_text,
-                    display_to_buffer: info.display_to_buffer,
-                    buffer_to_display: info.buffer_to_display,
-                    base_runs: info.base_runs,
-                    font_size: info.font_size,
-                    line_height: info.line_height,
-                    wrapped_line: info.wrapped_line,
-                    wrap_boundary_upstream_xs: info.wrap_boundary_upstream_xs,
-                    extra_height: padding.0 + padding.1,
-                    indent_px: info.indent_px,
-                    content_x: info.content_x,
-                    horizontal_clip_right_x: None,
-                    selection_padding_left_px: 0.0,
-                }),
-            ));
-        }
-        self.apply_line_display_info_updates(self.buffer.line_count(), updates);
-        self.invalidate_line_geometry_cache();
-        let mut type_areas = Vec::new();
-        let mut fold_areas = Vec::new();
-        let fold_line = super::fold::front_matter_fold_control_line(
-            &self.decorations,
-            &plans,
-            self.collapsed_front_matter_range().is_some(),
-        );
-        let viewport = bounds.intersect(&window.content_mask().bounds);
-        let slot_size = self.scaled(self.styles.self_drawn.format_trigger_size_px);
-        let (column_inset, _) = super::element::front_matter_content_geometry(
-            true,
-            0.0,
-            1.0,
-            crate::ui::self_drawn::FrontMatterControl::column_width(
-                &self.styles.self_drawn,
-                self.scaled(1.0),
-            ),
-        );
-        for line in rows {
-            let Some(info) = self
-                .line_display_info
-                .get(line)
-                .and_then(|info| info.as_ref())
-            else {
-                continue;
-            };
-            let separator = self.decorations[line]
-                .table_info
-                .as_ref()
-                .is_some_and(|table| table.is_separator);
-            let summary = self.front_matter_summary_line() == Some(line);
-            let left = info.content_x
-                - if separator && !summary {
-                    0.0
-                } else {
-                    column_inset
-                };
-            let top =
-                f32::from(bounds.origin.y) + self.text_y_offset_for_line(line) - self.scroll_offset;
-            let property_line = plans
-                .iter()
-                .find(|plan| plan.label_line() == line)
-                .map_or(line, |plan| plan.group.header_line);
-            if !summary
-                && super::front_matter::property_type(
-                    &self.buffer,
-                    &self.decorations,
-                    property_line,
-                )
-                .is_some()
-                && let Some(hit) = super::element::front_matter_type_hit_bounds(
-                    Bounds::new(
-                        point(px(left), px(top + (info.line_height - slot_size) * 0.5)),
-                        size(px(slot_size), px(slot_size)),
-                    ),
-                    viewport,
-                )
-            {
-                type_areas.push((hit, property_line));
-            }
-            if fold_line == Some(line) {
-                let icon_size = self.scaled(self.styles.self_drawn.gutter_fold_icon_size_px);
-                let hit = super::element::front_matter_fold_hit_bounds(
-                    left - icon_size
-                        - self.scaled(self.styles.self_drawn.format_trigger_content_gap_px),
-                    left,
-                    top,
-                    info.total_height(),
-                    viewport,
-                );
-                if hit.size.width > px(0.0) && hit.size.height > px(0.0) {
-                    fold_areas.push((hit, 0, false));
-                }
-            }
-        }
-        self.front_matter_type_areas = type_areas;
-        self.gutter_fold_areas = fold_areas;
-        let mut hits = Vec::new();
-        let mut deletes = Vec::new();
-        let mut scroll_areas = Vec::new();
-        for plan in plans
-            .iter()
-            .filter(|plan| !plan.active && !plan.source_visible)
-        {
-            let line = plan.label_line();
-            let Some(info) = self
-                .line_display_info
-                .get(line)
-                .and_then(|info| info.as_ref())
-            else {
-                continue;
-            };
-            let Some(mut font) = info.base_runs.first().map(|run| run.font.clone()) else {
-                continue;
-            };
-            font.weight = gpui::FontWeight::NORMAL;
-            let mut decoration = self.decorations[line].clone();
-            helpers::apply_front_matter_group_display(
-                &mut decoration,
-                line,
-                Some(plan),
-                self.buffer.line_content(line),
-            );
-            let start = decoration
-                .front_matter
-                .as_ref()
-                .and_then(|fm| info.buffer_to_display.get(fm.value_range.start))
-                .copied()
-                .unwrap_or(0);
-            let width = if self.editor_uses_expanded_layout() {
-                f32::from(bounds.size.width)
-            } else {
-                f32::from(bounds.size.width).min(self.max_editor_width())
-            };
-            let (_, width) = super::element::front_matter_content_geometry(
-                true,
-                0.0,
-                (width - self.padding_left() - self.padding_right()).max(self.scaled(120.0)),
-                crate::ui::self_drawn::FrontMatterControl::column_width(
-                    &self.styles.self_drawn,
-                    self.scaled(1.0),
-                ),
-            );
-            super::element::push_front_matter_group_paint(
-                self,
-                plan,
-                window,
-                bounds,
-                &info.wrapped_line,
-                start,
-                info.content_x,
-                f32::from(bounds.origin.y) + self.text_y_offset_for_line(line) - self.scroll_offset,
-                info.line_height,
-                info.font_size,
-                width,
-                &font,
-                &mut Vec::new(),
-                &mut hits,
-                &mut deletes,
-                &mut scroll_areas,
-                &mut Vec::new(),
-            );
-        }
-        self.front_matter_text_areas = hits;
-        self.front_matter_delete_areas = deletes;
-        self.front_matter_list_scroll_areas = scroll_areas;
-    }
-
     pub(super) fn inline_line_display_info(
         &self,
         window: &mut Window,
         line_idx: usize,
         bounds: Bounds<Pixels>,
     ) -> Option<InlineLineDisplayInfo> {
-        let group_plans = self.front_matter_group_plan_for_width(f32::from(bounds.size.width));
-        self.inline_line_display_info_with_group_plan(window, line_idx, bounds, &group_plans)
-    }
-
-    pub(super) fn inline_line_display_info_with_group_plan(
-        &self,
-        window: &mut Window,
-        line_idx: usize,
-        bounds: Bounds<Pixels>,
-        group_plans: &[helpers::FrontMatterGroupPlan],
-    ) -> Option<InlineLineDisplayInfo> {
         let mut decoration = self.decorations.get(line_idx)?.clone();
-        let group_plan = group_plans
-            .iter()
-            .find(|plan| plan.group.source_lines.contains(&line_idx));
         let front_matter_summary = self.front_matter_fold_summary(line_idx);
-        if self.front_matter_line_is_hidden(line_idx)
-            || (front_matter_summary.is_none()
-                && group_plan.is_some_and(|plan| plan.hides_line(line_idx)))
-        {
+        if self.front_matter_line_is_hidden(line_idx) {
             return None;
         }
         let is_front_matter_line = decoration
@@ -3834,12 +2208,7 @@ impl EditorView {
         let text_width =
             (editor_width - self.padding_left() - self.padding_right()).max(self.scaled(120.0));
         let (front_matter_content_left, wrap_width) = super::element::front_matter_content_geometry(
-            front_matter_summary.is_some()
-                || (is_front_matter_line
-                    && !decoration
-                        .table_info
-                        .as_ref()
-                        .is_some_and(|table| table.is_separator)),
+            front_matter_summary.is_some(),
             editor_left + self.padding_left(),
             text_width,
             crate::ui::self_drawn::FrontMatterControl::column_width(
@@ -3904,7 +2273,7 @@ impl EditorView {
                 underline: None,
                 strikethrough: None,
             };
-            if let Ok(test_lines) = window.text_system().shape_text(
+            if let Ok(test_lines) = window.text_system().shape_wrapped(
                 "x".into(),
                 px(self.base_font_size()),
                 &[test_run],
@@ -3928,7 +2297,7 @@ impl EditorView {
                 underline: None,
                 strikethrough: None,
             };
-            if let Ok(test_lines) = window.text_system().shape_text(
+            if let Ok(test_lines) = window.text_system().shape_wrapped(
                 " ".into(),
                 px(self.base_font_size()),
                 &[test_run],
@@ -4152,9 +2521,6 @@ impl EditorView {
         }
 
         self.append_source_reveal_range(line_idx, &mut active_ranges);
-        if group_plan.is_some_and(|plan| plan.active) {
-            active_ranges.push(0..line_content.len());
-        }
         if self.markdown_syntax_expansion_allowed() {
             helpers::preserve_heading_syntax_focus(
                 &decoration,
@@ -4164,12 +2530,6 @@ impl EditorView {
             );
         }
         helpers::expand_source_syntax(self.source_mode, line_content.len(), &mut active_ranges);
-        helpers::apply_front_matter_group_display(
-            &mut decoration,
-            line_idx,
-            group_plan,
-            line_content,
-        );
 
         let front_matter_row_active = is_front_matter_line
             && helpers::front_matter_row_is_active(&active_ranges, line_content.len());
@@ -4195,11 +2555,7 @@ impl EditorView {
             placeholder_unit_width,
         );
         let line_height = base_line_height;
-        super::front_matter::apply_date_time_format(
-            &mut decoration,
-            self.app_settings.date_time_format(),
-        );
-        let (mut display_text, mut display_to_buffer, buffer_to_display, prefix_collapsed) =
+        let (mut display_text, display_to_buffer, buffer_to_display, prefix_collapsed) =
             if let Some(summary) = front_matter_summary.as_deref() {
                 helpers::build_front_matter_fold_display(line_content, summary)
             } else {
@@ -4293,7 +2649,7 @@ impl EditorView {
             let prefix_runs = helpers::extract_runs_for_range(&runs, 0, prefix_bytes);
             window
                 .text_system()
-                .shape_text(
+                .shape_wrapped(
                     prefix_text.to_string().into(),
                     px(font_size),
                     &prefix_runs,
@@ -4342,7 +2698,7 @@ impl EditorView {
             None
         };
 
-        let Ok(mut wrapped_lines) = window.text_system().shape_text(
+        let Ok(mut wrapped_lines) = window.text_system().shape_wrapped(
             display_shared,
             px(font_size),
             &runs,
@@ -4378,45 +2734,14 @@ impl EditorView {
             line_height,
             0,
         );
-        let metadata_indent = if is_front_matter_line {
-            self.front_matter_columns
-                .or_else(|| self.measure_front_matter_columns(window))
-                .and_then(|columns| {
-                    super::front_matter_layout::align_and_wrap(
-                        &mut wrapped_line,
-                        &decoration,
-                        &buffer_to_display,
-                        helpers::front_matter_row_is_active(&active_ranges, line_content.len()),
-                        columns,
-                        wrap_width_param.map(|_| base_wrap_width),
-                        font_size * self.styles.checkbox.checkbox_size_factor,
-                    )
-                })
-        } else {
-            None
-        };
-        if metadata_indent.is_some() {
-            super::front_matter_layout::align_stacked_padding_hits(
-                &wrapped_line,
-                &decoration,
-                &buffer_to_display,
-                &mut display_to_buffer,
-            );
-        }
+        let metadata_indent: Option<f32> = None;
         let indent_px = if let Some(indent) = metadata_indent {
             indent
         } else if prefix_bytes > 0 && prefix_bytes <= display_text.len() {
-            if is_front_matter_line {
-                super::front_matter::wrap_indent(
-                    f32::from(wrapped_line.unwrapped_layout.x_for_index(prefix_bytes)),
-                    wrap_width_param.map(|_| base_wrap_width),
-                )
-            } else {
-                wrapped_line
-                    .position_for_index(prefix_bytes, px(line_height))
-                    .map(|position| f32::from(position.x))
-                    .unwrap_or(0.0)
-            }
+            wrapped_line
+                .position_for_index(prefix_bytes, px(line_height))
+                .map(|position| f32::from(position.x))
+                .unwrap_or(0.0)
         } else {
             0.0
         };
@@ -4445,24 +2770,18 @@ impl EditorView {
             } else {
                 base_content_x
             };
-        let wrap_boundary_upstream_xs = if metadata_indent.is_some() {
-            super::front_matter_layout::wrap_boundary_upstream_xs(&wrapped_line)
-        } else {
-            compute_inline_wrap_boundary_upstream_xs(
-                window,
-                &wrapped_line,
-                &display_text,
-                &runs,
-                font_size,
-                line_height,
-                letter_spacing,
-            )
-        };
+        let wrap_boundary_upstream_xs = compute_inline_wrap_boundary_upstream_xs(
+            window,
+            &wrapped_line,
+            &display_text,
+            &runs,
+            font_size,
+            line_height,
+            letter_spacing,
+        );
 
         Some(InlineLineDisplayInfo {
             display_text,
-            display_to_buffer,
-            base_runs: runs,
             buffer_to_display,
             font_size,
             line_height,
@@ -4473,136 +2792,13 @@ impl EditorView {
         })
     }
 
-    fn table_cell_offset_for_position(
-        &mut self,
-        window: &mut Window,
-        table_start: usize,
-        visual_row: usize,
-        col: usize,
-        bounds: &Bounds<Pixels>,
-        position: Point<Pixels>,
-    ) -> Option<usize> {
-        let target = self.table_cell_hit_for_position(
-            window,
-            table_start,
-            visual_row,
-            col,
-            bounds,
-            position,
-        )?;
-        Some(self.apply_table_cursor_target(target))
-    }
-
-    pub(super) fn table_cell_hit_for_position(
-        &self,
-        window: &mut Window,
-        table_start: usize,
-        visual_row: usize,
-        col: usize,
-        bounds: &Bounds<Pixels>,
-        position: Point<Pixels>,
-    ) -> Option<(usize, Option<WrapBoundaryAffinityKind>)> {
-        let source_line = self.table_source_line_for_visual_row(table_start, visual_row)?;
-        let line_start = self.buffer.line_start(source_line);
-        let padding_x = self.scaled(self.styles.table.table_cell_padding_px);
-        let padding_y = self.scaled(self.styles.table.table_cell_padding_px) * 0.6;
-        let inner_width = (f32::from(bounds.size.width) - padding_x * 2.0).max(1.0);
-        let info = self.table_cell_display_info(window, source_line, col, inner_width)?;
-        let line_height = info.line_height;
-        let local_y = (f32::from(position.y) - f32::from(bounds.origin.y) - padding_y).max(0.0);
-        let (selected_line, hit_y) = table_cell_wrapped_line_for_y(&info, local_y)?;
-        let wrapped = info.wrapped_lines.get(selected_line)?;
-        let hard_range = info.hard_line_ranges.get(selected_line)?;
-        let content_offset = helpers::table_cell_content_offset(
-            info.alignment,
-            inner_width,
-            f32::from(wrapped.unwrapped_layout.width),
-        );
-        let local_x =
-            (f32::from(position.x) - f32::from(bounds.origin.x) - padding_x - content_offset)
-                .max(0.0);
-        let hit_x = info
-            .hanging_wraps
-            .get(selected_line)
-            .copied()
-            .unwrap_or_default()
-            .hit_x(wrapped, local_x, px(hit_y), line_height);
-        let local_display_index =
-            match wrapped.closest_index_for_position(point(hit_x, px(hit_y)), px(line_height)) {
-                Ok(index) | Err(index) => index,
-            };
-        let mut display_index = (hard_range.start + local_display_index.min(hard_range.len()))
-            .min(info.display_text.len());
-        while display_index > 0 && !info.display_text.is_char_boundary(display_index) {
-            display_index -= 1;
-        }
-        let soft_row = wrapped.row_for_y(px(hit_y), px(line_height));
-        let source = self
-            .decorations
-            .get(source_line)
-            .and_then(|decoration| decoration.table_info.as_ref())
-            .filter(|table| !table.is_front_matter)
-            .and_then(|_| {
-                self.buffer
-                    .line_content(source_line)
-                    .get(info.cell_range.clone())
-            });
-        let buffer_col = if let Some(source) = source {
-            table_cell_buffer_column_for_hit(
-                &info,
-                source,
-                hard_range.start,
-                soft_row,
-                local_x,
-                display_index,
-            )
-        } else {
-            info.display_to_buffer
-                .get(display_index)
-                .copied()
-                .unwrap_or(info.display_source_end)
-        };
-        Some((
-            line_start + info.cell_range.start + buffer_col,
-            Self::wrap_boundary_affinity_for_row(
-                wrapped,
-                info.display_text.get(hard_range.clone())?,
-                display_index - hard_range.start,
-                soft_row,
-            ),
-        ))
-    }
-
     pub(crate) fn on_scroll(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let delta = event.delta.pixel_delta(px(40.0));
-        if !event.modifiers.platform
-            && !event.modifiers.control
-            && (delta.x != px(0.0) || event.modifiers.shift)
-            && let Some((_, header, max_offset)) = self
-                .front_matter_list_scroll_areas
-                .iter()
-                .find(|(bounds, _, _)| bounds.contains(&event.position))
-                .copied()
-        {
-            let dx = if delta.x != px(0.0) {
-                f32::from(delta.x)
-            } else {
-                f32::from(delta.y)
-            };
-            let offset = self
-                .front_matter_list_scroll_offsets
-                .entry(header)
-                .or_default();
-            *offset = (*offset - dx).clamp(0.0, max_offset);
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         if delta.x != px(0.0) || delta.y != px(0.0) {
             self.hide_line_format_toolbar_for_scroll(cx);
         }
@@ -4778,7 +2974,6 @@ impl EditorView {
         self.clear_extra_cursors();
         self.clear_marked_ranges();
         self.reset_cursor_visual_targeting();
-        self.selected_handle = None;
         self.is_selecting = false;
         self.selection_drag_position = None;
         self.reparse();
@@ -4793,16 +2988,9 @@ impl EditorView {
     pub(super) fn link_offset_at_position(
         &self,
         position: Point<Pixels>,
-        window: &mut Window,
+        _window: &mut Window,
     ) -> usize {
-        self.table_click_areas
-            .iter()
-            .find(|(bounds, _, _, _)| bounds.contains(&position))
-            .and_then(|(bounds, table, row, col)| {
-                self.table_cell_hit_for_position(window, *table, *row, *col, bounds, position)
-                    .map(|(offset, _)| offset)
-            })
-            .unwrap_or_else(|| self.offset_for_position(position))
+        self.offset_for_position(position)
     }
 
     fn link_at_position(&self, position: Point<Pixels>, window: &mut Window) -> bool {
@@ -4821,14 +3009,6 @@ impl EditorView {
     }
 
     pub(crate) fn offset_for_position(&self, position: Point<Pixels>) -> usize {
-        if !self.layout_dirty
-            && let Some(hit) = self
-                .front_matter_text_areas
-                .iter()
-                .find(|hit| hit.bounds.contains(&position))
-        {
-            return hit.offset_for_position(position).min(self.buffer.len());
-        }
         let pos_y: f32 = position.y.into();
         let pos_x: f32 = position.x.into();
         let origin_y: f32 = self.content_origin.y.into();
@@ -4845,12 +3025,8 @@ impl EditorView {
                 .unwrap_or(0);
             return self.buffer.line_end(last_line).min(self.buffer.len());
         }
-        let visible_line_geometry = if self.front_matter_group_geometry_dirty {
-            None
-        } else {
-            visible_line_hit(&self.visible_line_geometry, pos_y)
-                .filter(|(line, _)| !self.front_matter_presentation_line_is_hidden(*line))
-        };
+        let visible_line_geometry = visible_line_hit(&self.visible_line_geometry, pos_y)
+            .filter(|(line, _)| !self.front_matter_presentation_line_is_hidden(*line));
         let line = visible_line_geometry
             .map(|(line, _)| line)
             .unwrap_or_else(|| self.line_at_y(y));
@@ -5005,333 +3181,6 @@ impl EditorView {
     }
 }
 
-#[cfg(test)]
-mod table_cell_pointer_tests {
-    use super::{
-        TableCellDisplayInfo, helpers, table_cell_buffer_column_for_hit,
-        table_cell_footnote_label_for_click,
-    };
-    use crate::markdown::{self, LineDecoration, TableAlign};
-    use std::ops::Range;
-
-    #[test]
-    fn context_menu_preserves_forward_and_reversed_cell_text_selections() {
-        let buffer =
-            crate::buffer::Buffer::from_text("| A | B |\n| --- | --- |\n| selected text | other |");
-        let start = buffer.text().find("selected").unwrap();
-        let end = start + "selected text".len();
-        for reversed in [false, true] {
-            let original = crate::cursor::Cursor {
-                anchor: if reversed { end } else { start },
-                offset: if reversed { start } else { end },
-            };
-            for hit in [start, start + 3, end] {
-                let mut cursor = original;
-                super::preserve_context_menu_selection(&mut cursor, hit, &buffer);
-                assert_eq!(cursor, original);
-            }
-            let mut cursor = original;
-            let other = buffer.text().find("other").unwrap();
-            super::preserve_context_menu_selection(&mut cursor, other, &buffer);
-            assert_eq!(cursor.offset, other);
-            assert_eq!(cursor.anchor, other);
-        }
-    }
-
-    fn display_info(source: &str, active_ranges: &[Range<usize>]) -> TableCellDisplayInfo {
-        let decoration =
-            helpers::table_cell_decoration(&LineDecoration::default(), source, &(0..source.len()));
-        let (raw, d2b, b2d, _) = helpers::build_display_text(
-            source,
-            &decoration,
-            active_ranges,
-            false,
-            None,
-            0,
-            3,
-            3,
-            2,
-            0,
-            1.0,
-            1.0,
-            1.0,
-        );
-        let range =
-            helpers::table_cell_display_range(&raw, source, &decoration, &b2d, active_ranges);
-        let display_text = raw[range.clone()].to_string();
-        TableCellDisplayInfo {
-            wrapped_lines: Vec::new(),
-            hanging_wraps: Vec::new(),
-            hard_line_ranges: helpers::hard_line_byte_ranges(&display_text),
-            alignment: TableAlign::Left,
-            display_to_buffer: d2b[range.clone()].to_vec(),
-            buffer_to_display: b2d
-                .iter()
-                .map(|index| index.saturating_sub(range.start).min(range.len()))
-                .collect(),
-            cell_range: 0..source.len(),
-            display_source_end: helpers::table_cell_visible_source_range(
-                source,
-                &decoration,
-                active_ranges,
-            )
-            .end,
-            display_text,
-            line_height: 24.0,
-        }
-    }
-
-    #[test]
-    fn typed_edge_spaces_are_displayed_before_another_character_is_entered() {
-        for initial in ["", "中🙂", "**é🙂**", "- [ ] "] {
-            for at_start in [false, true] {
-                let mut row = format!("| {initial}          |");
-                let mut caret = 2 + if at_start { 0 } else { initial.len() };
-                for inserted in [" ", " ", "\t"] {
-                    row.insert_str(caret, inserted);
-                    caret += inserted.len();
-                    let text = format!("| Header |\n| --- |\n{row}");
-                    let decorations = markdown::parse_decorations(&text);
-                    let table = decorations[2].table_info.as_ref().unwrap();
-                    let (content, range) =
-                        crate::editor::table_cell_render::content_with_range(table, &row, 0);
-                    assert!(range.contains(&(caret - 1)));
-                    let local = caret - range.start;
-                    let focus = helpers::TableCellSyntaxFocus {
-                        selections: vec![caret..caret],
-                        ..Default::default()
-                    };
-                    let decoration =
-                        helpers::table_cell_decoration(&decorations[2], &content, &range);
-                    let active = helpers::table_cell_active_ranges(0, &range, &focus, &decoration);
-                    let info = display_info(&content, &active);
-                    let display_caret = info.buffer_to_display[local];
-                    assert!(
-                        display_caret >= inserted.len(),
-                        "{row:?}, content={content:?}, active={active:?}, display={:?}, local={local}",
-                        info.display_text
-                    );
-                    assert_eq!(
-                        &info.display_text[display_caret - inserted.len()..display_caret],
-                        inserted,
-                        "{row:?} at {caret}",
-                    );
-                    assert_eq!(
-                        info.display_to_buffer[display_caret - inserted.len()],
-                        local - inserted.len(),
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn active_cell_reveals_only_padding_up_to_its_caret_or_selection() {
-        let source = "value     ";
-        for (active, expected) in [
-            (vec![], "value"),
-            (vec![7..7], "value  "),
-            (vec![5..8], "value   "),
-        ] {
-            let info = display_info(source, &active);
-            assert_eq!(info.display_text, expected);
-            assert_eq!(info.display_source_end, expected.len());
-        }
-        let source = "     ";
-        assert_eq!(display_info(source, &[2..2]).display_text, "  ");
-        assert_eq!(display_info(source, &[]).display_text, "");
-    }
-
-    #[test]
-    fn repeated_cell_end_hits_insert_before_source_alignment_padding() {
-        for (source, initial) in [
-            ("|                 |", ""),
-            ("| \t |", ""),
-            ("| 中🙂          |", "中🙂"),
-            ("| **é🙂**          |", "**é🙂**"),
-            ("| - [ ]            |", "- [ ] "),
-            ("| value          ", "value"),
-        ] {
-            let mut row = source.to_string();
-            let mut expected = initial.to_string();
-            for inserted in ["x", " y", "中🙂"] {
-                let text = format!("| Header |\n| --- |\n{row}");
-                let decorations = markdown::parse_decorations(&text);
-                let table = decorations[2].table_info.as_ref().unwrap();
-                let (content, range) =
-                    crate::editor::table_cell_render::content_with_range(table, &row, 0);
-                let info = display_info(&content, &[]);
-                let column = table_cell_buffer_column_for_hit(
-                    &info,
-                    &content,
-                    0,
-                    0,
-                    100.0,
-                    info.display_text.len(),
-                );
-                row.insert_str(range.start + column, inserted);
-                expected.push_str(inserted);
-                assert!(
-                    row.starts_with(&format!("| {expected}")),
-                    "{source:?}: {row:?}, expected {expected:?}",
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn blank_cell_hits_on_either_edge_keep_padding_after_the_caret() {
-        let source = "\t    ";
-        let info = display_info(source, &[]);
-        assert!(info.display_text.is_empty());
-        for x in [-1.0, 0.0, 100.0] {
-            assert_eq!(
-                table_cell_buffer_column_for_hit(&info, source, 0, 0, x, 0),
-                0,
-            );
-        }
-    }
-
-    #[test]
-    fn left_padding_maps_before_collapsed_opening_markers_not_first_visible_glyph() {
-        for source in ["**é🙂**", "`é🙂`", "~~é🙂~~", "[é🙂](https://example.com)"] {
-            let info = display_info(source, &[]);
-            let first_visible = info.display_to_buffer[0];
-            assert!(first_visible > 0, "{source:?}");
-            assert_eq!(
-                table_cell_buffer_column_for_hit(&info, source, 0, 0, 0.0, 0),
-                0,
-                "{source:?}",
-            );
-            assert_eq!(
-                table_cell_buffer_column_for_hit(&info, source, 0, 0, 0.1, 0),
-                first_visible,
-                "{source:?}",
-            );
-        }
-    }
-
-    #[test]
-    fn left_padding_skips_only_real_leading_source_whitespace() {
-        let source = "  **é🙂**  ";
-        let info = display_info(source, &[]);
-        assert_eq!(
-            table_cell_buffer_column_for_hit(&info, source, 0, 0, 0.0, 0),
-            2,
-        );
-        assert_eq!(
-            table_cell_buffer_column_for_hit(&info, source, 0, 0, 1.0, 0),
-            4,
-        );
-    }
-
-    #[test]
-    fn soft_wrap_left_edge_keeps_its_own_source_position() {
-        let source = "**alpha beta**";
-        let info = display_info(source, &[]);
-        assert_eq!(info.display_text, "alpha beta");
-        assert_eq!(
-            table_cell_buffer_column_for_hit(&info, source, 0, 1, 0.0, 6),
-            source.find("beta").unwrap(),
-        );
-    }
-
-    #[test]
-    fn later_hard_line_left_padding_maps_after_accepted_break_before_opening_marker() {
-        for (source, marker) in [
-            ("first<br>**é🙂**", "**"),
-            ("first<BR/>[é🙂](https://example.com)", "["),
-            ("first<Br   />`é🙂`", "`"),
-        ] {
-            let info = display_info(source, &[]);
-            let start = info.hard_line_ranges[1].start;
-            assert_eq!(
-                table_cell_buffer_column_for_hit(&info, source, start, 0, 0.0, start),
-                source.find(marker).unwrap(),
-                "{source:?}",
-            );
-            assert_eq!(
-                table_cell_buffer_column_for_hit(&info, source, start, 0, 0.1, start),
-                info.display_to_buffer[start],
-                "{source:?}",
-            );
-        }
-    }
-
-    #[test]
-    fn expanded_source_keeps_literal_marker_hit_positions() {
-        let source = "**é🙂**";
-        let info = display_info(source, &[0..source.len()]);
-        assert_eq!(info.display_text, source);
-        for (index, _) in source.char_indices() {
-            assert_eq!(
-                table_cell_buffer_column_for_hit(&info, source, 0, 0, 1.0, index),
-                index,
-            );
-        }
-        assert_eq!(
-            table_cell_buffer_column_for_hit(&info, source, 0, 0, 0.0, 0),
-            0,
-        );
-    }
-
-    #[test]
-    fn footnote_click_target_matches_ordinary_inclusive_source_range_in_cells() {
-        let source = "See [^note].\n\n| Other | Reference |\n| --- | --- |\n| 隣🙂 | See [^note]. |\n\n[^note]: Footnote";
-        let decorations = markdown::parse_decorations(source);
-        for line in [0, 4] {
-            let decoration = &decorations[line];
-            let reference = &decoration.footnote_references[0];
-            for column in reference.full_range.start..=reference.full_range.end {
-                assert_eq!(
-                    table_cell_footnote_label_for_click(decoration, column),
-                    Some("note"),
-                );
-            }
-            for column in [reference.full_range.start - 1, reference.full_range.end + 1] {
-                assert_eq!(
-                    table_cell_footnote_label_for_click(decoration, column),
-                    None
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn mapped_collapsed_footnote_click_resolves_label_without_stealing_link_targets() {
-        let source = "| Reference |\n| --- |\n| [^note] [web](https://example.com) [[page.md]] |\n\n[^note]: Footnote";
-        let decorations = markdown::parse_decorations(source);
-        let row = &decorations[2];
-        let table = row.table_info.as_ref().unwrap();
-        let content = &table.cells[0];
-        let info = display_info(content, &[]);
-        for display_index in 0..info.display_text.len() {
-            let column = table.cell_ranges[0].start + info.display_to_buffer[display_index];
-            if row.footnote_references[0].full_range.contains(&column) {
-                assert_eq!(
-                    table_cell_footnote_label_for_click(row, column),
-                    Some("note")
-                );
-            }
-        }
-        for target in ["https://example.com", "page.md"] {
-            let column = source.lines().nth(2).unwrap().find(target).unwrap();
-            assert_eq!(table_cell_footnote_label_for_click(row, column), None);
-            assert_eq!(markdown::link_target_at_column(row, column), Some(target));
-        }
-    }
-
-    #[test]
-    fn inline_code_footnote_text_is_not_a_navigation_target() {
-        let source = "| Reference |\n| --- |\n| `[^note]` |\n\n[^note]: Footnote";
-        let decorations = markdown::parse_decorations(source);
-        let row = &decorations[2];
-        for column in 0..source.lines().nth(2).unwrap().len() {
-            assert_eq!(table_cell_footnote_label_for_click(row, column), None);
-        }
-    }
-}
-
 fn preserve_context_menu_selection(
     cursor: &mut crate::cursor::Cursor,
     offset: usize,
@@ -5346,12 +3195,7 @@ fn preserve_context_menu_selection(
 #[cfg(test)]
 mod tests {
     use super::super::input_wrap::test_wrapped_line;
-    use super::{
-        EditorView, TableCellDisplayInfo, WrapBoundaryAffinityKind, display_index_to_buffer_col,
-        local_text_y_for_hit, nearest_table_cell_in_row, table_cell_offset_for_visual_line,
-        table_cell_position, table_cell_visual_position, table_cell_wrapped_line_for_y,
-        visible_line_hit,
-    };
+    use super::{EditorView, display_index_to_buffer_col, local_text_y_for_hit, visible_line_hit};
 
     #[test]
     fn double_click_word_selection_handles_unicode_words() {
@@ -5365,44 +3209,10 @@ mod tests {
         assert_eq!(EditorView::word_selection_range("¿español?!", 3), 2..10);
     }
 
-    #[test]
-    fn front_matter_scrolled_hits_use_unclipped_origin_and_exact_scalar_byte_map() {
-        use super::super::helpers::front_matter_item_source_map;
-        use super::FrontMatterTextHit;
-        use gpui::{Bounds, WrappedLineLayout, size};
-        use std::sync::Arc;
-
-        let mut shaped = test_wrapped_line(&[24.0]);
-        let layout: &mut Arc<WrappedLineLayout> = &mut *shaped;
-        Arc::make_mut(layout).wrap_boundaries.clear();
-        Arc::make_mut(layout).wrap_width = None;
-        let token = "\"a\\u0062cdef\"";
-        let hit = FrontMatterTextHit {
-            bounds: Bounds::new(point(px(100.0), px(50.0)), size(px(30.0), px(24.0))),
-            origin: point(px(70.0), px(50.0)),
-            shaped,
-            line_height: 24.0,
-            source_map: front_matter_item_source_map(token, "abcdef", 200),
-        };
-        assert_eq!(
-            hit.offset_for_position(point(px(100.0), px(60.0))),
-            200 + token.find('d').unwrap()
-        );
-        assert_eq!(
-            hit.offset_for_position(point(px(110.0), px(60.0))),
-            200 + token.find('e').unwrap()
-        );
-        assert_eq!(
-            hit.offset_for_position(point(px(130.0), px(60.0))),
-            200 + token.len()
-        );
-        assert!(!hit.bounds.contains(&point(px(99.0), px(60.0))));
-        assert!(!hit.bounds.contains(&point(px(110.0), px(80.0))));
-    }
-
     #[cfg(all(test, feature = "gpui-test-support"))]
     mod preview_double_click_tests {
         use super::*;
+        use crate::editor::types::WrapBoundaryAffinityKind;
         use crate::editor::{Buffer, Cursor, FileKind, FormatMenuAction, helpers, line_diff};
         use crate::{
             AddCursorBelow, Copy, Cut, Delete, MoveToDocumentStart, SelectAll,
@@ -5410,8 +3220,8 @@ mod tests {
             Undo,
         };
         use gpui::{
-            AppContext as _, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-            Render, Subscription, Window, div, prelude::*, size,
+            AppContext as _, Bounds, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
+            MouseUpEvent, Render, Subscription, Window, div, prelude::*, size,
         };
         use std::{path::PathBuf, sync::Arc};
 
@@ -5515,58 +3325,6 @@ mod tests {
         }
 
         #[gpui::test]
-        fn keyboard_shift_arrows_can_leave_table_edges_without_losing_the_anchor(
-            cx: &mut gpui::TestAppContext,
-        ) {
-            let source = "before\n\n| A | B |\n| --- | --- |\n| one | two |\n\nafter";
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(source), false))
-            });
-            let (_, cx) = cx.add_window_view(|_, cx| PaintedEditor {
-                editor: editor.clone(),
-                caret: Default::default(),
-                _observer: cx.observe(&editor, |_, _, cx| cx.notify()),
-            });
-            cx.run_until_parked();
-            for (forward, horizontal) in
-                [(false, false), (true, false), (false, true), (true, true)]
-            {
-                cx.update(|window, cx| {
-                    editor.update(cx, |editor, cx| {
-                        let line = if forward { 4 } else { 2 };
-                        let table = editor.decorations[line].table_info.as_ref().unwrap();
-                        let ranges = crate::editor::input_table::rendered_cell_ranges(
-                            table,
-                            editor.buffer.line_content(line),
-                        );
-                        let range = if forward {
-                            ranges.last().unwrap()
-                        } else {
-                            &ranges[0]
-                        };
-                        let offset = editor.buffer.line_start(line)
-                            + if forward { range.end } else { range.start };
-                        editor.cursor = Cursor { anchor: 0, offset };
-                        editor.reset_cursor_visual_targeting();
-                        let expected = editor.table_selection_exit_offset(forward).unwrap();
-                        match (forward, horizontal) {
-                            (false, false) => editor.on_select_up(&crate::SelectUp, window, cx),
-                            (true, false) => editor.on_select_down(&SelectDown, window, cx),
-                            (false, true) => editor.on_select_left(&crate::SelectLeft, window, cx),
-                            (true, true) => editor.on_select_right(&SelectRight, window, cx),
-                        }
-                        assert_eq!(
-                            editor.cursor.offset, expected,
-                            "forward={forward} horizontal={horizontal}"
-                        );
-                        assert_eq!(editor.cursor.anchor, 0);
-                    })
-                });
-                cx.run_until_parked();
-            }
-        }
-
-        #[gpui::test]
         fn keyboard_vertical_navigation_exits_metadata_and_folded_blocks(
             cx: &mut gpui::TestAppContext,
         ) {
@@ -5622,6 +3380,10 @@ mod tests {
         fn keyboard_vertical_navigation_traverses_markdown_and_wrapped_rows(
             cx: &mut gpui::TestAppContext,
         ) {
+            // Editor creation schedules history-journal writes on real fs
+            // threads whose completions wake this scheduler off-thread;
+            // upstream treats that as non-determinism unless parking is allowed.
+            cx.executor().allow_parking();
             let source = format!(
                 "# Heading\n\n{}\n\n- item {}\n  - nested {}\n- [ ] task {}\n\n> quote {}\n\n```rust\n{}\n```\n\n---\n\n| A | B |\n| --- | --- |\n| one | two |\n\n$$\nx^2\n$$\n\n[link](https://moeka.app)\n\n![image](missing.png)\n\nlast",
                 "paragraph **bold** *emphasis* `code` 中文 $x^2$ ~~gone~~ [link](https://moeka.app) ".repeat(24),
@@ -5708,6 +3470,15 @@ mod tests {
                         }
                     }
                 }
+            }
+            // Drain background fs work so no completion wakes this test's
+            // scheduler after it has finished (upstream test scheduler
+            // treats that as non-determinism).
+            for _ in 0..20 {
+                crate::platform::fs_task::wait_for_idle();
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                cx.run_until_parked();
             }
         }
 
@@ -6825,10 +4596,7 @@ mod tests {
         fn checkbox_clicks_do_not_reveal_an_unchanged_offscreen_cursor(
             cx: &mut gpui::TestAppContext,
         ) {
-            for block in [
-                "- [ ] task",
-                "| Task | Value |\n| --- | --- |\n| - [ ] task | value |",
-            ] {
+            for block in ["- [ ] task"] {
                 for cursor_at_end in [false, true] {
                     let source = format!(
                         "{}{block}\n\n{}",
@@ -6996,7 +4764,7 @@ mod tests {
             });
             cx.run_until_parked();
             cx.update(|_, cx| {
-                editor.update(cx, |editor, cx| {
+                editor.update(cx, |editor, _cx| {
                     assert!(
                         (editor.scroll_offset - before).abs() < 0.5,
                         "CMD+D moved {} -> {}",
@@ -7004,31 +4772,8 @@ mod tests {
                         editor.scroll_offset
                     );
                     assert_eq!(editor.extra_cursors.len(), 1);
-                    let table = editor
-                        .decorations
-                        .iter()
-                        .position(|row| row.table_info.is_some())
-                        .unwrap();
-                    editor.table_delete_rows(table, &[2], cx);
                 });
             });
-            cx.run_until_parked();
-            cx.update(|_, cx| {
-                editor.update(cx, |editor, cx| {
-                    assert!(
-                        (editor.scroll_offset - before).abs() < 0.5,
-                        "first row deletion moved viewport"
-                    );
-                    let table = editor
-                        .decorations
-                        .iter()
-                        .position(|row| row.table_info.is_some())
-                        .unwrap();
-                    editor.table_delete_columns(table, &[1], cx);
-                });
-            });
-            cx.run_until_parked();
-            assert!(cx.update(|_, cx| (editor.read(cx).scroll_offset - before).abs() < 0.5));
         }
 
         #[gpui::test]
@@ -7372,220 +5117,6 @@ mod tests {
     }
 
     #[test]
-    fn front_matter_key_and_continuation_rows_share_the_input_inset() {
-        use super::super::{element::front_matter_content_geometry, front_matter};
-        use crate::buffer::Buffer;
-
-        let source = "---\nobject:\n  title: '你好🌸'\nitems:\n  - first\n  - second\nbody: |\n  key: literal\n  another line\n---\nordinary: mapping";
-        let buffer = Buffer::from_text(source);
-        let decorations = crate::markdown::parse_decorations(source);
-        let mut keyed_rows = Vec::new();
-        for (line, decoration) in decorations.iter().enumerate() {
-            let has_type_column = decoration
-                .table_info
-                .as_ref()
-                .is_some_and(|table| table.is_front_matter && !table.is_separator);
-            let geometry = front_matter_content_geometry(has_type_column, 100.0, 300.0, 24.0);
-            assert_eq!(
-                geometry,
-                if (1..9).contains(&line) {
-                    (124.0, 276.0)
-                } else {
-                    (100.0, 300.0)
-                }
-            );
-            if front_matter::property_type(&buffer, &decorations, line).is_some() {
-                keyed_rows.push(line);
-            }
-        }
-        assert_eq!(keyed_rows, vec![1, 2, 3, 6]);
-        assert_eq!(buffer.text(), source);
-    }
-
-    #[test]
-    fn front_matter_column_keeps_active_utf8_and_ime_offsets_source_relative() {
-        use super::super::{element::front_matter_content_geometry, helpers};
-
-        let source = "  title: '你好🌸'";
-        let document = format!("---\nobject:\n{source}\n---");
-        let decorations = crate::markdown::parse_decorations(&document);
-        let decoration = &decorations[2];
-        let marked_start = source.find('你').unwrap();
-        let active_ranges = [marked_start..marked_start + "你好🌸".len()];
-        let (display, display_to_buffer, buffer_to_display, _) = helpers::build_display_text(
-            source,
-            decoration,
-            &active_ranges,
-            true,
-            None,
-            0,
-            3,
-            3,
-            2,
-            0,
-            0.7,
-            0.7,
-            0.7,
-        );
-        assert!(display.starts_with("  title:"));
-        let (content_x, wrap_width) = front_matter_content_geometry(true, 100.0, 300.0, 24.0);
-        assert_eq!((content_x, wrap_width), (124.0, 276.0));
-        for col in marked_start..=source.len() {
-            if !source.is_char_boundary(col) {
-                continue;
-            }
-            let display_col = buffer_to_display[col];
-            assert!(display.is_char_boundary(display_col));
-            assert_eq!(
-                display_index_to_buffer_col(&display, &display_to_buffer, display_col),
-                col,
-            );
-        }
-        assert_eq!(
-            &display[buffer_to_display[marked_start]..],
-            &source[marked_start..]
-        );
-    }
-
-    fn test_table_cell() -> TableCellDisplayInfo {
-        let display_text = "abcdef\nabcdef".to_string();
-        TableCellDisplayInfo {
-            wrapped_lines: vec![
-                test_wrapped_line(&[24.0, 60.0, 24.0]),
-                test_wrapped_line(&[24.0, 24.0, 80.0]),
-            ],
-            hard_line_ranges: vec![0..6, 7..13],
-            hanging_wraps: Vec::new(),
-            alignment: crate::markdown::TableAlign::Left,
-            display_to_buffer: (0..display_text.len()).collect(),
-            buffer_to_display: (0..display_text.len()).collect(),
-            cell_range: 0..display_text.len(),
-            display_source_end: display_text.len(),
-            display_text,
-            line_height: 24.0,
-        }
-    }
-
-    #[test]
-    fn table_hit_accumulates_actual_hard_line_heights_and_clamps_sibling_space() {
-        let info = test_table_cell();
-        assert_eq!(info.hard_line_top(0), 0.0);
-        assert_eq!(info.hard_line_top(1), 108.0);
-        assert_eq!(info.hard_line_top(2), 236.0);
-        assert_eq!(table_cell_wrapped_line_for_y(&info, 70.0), Some((0, 70.0)));
-        assert_eq!(table_cell_wrapped_line_for_y(&info, 108.0), Some((1, 0.0)));
-        assert_eq!(table_cell_wrapped_line_for_y(&info, 130.0), Some((1, 22.0)));
-        assert_eq!(table_cell_wrapped_line_for_y(&info, 400.0), Some((1, 88.0)));
-    }
-
-    #[test]
-    fn table_vertical_navigation_targets_actual_soft_row_centers() {
-        let info = test_table_cell();
-        assert_eq!(
-            table_cell_visual_position(&info, 5, 100.0, None),
-            Some((2, 10.0))
-        );
-        assert_eq!(
-            table_cell_visual_position(&info, 12, 100.0, None),
-            Some((5, 10.0))
-        );
-        for (visual_row, offset) in [(0, 1), (1, 3), (2, 5), (3, 8), (4, 10), (5, 12)] {
-            assert_eq!(
-                table_cell_offset_for_visual_line(&info, visual_row, 10.0, 100.0),
-                Some((offset, None))
-            );
-        }
-    }
-
-    #[test]
-    fn table_zero_column_down_preserves_exact_wrap_boundary_row() {
-        let info = test_table_cell();
-        let mut target = (0, None);
-        for (row, expected_offset) in [(1, 2), (2, 4), (3, 7), (4, 9), (5, 11)] {
-            let (current_row, x) =
-                table_cell_visual_position(&info, target.0, 100.0, target.1).unwrap();
-            assert_eq!(current_row + 1, row);
-            assert_eq!(x, 0.0);
-            target = table_cell_offset_for_visual_line(&info, row, 0.0, 100.0).unwrap();
-            assert_eq!(target.0, expected_offset);
-            assert_eq!(
-                table_cell_visual_position(&info, target.0, 100.0, target.1),
-                Some((row, 0.0))
-            );
-        }
-        for row in (0..5).rev() {
-            let (offset, affinity) =
-                table_cell_offset_for_visual_line(&info, row, 0.0, 100.0).unwrap();
-            assert_eq!(
-                table_cell_visual_position(&info, offset, 100.0, affinity),
-                Some((row, 0.0))
-            );
-        }
-        assert_eq!(
-            table_cell_visual_position(&info, 2, 100.0, Some(WrapBoundaryAffinityKind::Upstream)),
-            Some((0, 20.0)),
-        );
-    }
-
-    #[test]
-    fn table_affinity_geometry_includes_tall_prior_hard_lines() {
-        let info = test_table_cell();
-        for (offset, hard_line, expected_y) in [(2, 0, 24.0), (9, 1, 132.0), (11, 1, 156.0)] {
-            let (line, pos) =
-                table_cell_position(&info, offset, Some(WrapBoundaryAffinityKind::Downstream))
-                    .unwrap();
-            assert_eq!(line, hard_line);
-            assert_eq!(info.hard_line_top(line) + f32::from(pos.y), expected_y);
-            assert_eq!(pos.x, px(0.0));
-        }
-    }
-
-    #[test]
-    fn table_hanging_navigation_and_ime_positions_share_fragment_indents_and_tall_rows() {
-        let mut info = test_table_cell();
-        info.hanging_wraps = vec![
-            super::super::table_cell_render::HangingWrap { indent: 13.5 },
-            super::super::table_cell_render::HangingWrap { indent: 37.25 },
-        ];
-        for (row, offset, indent, y) in [
-            (0, 0, 0.0, 0.0),
-            (1, 2, 13.5, 24.0),
-            (2, 4, 13.5, 84.0),
-            (3, 7, 0.0, 108.0),
-            (4, 9, 37.25, 132.0),
-            (5, 11, 37.25, 156.0),
-        ] {
-            let target = table_cell_offset_for_visual_line(&info, row, indent, 100.0).unwrap();
-            assert_eq!(target.0, offset);
-            assert_eq!(
-                table_cell_visual_position(&info, offset, 100.0, target.1),
-                Some((row, indent))
-            );
-            let (hard_line, ime) = table_cell_position(&info, offset, target.1).unwrap();
-            assert_eq!(f32::from(ime.x), indent);
-            assert_eq!(info.hard_line_top(hard_line) + f32::from(ime.y), y);
-        }
-        assert_eq!(
-            table_cell_visual_position(
-                &info,
-                4,
-                100.0,
-                Some(super::WrapBoundaryAffinityKind::Upstream)
-            ),
-            Some((1, 33.5))
-        );
-        assert_eq!(
-            table_cell_visual_position(
-                &info,
-                4,
-                100.0,
-                Some(super::WrapBoundaryAffinityKind::Downstream)
-            ),
-            Some((2, 13.5))
-        );
-    }
-
-    #[test]
     fn bottom_padding_hits_stay_in_last_measured_row() {
         let wrapped = test_wrapped_line(&[24.0, 60.0, 24.0]);
         for y in [108.0, 120.0, 400.0] {
@@ -7598,44 +5129,7 @@ mod tests {
         }
         assert_eq!(EditorView::clamp_wrapped_hit_y(&wrapped, 70.0, 24.0), 70.0);
     }
-    use gpui::{Bounds, point, px, size};
-
-    #[test]
-    fn table_drag_stays_on_row_in_empty_space_but_not_across_rows() {
-        let cells = [
-            (
-                Bounds::new(point(px(10.), px(20.)), size(px(40.), px(25.))),
-                2,
-                0,
-                0,
-            ),
-            (
-                Bounds::new(point(px(50.), px(20.)), size(px(40.), px(25.))),
-                2,
-                0,
-                1,
-            ),
-            (
-                Bounds::new(point(px(10.), px(45.)), size(px(40.), px(25.))),
-                2,
-                1,
-                0,
-            ),
-        ];
-        assert_eq!(
-            nearest_table_cell_in_row(&cells, 2, 0, point(px(150.), px(30.)))
-                .unwrap()
-                .3,
-            1
-        );
-        assert_eq!(
-            nearest_table_cell_in_row(&cells, 2, 0, point(px(-20.), px(30.)))
-                .unwrap()
-                .3,
-            0
-        );
-        assert!(nearest_table_cell_in_row(&cells, 2, 0, point(px(150.), px(50.))).is_none());
-    }
+    use gpui::{point, px};
 
     #[test]
     fn visible_line_hit_uses_real_screen_geometry_at_far_document_offsets() {

@@ -39,7 +39,7 @@ pub(super) fn open(
 ) {
     if cx.try_global::<InputContextMenus>().is_none() {
         cx.set_global(InputContextMenus::default());
-        cx.on_window_closed(|cx| {
+        cx.on_window_closed(|cx, _| {
             let live: Vec<_> = cx
                 .windows()
                 .iter()
@@ -293,7 +293,7 @@ mod tests {
                     assert!(render_input_context_menu(window, cx).is_none());
                 });
                 open_menu(window_cx);
-                window_cx.update(|window, _| window.blur());
+                window_cx.update(|window, cx| window.blur(cx));
                 window_cx.run_until_parked();
                 window_cx.update(|window, cx| {
                     assert!(render_input_context_menu(window, cx).is_none());
@@ -387,7 +387,8 @@ mod tests {
                         .styles
                         .clone();
                     let input = cx.new(|cx| TextInput::new(styles, "", cx));
-                    input.read(cx).focus_handle.focus(window);
+                    let focus_handle = input.read(cx).focus_handle.clone();
+                    focus_handle.focus(window, cx);
                     open(input.downgrade(), point(px(20.0), px(20.0)), window, cx);
                     assert_eq!(cx.global::<InputContextMenus>().0.len(), 1);
                 })
@@ -401,6 +402,10 @@ mod tests {
     fn picker_context_menu_keeps_the_real_command_palette_and_quick_open_visible(
         cx: &mut gpui::TestAppContext,
     ) {
+        // Editor/fs deadline work completes on real threads and wakes
+        // this scheduler off-thread; upstream treats that as
+        // non-determinism unless parking is allowed.
+        cx.executor().allow_parking();
         let editor = cx.update(|cx| cx.new(crate::editor::EditorView::new_without_session));
         let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
         for palette in [true, false] {
@@ -482,6 +487,15 @@ mod tests {
                     editor.read(cx).quick_open_visible
                 });
             });
+        }
+        // Drain background fs work so no completion wakes this test's
+        // scheduler after it has finished (upstream test scheduler
+        // treats that as non-determinism).
+        for _ in 0..20 {
+            crate::platform::fs_task::wait_for_idle();
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            cx.run_until_parked();
         }
     }
 }

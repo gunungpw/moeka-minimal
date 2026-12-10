@@ -393,14 +393,6 @@ pane_state! {
     (fold_ime_cancellation, input_entity::FoldImeCancellation, input_entity::FoldImeCancellation::default()),
     // ── Hit areas + hover state (rebuilt each paint) ──
     (checkbox_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
-    (front_matter_type_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
-    (front_matter_text_areas, Vec<input::FrontMatterTextHit>, Vec::new()),
-    (front_matter_delete_areas, Vec<(gpui::Bounds<Pixels>, usize, usize)>, Vec::new()),
-    (front_matter_list_scroll_areas, Vec<(gpui::Bounds<Pixels>, usize, f32)>, Vec::new()),
-    (front_matter_list_scroll_offsets, HashMap<usize, f32>, HashMap::new()),
-    (front_matter_group_focus, Vec<(Range<usize>, bool, bool)>, Vec::new()),
-    (front_matter_group_geometry_dirty, bool, false),
-    (front_matter_columns, Option<super::front_matter_layout::Columns>, None),
 
     (hovering_checkbox, bool, false),
     (hovering_checkbox_line, Option<usize>, None),
@@ -446,21 +438,8 @@ pane_state! {
     (code_block_horizontal_scrollbar_drag_task, Option<Task<()>>, None),
     (copied_code_block_start, Option<usize>, None),
     (code_block_copy_feedback_epoch, usize, 0),
-    (table_click_areas, Vec<(gpui::Bounds<Pixels>, usize, usize, usize)>, Vec::new()),
-    (table_column_border_segments, Vec<(gpui::Bounds<Pixels>, usize, usize)>, Vec::new()),
-    (table_row_border_segments, Vec<(gpui::Bounds<Pixels>, usize, usize)>, Vec::new()),
-    (table_boundary_caret_areas, Vec<(gpui::Bounds<Pixels>, TableBoundaryCaret)>, Vec::new()),
-    (table_cursor_paint_bounds, Option<TableCursorGeometry>, None),
-    (table_cell_selection, Option<super::table_handles::TableCellSelection>, None),
-    (table_boundary_caret, Option<TableBoundaryCaret>, None),
-    (table_boundary_drag_origin, Option<TableBoundaryCaret>, None),
-    (table_drag, Option<TableDragState>, None),
-    (table_handles, super::table_handles::TableHandles, super::table_handles::TableHandles::default()),
-    (table_border_segment_areas, Vec<(gpui::Bounds<Pixels>, usize, bool, usize)>, Vec::new()),
+    (table_click_areas, Vec<(gpui::Bounds<Pixels>, usize)>, Vec::new()),
     (table_source, Option<super::table_source::TableSource>, None),
-    (hovering_table_start, Option<usize>, None),
-    (hovering_handle, Option<(usize, bool, usize)>, None),
-    (selected_handle, Option<(usize, bool, usize)>, None),
     (generated_preview_drag_state, Option<GeneratedPreviewDragState>, None),
     // ── Tabs owned by this pane ──
     (current_file_path, Option<PathBuf>, None),
@@ -695,10 +674,6 @@ impl EditorView {
         self.swap_pane_state(&mut state);
         // The pane's slot temporarily holds the focused pane's live state.
         self.panes[index].state = state;
-        let root = self
-            .workspace_for_pane(pane_id)
-            .unwrap_or_else(|| self.sidebar_root.clone());
-        self.swapped_workspace_root = Some(std::mem::replace(&mut self.sidebar_root, root));
         self.swapped_pane_id = Some(pane_id);
         true
     }
@@ -714,9 +689,6 @@ impl EditorView {
         let mut state = std::mem::replace(&mut self.panes[index].state, PaneState::detached());
         self.swap_pane_state(&mut state);
         self.panes[index].state = state;
-        if let Some(root) = self.swapped_workspace_root.take() {
-            self.sidebar_root = root;
-        }
         self.swapped_pane_id = None;
     }
 
@@ -737,11 +709,6 @@ impl EditorView {
 
     /// Moves keyboard focus (and the root document state) to `pane_id`.
     pub(crate) fn focus_pane(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
-        if !self.pane_layout.contains(pane_id)
-            && let Some(root) = self.workspace_for_pane(pane_id)
-        {
-            self.switch_to_workspace_key(root, cx);
-        }
         if pane_id == self.focused_pane_id {
             return;
         }
@@ -754,7 +721,6 @@ impl EditorView {
         };
 
         self.cancel_line_drag(cx);
-        self.reset_table_handles();
 
         // Park the current root state into the old focused pane's slot.
         if let Some(old_index) = self.pane_index(self.focused_pane_id) {

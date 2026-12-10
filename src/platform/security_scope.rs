@@ -8,16 +8,12 @@
 #[cfg(target_os = "macos")]
 pub(crate) use macos_impl::{bookmark_for, start_access, stop_access};
 #[cfg(not(target_os = "macos"))]
-pub(crate) use stub_impl::{bookmark_for, start_access, stop_access};
+pub(crate) use stub_impl::{start_access, stop_access};
 
 /// Bookmarks are a macOS sandbox concept; elsewhere plain paths keep working.
 #[cfg(not(target_os = "macos"))]
 mod stub_impl {
     use std::path::{Path, PathBuf};
-
-    pub(crate) fn bookmark_for(_path: &Path) -> Option<String> {
-        None
-    }
 
     pub(crate) fn start_access(_bookmark: &str) -> Option<PathBuf> {
         None

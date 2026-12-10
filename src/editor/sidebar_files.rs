@@ -89,7 +89,7 @@ impl EditorView {
         let blur_sub = cx.on_blur(&focus_handle, window, |this, _window, cx| {
             this.commit_sidebar_edit(cx);
         });
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         self.sidebar_edit = Some(if starred_surface {
             SidebarEditMode::RenameStarred { path, editor }
         } else {
@@ -290,7 +290,6 @@ impl EditorView {
             .is_some_and(|focused| deleted.iter().any(|path| focused.starts_with(path)))
         {
             self.focused_sidebar_path = None;
-            self.focused_workspace_root = None;
         }
         if self
             .sidebar_selection_anchor
@@ -326,7 +325,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.activate_starred_workspace(&path, cx);
         self.ensure_starred_path_visible(&path);
         self.begin_sidebar_rename(path, true, window, cx);
     }
@@ -371,7 +369,7 @@ impl EditorView {
         let blur_sub = cx.on_blur(&focus_handle, window, |this, _window, cx| {
             this.commit_sidebar_edit(cx);
         });
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         self.sidebar_edit = Some(SidebarEditMode::CreateFile {
             parent: parent.clone(),
             editor,
@@ -413,7 +411,7 @@ impl EditorView {
         let blur_sub = cx.on_blur(&focus_handle, window, |this, _window, cx| {
             this.commit_sidebar_edit(cx);
         });
-        window.focus(&focus_handle);
+        window.focus(&focus_handle, cx);
         self.sidebar_edit = Some(SidebarEditMode::CreateDir {
             parent: parent.clone(),
             editor,
@@ -1061,11 +1059,7 @@ impl EditorView {
                 .await;
             if let Some(path) = maybe_path {
                 this.update(cx, |editor, cx| {
-                    if !editor.workspaces.contains(&path) {
-                        editor.workspaces.push(path.clone());
-                    }
-                    editor.switch_workspace(path, cx);
-                    session_store::persist_session(editor);
+                    editor.set_notes_folder(path, cx);
                 })
                 .ok();
             }
@@ -1073,22 +1067,15 @@ impl EditorView {
         .detach();
     }
 
-    pub(crate) fn switch_workspace(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    /// Replace the one notes folder. Tabs and documents stay open; only the
+    /// sidebar tree, file list and search scopes change.
+    pub(crate) fn set_notes_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if path == self.sidebar_root {
             return;
         }
         let reveal_sidebar = !self.sidebar_visible;
         debug_assert!(self.swapped_pane_id.is_none());
-        let adopt_unscoped = self.sidebar_root.as_os_str().is_empty()
-            && !path.as_os_str().is_empty()
-            && !self.workspace_states.contains_key(&path);
-        self.park_workspace();
         self.focused_starred_path = None;
-        if adopt_unscoped && let Some(mut state) = self.workspace_states.remove(Path::new("")) {
-            state.file_list_dir = path.clone();
-            state.expanded_dirs = HashSet::from([path.clone()]);
-            self.workspace_states.insert(path.clone(), state);
-        }
         fs_task::register_workspace_root(&path);
         self.sidebar_root = path.clone();
         self.reset_sidebar_filter(cx);
@@ -1120,7 +1107,6 @@ impl EditorView {
         self.expanded_dirs.insert(path);
         self.selected_sidebar_paths.clear();
         self.focused_sidebar_path = None;
-        self.focused_workspace_root = None;
         self.sidebar_selection_anchor = None;
         self.sidebar_error = None;
         // This is intentional navigation to a different root: unlike a
@@ -1137,80 +1123,11 @@ impl EditorView {
         self.file_list_scroll_handle
             .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         self.context_menu = None;
-        self.activate_workspace_state(cx);
         self.start_watching(cx);
         if reveal_sidebar {
             self.sync_sidebar_width_animation(cx);
         }
         cx.notify();
-        session_store::persist_session(self);
-    }
-
-    pub(crate) fn close_workspace(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.request_close_workspace(path, cx);
-    }
-
-    pub(crate) fn finish_close_workspace(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let removed_panes = if self.sidebar_root == path {
-            self.visible_pane_ids()
-        } else {
-            self.workspace_states
-                .get(path)
-                .map(|state| state.layout.leaf_ids())
-                .unwrap_or_default()
-        };
-        let closing_idx = self
-            .workspaces
-            .iter()
-            .position(|workspace| workspace == path);
-        self.workspaces.retain(|workspace| workspace != path);
-        crate::platform::security_scope::stop_access(path);
-        if self.workspaces.is_empty() {
-            self.switch_workspace(PathBuf::new(), cx);
-            self.workspace_states.remove(path);
-            self.panes.retain(|pane| !removed_panes.contains(&pane.id));
-            self.pane_bounds.retain(|id, _| !removed_panes.contains(id));
-            self.pane_editor_content_views
-                .retain(|id, _| !removed_panes.contains(id));
-            self.pane_caret_overlay_views
-                .retain(|id, _| !removed_panes.contains(id));
-            self.reset_sidebar_filter(cx);
-            self.sidebar_visible = false;
-            self.sidebar_resizing = false;
-            self.expanded_dirs.clear();
-            self.selected_sidebar_paths.clear();
-            self.focused_sidebar_path = None;
-            self.focused_workspace_root = None;
-            self.sidebar_selection_anchor = None;
-            self.sidebar_error = None;
-            self.invalidate_sidebar_items_cache();
-            self.context_menu = None;
-            self.start_watching(cx);
-            // Collapse the panel to width 0; without this the sidebar keeps
-            // rendering (empty) because `should_render_sidebar_panel` still sees
-            // a non-zero display width.
-            self.sync_sidebar_width_animation(cx);
-            cx.notify();
-            session_store::persist_session(self);
-            return;
-        }
-        if self.sidebar_root == path {
-            let next_idx = closing_idx
-                .unwrap_or(0)
-                .min(self.workspaces.len().saturating_sub(1));
-            let next = self.workspaces[next_idx].clone();
-            self.switch_workspace(next, cx);
-        } else {
-            self.context_menu = None;
-            cx.notify();
-        }
-        self.workspace_states.remove(path);
-        self.panes.retain(|pane| !removed_panes.contains(&pane.id));
-        self.pane_bounds.retain(|id, _| !removed_panes.contains(id));
-        self.pane_editor_content_views
-            .retain(|id, _| !removed_panes.contains(id));
-        self.pane_caret_overlay_views
-            .retain(|id, _| !removed_panes.contains(id));
         session_store::persist_session(self);
     }
 }

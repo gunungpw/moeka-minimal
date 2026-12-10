@@ -2,10 +2,11 @@
 //! document coordinates and animation tasks; this module owns visual structure.
 use crate::style::{ScrollbarStyles, SelfDrawnStyles};
 use gpui::{
-    App, Bounds, Corners, CursorStyle, Div, Font, Hsla, PaintQuad, Path, Pixels, Point, Size,
-    TextAlign, TextRun, TransformationMatrix, Window, WrappedLine, div, point, prelude::*, px,
-    size,
+    App, Bounds, Corners, CursorStyle, Div, Font, Hsla, PaintQuad, Pixels, Point, Size, TextAlign,
+    TextRun, TransformationMatrix, Window, div, point, prelude::*, px, size,
 };
+
+use crate::wrapped_line::{ShapeWrappedExt, WrappedLine};
 
 pub(crate) struct PaintedButton {
     pub(crate) quad: PaintQuad,
@@ -37,7 +38,7 @@ pub(crate) fn shape_preview_button(
     };
     let label_lines = window
         .text_system()
-        .shape_text(
+        .shape_wrapped(
             label_text.to_string().into(),
             px(button_font_size),
             &[label_run],
@@ -87,6 +88,7 @@ pub(crate) fn paint_code_block_button(button: &PaintedButton, window: &mut Windo
             .paint_svg(
                 *icon_bounds,
                 (*icon_path).into(),
+                None,
                 TransformationMatrix::default(),
                 *color,
                 cx,
@@ -95,41 +97,6 @@ pub(crate) fn paint_code_block_button(button: &PaintedButton, window: &mut Windo
     }
 }
 
-pub(crate) fn table_border_track_path(
-    table_left: f32,
-    table_top: f32,
-    table_right: f32,
-    table_bottom: f32,
-    track_width: f32,
-    corner_radius: f32,
-) -> Option<Path<Pixels>> {
-    let radius = corner_radius.max(0.0);
-    let outer_left = table_left - track_width;
-    let outer_top = table_top - track_width;
-    let control_factor = 0.552_284_8;
-    let mut path = gpui::PathBuilder::fill();
-    path.move_to(point(px(table_left), px(table_bottom)));
-    path.line_to(point(px(outer_left), px(table_bottom)));
-    path.line_to(point(px(outer_left), px(outer_top + radius)));
-    path.cubic_bezier_to(
-        point(px(outer_left + radius), px(outer_top)),
-        point(
-            px(outer_left),
-            px(outer_top + radius * (1.0 - control_factor)),
-        ),
-        point(
-            px(outer_left + radius * (1.0 - control_factor)),
-            px(outer_top),
-        ),
-    );
-    path.line_to(point(px(table_right), px(outer_top)));
-    path.line_to(point(px(table_right), px(table_top)));
-    path.line_to(point(px(table_left), px(table_top)));
-    path.close();
-    path.build().ok()
-}
-
-/// One resolved scrollbar controls both the drawn thumb and its hit track.
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollbarControl {
     pub style: ScrollbarStyles,
@@ -388,39 +355,6 @@ impl FrontMatterControl {
         } else {
             (left, width)
         }
-    }
-    pub fn glyph_bounds(slot: Bounds<Pixels>, size: Pixels) -> Bounds<Pixels> {
-        Bounds::new(
-            point(slot.left(), slot.top() + (slot.size.height - size) / 2.0),
-            gpui::size(size, size),
-        )
-    }
-}
-
-pub(crate) struct TableHandleControl;
-impl TableHandleControl {
-    pub fn segment(left: f32, top: f32, extent: f32, width: f32, column: bool) -> Bounds<Pixels> {
-        if column {
-            Bounds::new(
-                point(px(left), px(top - width)),
-                size(px(extent), px(width)),
-            )
-        } else {
-            Bounds::new(
-                point(px(left - width), px(top)),
-                size(px(width), px(extent)),
-            )
-        }
-    }
-    pub fn track_path(
-        left: f32,
-        top: f32,
-        right: f32,
-        bottom: f32,
-        width: f32,
-        radius: f32,
-    ) -> Option<Path<Pixels>> {
-        table_border_track_path(left, top, right, bottom, width, radius)
     }
 }
 
@@ -740,36 +674,6 @@ mod tests {
             (151.0, 1.0)
         );
     }
-    #[test]
-    fn self_drawn_table_segment_is_identical_for_paint_and_pointer_hit() {
-        let mut spec = UiStyleSpec::default();
-        spec.self_drawn.table_border_track_width_px = 9.0;
-        let styles = resolve(spec);
-        let width = styles.self_drawn.table_border_track_width_px * 1.5;
-        for column in [false, true] {
-            let bounds = TableHandleControl::segment(100.0, 200.0, 60.0, width, column);
-            let quad = PaintedButton::surface(
-                bounds,
-                Corners::all(px(0.0)),
-                styles.self_drawn.colors.table_handle_active,
-                px(0.0),
-                styles.self_drawn.colors.table_handle_active,
-            );
-            assert_eq!(quad.bounds, bounds);
-            let hit = if column {
-                point(px(120.0), px(190.0))
-            } else {
-                point(px(90.0), px(220.0))
-            };
-            assert!(bounds.contains(&hit));
-        }
-        assert!(TableHandleControl::track_path(100.0, 200.0, 500.0, 700.0, width, 4.0).is_some());
-    }
-}
-
-#[cfg(test)]
-mod auxiliary_tests {
-    use super::*;
     #[test]
     fn self_drawn_image_action_uses_nondefault_size_gap_opacity_and_hit_bounds() {
         let theme = crate::theme::ThemeKind::OneDark.build();

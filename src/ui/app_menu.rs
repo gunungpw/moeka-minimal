@@ -2,10 +2,29 @@
 //! come from GPUI; document state stays with the application.
 use crate::style::ContextMenuStyles;
 use gpui::{
-    Action, AppMenuActionState, Context, EventEmitter, FocusHandle, IntoElement, KeyDownEvent,
-    MouseButton, OwnedMenu, OwnedMenuItem, Render, ScrollHandle, WeakFocusHandle, Window, div,
-    prelude::*, px,
+    Action, App, Context, EventEmitter, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
+    OwnedMenu, OwnedMenuItem, Render, ScrollHandle, WeakFocusHandle, Window, div, prelude::*, px,
 };
+
+/// Live enabled/checked state for a menu action, supplied by the owner
+/// (upstream GPUI no longer queries this through the app).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MenuActionState {
+    pub enabled: bool,
+    pub checked: Option<bool>,
+}
+
+impl MenuActionState {
+    fn enabled_by_default() -> Self {
+        Self {
+            enabled: true,
+            checked: None,
+        }
+    }
+}
+
+pub(crate) type MenuActionStateProvider =
+    std::rc::Rc<dyn Fn(&dyn Action, &App) -> Option<MenuActionState>>;
 
 pub(crate) struct MenuClosed;
 
@@ -19,6 +38,7 @@ pub(crate) struct AppMenu {
     family: &'static str,
     scroll: Vec<ScrollHandle>,
     map_action: fn(Box<dyn Action>) -> Box<dyn Action>,
+    state: Option<MenuActionStateProvider>,
     shortcuts: Vec<(Box<dyn Action>, String)>,
 }
 
@@ -30,6 +50,7 @@ impl AppMenu {
         scale: f32,
         family: &'static str,
         map_action: fn(Box<dyn Action>) -> Box<dyn Action>,
+        state: Option<MenuActionStateProvider>,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
@@ -42,6 +63,7 @@ impl AppMenu {
             family,
             scroll: Vec::new(),
             map_action,
+            state,
             shortcuts: Vec::new(),
         }
     }
@@ -50,6 +72,7 @@ impl AppMenu {
         !self.path.is_empty()
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn set_styles(
         &mut self,
         styles: ContextMenuStyles,
@@ -79,6 +102,7 @@ impl AppMenu {
                 items: &[OwnedMenuItem],
                 window: &Window,
                 focus: &FocusHandle,
+                os: gpui::OperatingSystem,
                 shortcuts: &mut Vec<(Box<dyn Action>, String)>,
             ) {
                 for item in items {
@@ -92,33 +116,39 @@ impl AppMenu {
                                     binding
                                         .keystrokes()
                                         .iter()
-                                        .map(ToString::to_string)
+                                        .map(|keystroke| keystroke.display(os).to_string())
                                         .collect::<Vec<_>>()
                                         .join(" "),
                                 ));
                             }
                         }
                         OwnedMenuItem::Submenu(menu) => {
-                            collect(&menu.items, window, focus, shortcuts)
+                            collect(&menu.items, window, focus, os, shortcuts)
                         }
                         _ => {}
                     }
                 }
             }
             for menu in &self.menus {
-                collect(&menu.items, window, &focus, &mut self.shortcuts);
+                collect(
+                    &menu.items,
+                    window,
+                    &focus,
+                    cx.platform_info().os,
+                    &mut self.shortcuts,
+                );
             }
         }
         self.path = vec![0, 0];
         self.scroll.clear();
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.path.clear();
         if let Some(focus) = self.previous_focus.take().and_then(|focus| focus.upgrade()) {
-            window.focus(&focus);
+            window.focus(&focus, cx);
         }
         cx.emit(MenuClosed);
         cx.notify();
@@ -144,6 +174,13 @@ impl AppMenu {
         cx.notify();
     }
 
+    fn action_state(&self, action: &dyn Action, cx: &App) -> MenuActionState {
+        self.state
+            .as_ref()
+            .and_then(|provider| provider(action, cx))
+            .unwrap_or_default()
+    }
+
     fn activate(
         &mut self,
         depth: usize,
@@ -166,13 +203,19 @@ impl AppMenu {
             }
             OwnedMenuItem::Action { action, .. } => {
                 // Restore focus before validating or dispatching focus-sensitive actions.
-                if !cx.menu_action_state(action.as_ref()).enabled {
+                if !self.action_state(action.as_ref(), cx).enabled {
                     return;
                 }
                 let map_action = self.map_action;
+                let state = self.state.clone();
                 self.close(window, cx);
                 window.defer(cx, move |window, cx| {
-                    if cx.menu_action_state(action.as_ref()).enabled {
+                    let enabled = state
+                        .as_ref()
+                        .and_then(|provider| provider(action.as_ref(), cx))
+                        .unwrap_or_default()
+                        .enabled;
+                    if enabled {
                         window.dispatch_action(map_action(action), cx);
                     }
                 });
@@ -287,14 +330,16 @@ impl Render for AppMenu {
                             .iter()
                             .find(|(candidate, _)| candidate.partial_eq(action.as_ref()))
                             .map(|(_, shortcut)| shortcut.clone());
-                        (name, cx.menu_action_state(action.as_ref()), false, shortcut)
+                        (
+                            name,
+                            self.action_state(action.as_ref(), cx),
+                            false,
+                            shortcut,
+                        )
                     }
                     OwnedMenuItem::Submenu(menu) => (
                         menu.name.to_string(),
-                        AppMenuActionState {
-                            enabled: true,
-                            checked: None,
-                        },
+                        MenuActionState::enabled_by_default(),
                         true,
                         None,
                     ),
@@ -469,16 +514,18 @@ mod tests {
             let runs = runs.clone();
             cx.on_action(move |_: &crate::actions::PinTab, _| runs.set(runs.get() + 1));
             let allowed = allowed.clone();
-            cx.set_menu_action_state_handler(move |_, _| {
-                Some(AppMenuActionState {
+            let state: MenuActionStateProvider = Rc::new(move |_, _| {
+                Some(MenuActionState {
                     enabled: allowed.get(),
                     checked: Some(false),
                 })
             });
             cx.set_menus(vec![Menu {
                 name: "Test".into(),
+                disabled: false,
                 items: vec![MenuItem::submenu(Menu {
                     name: "Submenu".into(),
+                    disabled: false,
                     items: vec![MenuItem::action("Pin", crate::actions::PinTab)],
                 })],
             }]);
@@ -491,6 +538,7 @@ mod tests {
                         1.5,
                         styles.ui_font_family,
                         |action| action,
+                        Some(state),
                         cx,
                     )
                 }),
@@ -502,7 +550,7 @@ mod tests {
             focus: focus.clone(),
         });
         cx.update(|window, cx| {
-            window.focus(&focus);
+            window.focus(&focus, cx);
             menu.update(cx, |menu, cx| menu.toggle(window, cx));
         });
         cx.run_until_parked();
@@ -514,6 +562,7 @@ mod tests {
                     &KeyDownEvent {
                         keystroke: Keystroke::parse("right").unwrap(),
                         is_held: false,
+                        prefer_character_input: false,
                     },
                     window,
                     cx,
@@ -523,6 +572,7 @@ mod tests {
                     &KeyDownEvent {
                         keystroke: Keystroke::parse("enter").unwrap(),
                         is_held: false,
+                        prefer_character_input: false,
                     },
                     window,
                     cx,
@@ -550,6 +600,7 @@ mod tests {
                     &KeyDownEvent {
                         keystroke: Keystroke::parse("escape").unwrap(),
                         is_held: false,
+                        prefer_character_input: false,
                     },
                     window,
                     cx,

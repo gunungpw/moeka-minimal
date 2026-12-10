@@ -273,6 +273,7 @@ impl<'a> CjkInlineSource<'a> {
             .is_some_and(|(offset, _)| *offset < link.span.end)
     }
 
+    #[cfg(test)]
     pub(crate) fn restore_event<'e>(&self, event: Event<'e>, range: Range<usize>) -> Event<'e> {
         let Event::Text(text) = event else {
             return event;

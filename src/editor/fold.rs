@@ -145,25 +145,20 @@ pub(super) fn front_matter_is_closing_delimiter_line(
 /// otherwise the first visible property row.
 pub(super) fn front_matter_fold_control_line(
     decorations: &[LineDecoration],
-    plans: &[helpers::FrontMatterGroupPlan],
     collapsed: bool,
 ) -> Option<usize> {
     let range = front_matter_fold_range(decorations, 0)?;
     if collapsed || range.end == 2 {
         return Some(front_matter_fold_summary_line(&range));
     }
-    let visible = |line: &usize| !plans.iter().any(|plan| plan.hides_line(*line));
-    // A multiline property's label may live on its first body row.
     (range.start..range.end - 1)
-        .filter(visible)
         .find(|&line| {
             decorations[line]
                 .front_matter
                 .as_ref()
                 .is_some_and(|info| info.key_range.is_some())
-                || plans.iter().any(|plan| plan.label_line() == line)
         })
-        .or_else(|| (range.start..range.end - 1).find(visible))
+        .or_else(|| (range.start..range.end - 1).next())
 }
 
 /// The opener keeps its source fold range for keyboard folding, but the visible
@@ -1061,15 +1056,12 @@ fn folded_blank_line_delete_plan(
     buffer: &Buffer,
     hidden: &Range<usize>,
     cursor: Cursor,
-) -> Option<(super::table_cell_list_edit::Edit, usize)> {
+) -> Option<(super::edit_plans::Edit, usize)> {
     let range = empty_line_after_fold_delete_range(buffer, hidden, cursor)?;
     let opener = hidden.start.checked_sub(1)?;
     let target =
         buffer.line_start(opener) + buffer.line_content(opener).trim_end_matches('\r').len();
-    Some((
-        super::table_cell_list_edit::Edit::new(range, String::new()),
-        target,
-    ))
+    Some((super::edit_plans::Edit::new(range, String::new()), target))
 }
 
 pub(super) fn folded_delete_cursor_targets(
@@ -1097,10 +1089,10 @@ pub(super) fn folded_delete_cursor_targets(
 pub(super) fn folded_delete_overrides(
     buffer: &Buffer,
     hidden_ranges: &[Range<usize>],
-    plans: &mut [(Cursor, bool, super::table_cell_list_edit::Edit)],
-    action: super::table_cell_list_edit::DeleteAction,
+    plans: &mut [(Cursor, bool, super::edit_plans::Edit)],
+    action: super::edit_plans::DeleteAction,
 ) -> Option<Vec<Option<usize>>> {
-    use super::table_cell_list_edit::{DeleteAction, Edit};
+    use super::edit_plans::{DeleteAction, Edit};
 
     let backwards = match action {
         DeleteAction::Backward => true,
@@ -1739,7 +1731,6 @@ impl EditorView {
             .collect();
         self.folded_section_ends.extend(missing);
         self.preserve_scroll_for_fold_change();
-        self.table_cursor_paint_bounds = None;
         self.invalidate_front_matter_control_geometry();
         self.invalidate_line_geometry_cache();
         self.layout_dirty = true;
@@ -2008,11 +1999,10 @@ impl EditorView {
         (self.front_matter_summary_line() == Some(line)).then(|| {
             // The summary row's existing shaping cache also caches the YAML count.
             // Reparse and fold/layout changes invalidate it; no parallel state is needed.
-            if !self.front_matter_group_geometry_dirty
-                && let Some(info) = self
-                    .line_display_info
-                    .get(line)
-                    .and_then(|info| info.as_ref())
+            if let Some(info) = self
+                .line_display_info
+                .get(line)
+                .and_then(|info| info.as_ref())
                 && info.display_to_buffer.len() == info.display_text.len() + 1
                 && let Some(count) = info
                     .display_text
@@ -2159,7 +2149,7 @@ impl EditorView {
 
     pub(super) fn handle_folded_boundary_delete(
         &mut self,
-        action: super::table_cell_list_edit::DeleteAction,
+        action: super::edit_plans::DeleteAction,
     ) -> bool {
         let boundaries: Vec<_> = self
             .folded_sections
@@ -2454,7 +2444,7 @@ mod tests {
 
     #[test]
     fn backspace_deletes_the_empty_line_after_a_fold_and_can_undo() {
-        use super::super::table_cell_list_edit::apply;
+        use super::super::edit_plans::apply;
 
         for newline in ["\n", "\r\n"] {
             for suffix in ["", "# B\nnext"] {
@@ -2511,7 +2501,7 @@ mod tests {
 
     #[test]
     fn folded_blank_line_deletes_restore_each_caret_to_its_own_heading() {
-        use super::super::table_cell_list_edit::apply;
+        use super::super::edit_plans::apply;
 
         let mut buffer = Buffer::from_text("# A\nbody A\n\n# B\nbody B\n\n# C");
         let mut plans = Vec::new();
@@ -2557,7 +2547,7 @@ mod tests {
 
     #[test]
     fn nested_fold_blank_line_delete_targets_the_outer_visible_heading() {
-        use super::super::table_cell_list_edit::{DeleteAction, Edit};
+        use super::super::edit_plans::{DeleteAction, Edit};
 
         let buffer = Buffer::from_text("# A\n## Nested\nbody\n\n# B");
         let offset = buffer.line_start(3);
@@ -3507,21 +3497,13 @@ mod tests {
         ] {
             let buffer = Buffer::from_text(source);
             let decorations = crate::markdown::parse_decorations(source);
-            let plans = helpers::front_matter_group_plan(&buffer, &decorations, &[], true);
-            let expected = if source.contains("body:") || source.contains("# metadata") {
-                2
-            } else {
-                1
-            };
+            let expected = if source.contains("# metadata") { 2 } else { 1 };
             assert_eq!(
-                front_matter_fold_control_line(&decorations, &plans, false),
+                front_matter_fold_control_line(&decorations, false),
                 Some(expected)
             );
             // Collapsed metadata hosts the summary on the first body row.
-            assert_eq!(
-                front_matter_fold_control_line(&decorations, &[], true),
-                Some(1)
-            );
+            assert_eq!(front_matter_fold_control_line(&decorations, true), Some(1));
             assert!(front_matter_fold_range(&decorations, 0).is_some());
             assert!(front_matter_fold_range(&decorations, expected).is_none());
             assert_eq!(buffer.text(), source);
@@ -3529,10 +3511,7 @@ mod tests {
         let buffer = Buffer::from_text("---\n---");
         let mut decorations = crate::markdown::parse_decorations(buffer.text());
         decorate_empty_front_matter(&buffer, &mut decorations);
-        assert_eq!(
-            front_matter_fold_control_line(&decorations, &[], false),
-            Some(0)
-        );
+        assert_eq!(front_matter_fold_control_line(&decorations, false), Some(0));
         assert!(!super::front_matter_opener_hides_fold_control(
             &decorations,
             0,
@@ -3544,7 +3523,7 @@ mod tests {
     fn front_matter_opener_draws_no_fold_control_when_body_hosts_it() {
         let source = "---\ntitle: Moeka\n---\nBody";
         let decorations = parse_decorations(source);
-        let control = front_matter_fold_control_line(&decorations, &[], false);
+        let control = front_matter_fold_control_line(&decorations, false);
         assert_eq!(control, Some(1));
         assert!(super::front_matter_opener_hides_fold_control(
             &decorations,

@@ -392,12 +392,12 @@ mod tests {
             );
             assert_eq!(idle.style().size, pressed.style().size);
             assert_eq!(
-                idle.style().text_style().as_ref().unwrap().font_size,
-                pressed.style().text_style().as_ref().unwrap().font_size
+                idle.style().text_style().font_size,
+                pressed.style().text_style().font_size
             );
             assert_eq!(
-                idle.style().text_style().as_ref().unwrap().font_weight,
-                pressed.style().text_style().as_ref().unwrap().font_weight
+                idle.style().text_style().font_weight,
+                pressed.style().text_style().font_weight
             );
             let mut icon = super::button::icon(
                 control,
@@ -992,8 +992,6 @@ mod native_detail_tests {
         let mut root = super::chrome::window_frame(styles.window_frame(), 0.0, 1.0);
         assert_eq!(
             root.text_style()
-                .as_ref()
-                .unwrap()
                 .font_fallbacks
                 .as_ref()
                 .unwrap()
@@ -1012,8 +1010,6 @@ mod native_detail_tests {
         assert_eq!(
             label
                 .text_style()
-                .as_ref()
-                .unwrap()
                 .font_fallbacks
                 .as_ref()
                 .unwrap()
@@ -1184,10 +1180,7 @@ mod composition_contract_tests {
             let styles = Styles::from_theme_with_spec(&theme, &theme, true, spec);
             let alert = styles.notification_surface();
             let mut notification = super::surface::surface(&alert, 1.0);
-            assert_eq!(
-                notification.style().text.as_ref().unwrap().color,
-                Some(alert.foreground)
-            );
+            assert_eq!(notification.style().text.color, Some(alert.foreground));
             assert_eq!(styles.dialog_width(), styles.dialog.dialog_width_px * 1.5);
             let mut dialog = super::surface::surface(&styles.dialog_surface(), 1.0);
             assert_eq!(dialog.style().border_widths.top, Some(px(4.0).into()));

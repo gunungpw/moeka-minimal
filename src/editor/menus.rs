@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, ClipboardItem, Context, CursorStyle, Image, ImageFormat, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, Window, div, prelude::*, px, svg,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, div, prelude::*, px, svg,
 };
 
 use crate::markdown::{BlockType, InlineKind, LineDecoration, raw_wiki_link_ranges};
@@ -45,7 +45,7 @@ mod filesystem_free_menu_tests {
     #[gpui::test]
     fn workspace_sort_menu_omits_file_list_display_modes(cx: &mut gpui::TestAppContext) {
         use super::*;
-        use gpui::{AppContext, Render, Subscription};
+        use gpui::{AppContext, Render, Subscription, Window};
 
         struct Harness(gpui::Entity<EditorView>, Subscription);
         impl Render for Harness {
@@ -92,7 +92,7 @@ mod filesystem_free_menu_tests {
     #[gpui::test]
     fn tab_resource_menu_orders_reveal_and_copy_path_actions(cx: &mut gpui::TestAppContext) {
         use super::*;
-        use gpui::{AppContext, Render, Subscription};
+        use gpui::{AppContext, Render, Subscription, Window};
         struct Harness(gpui::Entity<EditorView>, Subscription);
         impl Render for Harness {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -189,7 +189,7 @@ mod filesystem_free_menu_tests {
     fn unsaved_and_outside_workspace_tabs_offer_all_exports(cx: &mut gpui::TestAppContext) {
         use super::*;
         use crate::editor::{commands::ExtraCommand, shortcut::CommandId};
-        use gpui::{AppContext, Render, Subscription};
+        use gpui::{AppContext, Render, Subscription, Window};
 
         struct Harness(gpui::Entity<EditorView>, Subscription);
         impl Render for Harness {
@@ -206,7 +206,6 @@ mod filesystem_free_menu_tests {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some("draft"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.styles.ui.spec.animations_enabled = false;
-                editor.workspaces.clear();
                 editor.sidebar_root = PathBuf::new();
                 editor.last_window_width = 1000.0;
                 editor.last_window_height = 800.0;
@@ -238,6 +237,10 @@ mod filesystem_free_menu_tests {
                         assert!(editor.command_state(CommandId::Extra(command)).enabled);
                     }
                 })
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
             });
             cx.run_until_parked();
             assert!(cx.debug_bounds("export-menu-trigger").is_some());
@@ -344,84 +347,6 @@ fn menu_icon_column_metrics(icon_size_px: f32, check_size_px: f32, gap_px: f32) 
     (check_size_px.max(icon_size_px), gap_px)
 }
 
-fn front_matter_type_label_key(ty: front_matter::FrontMatterType) -> &'static str {
-    use front_matter::FrontMatterType::*;
-    match ty {
-        Text => "text",
-        MultilineText => "multiline_text",
-        Checkbox => "checkbox",
-        Date => "date",
-        DateTime => "date_time",
-        List => "list",
-        Number => "number",
-        Empty => "empty",
-        Object => "object",
-        Raw => "raw",
-    }
-}
-
-fn front_matter_type_menu_matches(
-    current_pane: PaneId,
-    current_tab: Option<&str>,
-    current_source: &str,
-    pane: PaneId,
-    tab: Option<&str>,
-    source: &str,
-) -> bool {
-    current_pane == pane && current_tab == tab && current_source == source
-}
-
-fn front_matter_type_choice_enabled(
-    current: Option<front_matter::FrontMatterType>,
-    target: front_matter::FrontMatterType,
-    read_only: bool,
-    can_convert: impl FnOnce() -> bool,
-) -> bool {
-    current.is_some()
-        && target != front_matter::FrontMatterType::Raw
-        && !read_only
-        // The planner validates the property span and may reset incompatible values.
-        && (current == Some(target) || can_convert())
-}
-
-// Global icon tooltips are suppressed while menus are open. Menu explanations
-// use GPUI's item tooltip instead, with the same theme and wrapping behavior.
-struct FrontMatterTypeMenuTooltip {
-    editor: gpui::Entity<EditorView>,
-    text: SharedString,
-}
-
-impl gpui::Render for FrontMatterTypeMenuTooltip {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let editor = self.editor.read(cx);
-        let styles = &editor.styles.tooltip;
-        let font_size = editor.scaled(styles.tooltip_title_font_size_px);
-        let mut surface = editor.styles.tooltip_surface();
-        surface.shadow = crate::style::ShadowStyle::default();
-        crate::ui::surface::surface(&surface, editor.ui_scale)
-            .max_w(px(editor.scaled(styles.tooltip_max_width_px)))
-            .px(px(editor.scaled(styles.tooltip_padding_x_px)))
-            .py(px(editor.scaled(styles.tooltip_padding_y_px)))
-            .font_family(SharedString::from(editor.styles.ui_font_family))
-            .text_size(px(font_size))
-            .line_height(px(
-                font_size * editor.styles.ui.spec.tooltip_line_height_factor
-            ))
-            .text_color(styles.tooltip_title_text_color)
-            .child(tooltip::render_tooltip_text(
-                editor,
-                window,
-                &self.text,
-                false,
-                editor.scaled(
-                    styles.tooltip_max_width_px
-                        - styles.tooltip_padding_x_px * 2.0
-                        - styles.tooltip_border_width_px * 2.0,
-                ),
-            ))
-    }
-}
-
 #[derive(Clone, Copy)]
 struct ContextMenuPanelLayout {
     left: f32,
@@ -456,25 +381,11 @@ pub(crate) struct SelectionToolbarMenuHover {
     close_task: Option<Task<()>>,
 }
 
-#[derive(Default)]
-pub(crate) struct TableAdjustmentMenu {
-    popup_table: Option<usize>,
-    bounds: Cell<Option<Bounds<Pixels>>>,
-}
-
 struct SelectionToolbarHoverRegion {
     child: AnyElement,
     editor: gpui::Entity<EditorView>,
     region: &'static str,
     menu_kind: Option<ContextMenuKind>,
-}
-
-impl IntoElement for SelectionToolbarHoverRegion {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl gpui::Element for SelectionToolbarHoverRegion {
@@ -509,13 +420,6 @@ impl gpui::Element for SelectionToolbarHoverRegion {
         cx: &mut gpui::App,
     ) -> gpui::Hitbox {
         self.child.prepaint(window, cx);
-        if self.region == "table-adjustment-menu" {
-            self.editor
-                .read(cx)
-                .table_adjustment_menu
-                .bounds
-                .set(Some(bounds));
-        }
         window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
     }
 
@@ -541,15 +445,7 @@ impl gpui::Element for SelectionToolbarHoverRegion {
             let hovered = hitbox.is_hovered(window) && !cx.has_active_drag();
             editor.update(cx, |this, cx| {
                 if hovered && let Some(kind) = &menu_kind {
-                    if let ContextMenuKind::TableResize { table_start_line } = kind
-                        && region == "table-cells-trigger"
-                    {
-                        if this.table_adjustment_menu.popup_table != Some(*table_start_line) {
-                            this.table_adjustment_menu.popup_table = Some(*table_start_line);
-                            this.table_size_hover = None;
-                            cx.notify();
-                        }
-                    } else if matches!(kind, ContextMenuKind::FormatHeading) {
+                    if matches!(kind, ContextMenuKind::FormatHeading) {
                         this.schedule_selection_toolbar_menu(region, kind.clone(), bounds, cx);
                     } else {
                         this.cancel_selection_toolbar_menu_open(region);
@@ -815,34 +711,6 @@ fn image_markdown_ranges(line_content: &str) -> Option<(Range<usize>, Range<usiz
     ))
 }
 
-fn table_cells_popup_layout(
-    parent: Bounds<Pixels>,
-    overlay: ContextMenuPanelLayout,
-    width: f32,
-    gap: f32,
-) -> ContextMenuPanelLayout {
-    let (left, top) = toolbar_side_menu_position(
-        parent.left().into(),
-        parent.top().into(),
-        parent.size.width.into(),
-        parent.size.height.into(),
-        width,
-        0.0,
-        overlay.overlay_width,
-        overlay.overlay_height,
-        gap,
-        overlay.margin,
-        false,
-    );
-    ContextMenuPanelLayout {
-        left,
-        estimated_top: top,
-        bottom_anchor: None,
-        max_height: (overlay.overlay_height - top - overlay.margin).max(1.0),
-        ..overlay
-    }
-}
-
 /// Innermost `[desc](url)` containing `col`, skipping image syntax (`![`).
 fn markdown_link_ranges(
     line_content: &str,
@@ -885,332 +753,7 @@ pub(super) struct ImageMenuTarget {
     pub(super) url_range: Range<usize>,
 }
 
-const TABLE_CONTEXT_MENU_WIDTH_PX: f32 = 188.0;
-
-#[derive(Clone, Copy)]
-struct TableMenuLayout {
-    rows: bool,
-    columns: bool,
-    alignment: bool,
-    paste_insert: bool,
-    clear: bool,
-}
-
-impl TableMenuLayout {
-    fn new(is_front_matter: bool) -> Self {
-        Self {
-            rows: true,
-            columns: !is_front_matter,
-            alignment: !is_front_matter,
-            paste_insert: !is_front_matter,
-            clear: true,
-        }
-    }
-
-    fn counts(self) -> (usize, usize) {
-        let has_structure_actions = self.rows || self.columns;
-        let items = 3 * self.alignment as usize
-            + 3 * self.rows as usize
-            + 3 * self.columns as usize
-            + 1 // Delete Table / Front Matter
-            + 3 // Copy, Cut, Paste Overwrite
-            + self.paste_insert as usize
-            + self.clear as usize;
-        let separators = self.alignment as usize
-            + 2 * has_structure_actions as usize
-            + 1 // Structure / clipboard
-            + self.clear as usize;
-        (items, separators)
-    }
-}
-
-struct TableMenuSelection {
-    table: usize,
-    rows: Vec<usize>,
-    columns: Vec<usize>,
-    first_row: usize,
-    last_row: usize,
-    first_column: usize,
-    last_column: usize,
-    is_front_matter: bool,
-    border_axis: Option<bool>,
-}
-
-impl TableMenuSelection {
-    fn for_border(
-        table: usize,
-        is_column: bool,
-        index: usize,
-        border: Option<&super::table_handles::TableBorderSelection>,
-        is_front_matter: bool,
-    ) -> Self {
-        let (first, last) = border
-            .and_then(|selection| selection.insertion_edges())
-            .unwrap_or((index, index));
-        let indices = border
-            .map(|selection| selection.indices.clone())
-            .unwrap_or_else(|| vec![index]);
-        if is_column {
-            Self {
-                table,
-                rows: vec![0],
-                columns: indices,
-                first_row: 0,
-                last_row: 0,
-                first_column: first,
-                last_column: last,
-                is_front_matter,
-                border_axis: Some(true),
-            }
-        } else {
-            Self {
-                table,
-                rows: indices,
-                columns: vec![0],
-                first_row: first,
-                last_row: last,
-                first_column: 0,
-                last_column: 0,
-                is_front_matter,
-                border_axis: Some(false),
-            }
-        }
-    }
-}
-
 impl EditorView {
-    fn render_table_structure_menu(
-        &self,
-        selection: TableMenuSelection,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        use crate::i18n::TextKey;
-        let TableMenuSelection {
-            table,
-            rows,
-            columns,
-            first_row,
-            last_row,
-            first_column,
-            last_column,
-            is_front_matter,
-            border_axis,
-        } = selection;
-        let layout = TableMenuLayout::new(is_front_matter);
-        let mut items = Vec::new();
-        if layout.alignment {
-            for (label, align, icon) in [
-                (
-                    TextKey::AlignLeft,
-                    crate::markdown::TableAlign::Left,
-                    TABLE_ALIGN_LEFT_SVG,
-                ),
-                (
-                    TextKey::AlignCenter,
-                    crate::markdown::TableAlign::Center,
-                    TABLE_ALIGN_CENTER_SVG,
-                ),
-                (
-                    TextKey::AlignRight,
-                    crate::markdown::TableAlign::Right,
-                    TABLE_ALIGN_RIGHT_SVG,
-                ),
-            ] {
-                let columns = columns.clone();
-                items.push(self.render_context_menu_item_with_icon(
-                    self.t(label),
-                    icon,
-                    false,
-                    cx,
-                    move |this, _, cx| this.table_set_columns_alignment(table, &columns, align, cx),
-                ));
-            }
-            items.push(self.render_context_menu_separator());
-        }
-        if layout.rows {
-            for (label, row, above) in [
-                (TextKey::AddRowAbove, first_row, true),
-                (TextKey::AddRowBelow, last_row, false),
-            ] {
-                items.push(self.render_context_menu_item_with_icon(
-                    self.t(label),
-                    TABLE_ROWS_SVG,
-                    false,
-                    cx,
-                    move |this, _, cx| this.table_insert_row(table, row, above, cx),
-                ));
-            }
-        }
-        if layout.columns {
-            for (label, column, left) in [
-                (TextKey::AddColumnLeft, first_column, true),
-                (TextKey::AddColumnRight, last_column, false),
-            ] {
-                items.push(self.render_context_menu_item_with_icon(
-                    self.t(label),
-                    TABLE_COLUMNS_SVG,
-                    false,
-                    cx,
-                    move |this, _, cx| this.table_insert_column(table, column, left, cx),
-                ));
-            }
-        }
-        if layout.rows || layout.columns {
-            items.push(self.render_context_menu_separator());
-        }
-        if layout.rows {
-            items.push(self.render_context_menu_item_with_icon(
-                self.t(TextKey::DeleteRow),
-                TABLE_DELETE_SVG,
-                false,
-                cx,
-                move |this, _, cx| {
-                    if border_axis == Some(false) {
-                        this.delete_table_border_selection(cx);
-                    } else {
-                        this.table_delete_rows(table, &rows, cx);
-                    }
-                },
-            ));
-        }
-        if layout.columns {
-            items.push(self.render_context_menu_item_with_icon(
-                self.t(TextKey::DeleteColumn),
-                TABLE_DELETE_SVG,
-                false,
-                cx,
-                move |this, _, cx| {
-                    if border_axis == Some(true) {
-                        this.delete_table_border_selection(cx);
-                    } else {
-                        this.table_delete_columns(table, &columns, cx);
-                    }
-                },
-            ));
-        }
-        if layout.rows || layout.columns {
-            items.push(self.render_context_menu_separator());
-        }
-        items.push(self.render_context_menu_item_with_icon(
-            self.t(if is_front_matter {
-                TextKey::DeleteFrontMatter
-            } else {
-                TextKey::DeleteTable
-            }),
-            TABLE_GRID_SVG,
-            false,
-            cx,
-            move |this, _, cx| this.table_delete_table(table, cx),
-        ));
-        items
-    }
-
-    fn render_table_cells_context_menu(
-        &self,
-        table: usize,
-        row: usize,
-        col: usize,
-        border_axis: Option<bool>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut items = Vec::new();
-        items.push(self.render_context_menu_item_with_icon(
-            self.t(crate::i18n::TextKey::Copy),
-            MENU_COPY_SVG_PATH,
-            false,
-            cx,
-            move |this, _, cx| {
-                if border_axis.is_none()
-                    && this.table_cell_selection.is_none()
-                    && this.cursor.has_selection()
-                {
-                    this.copy_selection_to_clipboard(cx);
-                    return;
-                }
-                let text = if border_axis.is_some() {
-                    this.copy_table_border_selection()
-                } else {
-                    this.ensure_table_cell_context_selection(table, row, col);
-                    this.copy_table_cell_selection()
-                };
-                if let Some(text) = text {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                }
-            },
-        ));
-        items.push(self.render_context_menu_item_with_icon(
-            self.t(crate::i18n::TextKey::Cut),
-            MENU_CLIP_SVG_PATH,
-            false,
-            cx,
-            move |this, _, cx| {
-                if border_axis.is_none()
-                    && this.table_cell_selection.is_none()
-                    && this.cursor.has_selection()
-                {
-                    this.cut_selection_to_clipboard(cx);
-                    return;
-                }
-                if border_axis.is_some() {
-                    this.cut_table_border_selection(cx);
-                } else {
-                    this.ensure_table_cell_context_selection(table, row, col);
-                    this.cut_table_cell_selection(cx);
-                }
-            },
-        ));
-        if TableMenuLayout::new(self.block_is_front_matter(table)).paste_insert {
-            items.push(self.render_context_menu_item_with_icon(
-                crate::i18n::table_paste_label(self.ui_language, false),
-                MENU_PASTE_SVG_PATH,
-                false,
-                cx,
-                move |this, _, cx| {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                        if border_axis.is_some() {
-                            this.paste_table_border_selection(&text, cx);
-                        } else {
-                            this.ensure_table_cell_context_selection(table, row, col);
-                            this.paste_table_cell_selection(&text, false, cx);
-                        }
-                    }
-                },
-            ));
-        }
-        items.push(self.render_context_menu_item_with_icon(
-            crate::i18n::table_paste_label(self.ui_language, true),
-            MENU_PASTE_SVG_PATH,
-            false,
-            cx,
-            move |this, _, cx| {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    if border_axis.is_some() {
-                        this.paste_table_border_selection_overwrite(&text, cx);
-                    } else {
-                        this.ensure_table_cell_context_selection(table, row, col);
-                        this.paste_table_cell_selection(&text, true, cx);
-                    }
-                }
-            },
-        ));
-        items.push(self.render_context_menu_separator());
-        items.push(self.render_context_menu_item_with_icon(
-            crate::i18n::table_clear_cells_label(self.ui_language),
-            TABLE_DELETE_SVG,
-            true,
-            cx,
-            move |this, _, cx| {
-                if border_axis.is_some() {
-                    this.clear_table_border_selection(cx);
-                } else {
-                    this.ensure_table_cell_context_selection(table, row, col);
-                    this.clear_table_cell_selection(cx);
-                }
-            },
-        ));
-        items
-    }
-
     fn suppress_editor_mouse_up_for_current_menu_event(&mut self, cx: &mut Context<Self>) {
         self.suppress_next_editor_mouse_up = true;
         let editor = cx.entity().clone();
@@ -1228,7 +771,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.selection_toolbar_menu_hover = SelectionToolbarMenuHover::default();
-        self.table_adjustment_menu = TableAdjustmentMenu::default();
         self.context_menu = Some(menu);
         self.context_submenu = None;
         self.context_submenu_aim = None;
@@ -1328,13 +870,11 @@ impl EditorView {
 
     fn finish_close_context_menu(&mut self, cx: &mut Context<Self>) {
         self.selection_toolbar_menu_hover = SelectionToolbarMenuHover::default();
-        self.table_adjustment_menu = TableAdjustmentMenu::default();
         let had_menu = self.context_menu.take().is_some();
         let had_submenu = self.context_submenu.take().is_some();
         let had_submenu_aim = self.context_submenu_aim.take().is_some();
         let had_submenu_hovered = std::mem::replace(&mut self.context_submenu_hovered, false);
         let had_pane_target = self.context_menu_pane_target.take().is_some();
-        self.table_size_hover = None;
         if had_menu || had_submenu || had_submenu_aim || had_submenu_hovered || had_pane_target {
             // Dismissing a suggestion never edits the document. Only executing a
             // slash action consumes its query.
@@ -1484,10 +1024,11 @@ impl EditorView {
             .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf);
-        let mut roots = self.workspaces.clone();
-        if !self.sidebar_root.as_os_str().is_empty() && !roots.contains(&self.sidebar_root) {
-            roots.push(self.sidebar_root.clone());
-        }
+        let roots = if self.sidebar_root.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            vec![self.sidebar_root.clone()]
+        };
         self.context_menu = None;
         cx.spawn(async move |this, cx| {
             let read_path = path.clone();
@@ -1552,9 +1093,7 @@ impl EditorView {
         lexical_menu_image_path(
             raw_path,
             self.current_file_path.as_deref().and_then(Path::parent),
-            self.workspaces.first().map(PathBuf::as_path).or_else(|| {
-                (!self.sidebar_root.as_os_str().is_empty()).then_some(self.sidebar_root.as_path())
-            }),
+            (!self.sidebar_root.as_os_str().is_empty()).then_some(self.sidebar_root.as_path()),
         )
     }
 
@@ -1797,7 +1336,11 @@ impl EditorView {
         };
         let file = self.current_file_path.clone();
         let root = self.sidebar_root.clone();
-        let workspaces = self.workspaces.clone();
+        let workspaces = if root.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            vec![root.clone()]
+        };
         let default_name = source
             .split(['?', '#'])
             .next()
@@ -2108,10 +1651,8 @@ impl EditorView {
         use super::file_tree::ResourceMenuAction as Action;
         let is_root = is_root
             || is_dir
-                && self
-                    .workspaces
-                    .iter()
-                    .any(|root| moeka_fs::path::ResourcePath::local(root) == resource);
+                && !self.sidebar_root.as_os_str().is_empty()
+                && moeka_fs::path::ResourcePath::local(&self.sidebar_root) == resource;
         let paths = self.resource_menu_paths(&resource, is_root);
         let count = paths.len();
         let star_paths = paths
@@ -2163,7 +1704,6 @@ impl EditorView {
                     Action::Collapse => crate::i18n::TextKey::CollapseAllDirectories,
                     Action::Expand => crate::i18n::TextKey::ExpandAllDirectories,
                     Action::Reveal => crate::i18n::TextKey::RevealInFinder,
-                    Action::CloseWorkspace => crate::i18n::TextKey::CloseFolder,
                     _ => crate::i18n::TextKey::NewFile,
                 };
                 let label = match action {
@@ -2247,57 +1787,7 @@ impl EditorView {
     }
 
     pub(crate) fn cursor_screen_position(&self) -> Point<Pixels> {
-        if self.table_cursor_cell().is_some()
-            && let Some(geometry) = self.table_cursor_paint_bounds
-            && geometry.offset == self.cursor.offset
-        {
-            return gpui::point(geometry.paint_bounds.left(), geometry.paint_bounds.bottom());
-        }
         self.screen_position_for_offset(self.cursor.offset)
-    }
-
-    pub(crate) fn sync_table_input_menu_after_layout(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.layout_dirty
-            || self.current_pane_id() != self.focused_pane_id
-            || self.table_cursor_cell().is_none()
-            || !self
-                .table_cursor_paint_bounds
-                .is_some_and(|geometry| geometry.offset == self.cursor.offset)
-            || !self
-                .context_menu
-                .as_ref()
-                .is_some_and(|menu| matches!(menu.kind, ContextMenuKind::WikiLink))
-        {
-            return;
-        }
-        let Some(start) = self.wiki_link_start else {
-            return;
-        };
-        let Some(start_bounds) = self.table_row_bounds_for_offset(
-            window,
-            start,
-            Some(WrapBoundaryAffinityKind::Downstream),
-        ) else {
-            return;
-        };
-        let Some(cursor_bounds) = self.table_row_bounds_for_offset(
-            window,
-            self.cursor.offset,
-            self.wrap_boundary_affinity_for_offset(self.cursor.offset),
-        ) else {
-            return;
-        };
-        let position = gpui::point(start_bounds.left(), cursor_bounds.bottom());
-        if let Some(menu) = self.context_menu.as_mut()
-            && menu.position != position
-        {
-            menu.position = position;
-            cx.notify();
-        }
     }
 
     fn wiki_link_menu_position(&self, start: usize) -> Point<Pixels> {
@@ -2841,13 +2331,7 @@ impl EditorView {
                     | FormatMenuAction::Image
                     | FormatMenuAction::CalloutTip
             );
-            let cell_list_action = matches!(
-                action,
-                FormatMenuAction::Todo
-                    | FormatMenuAction::UnorderedList
-                    | FormatMenuAction::OrderedList
-            ) && self.table_cursor_cell_range().is_some();
-            if !cell_list_action {
+            {
                 if block_action {
                     self.cursor.move_to(line_end, &self.buffer);
                 } else {
@@ -3527,10 +3011,6 @@ impl EditorView {
             .when(dismiss_export_submenu, |this| {
                 this.on_mouse_move(cx.listener(|this, _, _, cx| {
                     this.dismiss_export_submenu(cx);
-                    if this.table_adjustment_menu.popup_table.take().is_some() {
-                        this.table_size_hover = None;
-                        cx.notify();
-                    }
                 }))
             })
             .on_mouse_down(
@@ -3602,113 +3082,6 @@ impl EditorView {
             }),
         )
         .into_any_element()
-    }
-
-    fn render_front_matter_type_choice_item(
-        &self,
-        target: front_matter::FrontMatterType,
-        is_active: bool,
-        disabled_reason: Option<&'static str>,
-        cx: &mut Context<Self>,
-        handler: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        let ms = &self.styles.context_menu;
-        let icon_styles = &self.styles.context_menu;
-        let enabled = disabled_reason.is_none();
-        let icon_size = self.scaled(ms.menu_format_icon_size_px);
-        let check_size = self.scaled(icon_styles.menu_item_check_size_px);
-        let (icon_col_w, gap) = menu_icon_column_metrics(
-            ms.menu_format_icon_size_px,
-            icon_styles.menu_item_check_size_px,
-            icon_styles.menu_item_action_gap_px,
-        );
-        let mut row_style = ms.item();
-        row_style.control.gap_px = gap;
-        row_style.control.disabled_opacity = 1.0;
-        let item = crate::ui::list::list_item(
-            row_style,
-            crate::style::ControlState {
-                disabled: !enabled,
-                ..Default::default()
-            },
-            self.ui_scale,
-        )
-        .id(SharedString::from(format!("front-matter-type-{target:?}")))
-        .child(
-            div()
-                .w(px(self.scaled(icon_col_w)))
-                .h(px(icon_size))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .opacity(if enabled {
-                    1.0
-                } else {
-                    self.styles.ui.spec.application.menu_disabled_label_opacity
-                })
-                .child(
-                    svg()
-                        .path(front_matter_type_icon(target))
-                        .size(px(icon_size))
-                        .text_color(icon_styles.menu_item_action_icon_color),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .opacity(if enabled {
-                    1.0
-                } else {
-                    self.styles.ui.spec.application.menu_disabled_label_opacity
-                })
-                .child(crate::i18n::front_matter_type_label(
-                    self.ui_language,
-                    front_matter_type_label_key(target),
-                )),
-        )
-        .child(
-            div()
-                .size(px(check_size))
-                .flex_none()
-                .when(is_active, |this| {
-                    this.child(
-                        svg()
-                            .path(CHECK_SVG_PATH)
-                            .size(px(check_size))
-                            .text_color(icon_styles.menu_item_check_color),
-                    )
-                }),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                this.suppress_editor_mouse_up_for_current_menu_event(cx);
-                if enabled {
-                    this.close_context_menu(cx);
-                    handler(this, cx);
-                }
-            }),
-        );
-        if let Some(reason) = disabled_reason {
-            let editor = cx.entity().clone();
-            item.tooltip(move |_, cx| {
-                cx.new(|_| FrontMatterTypeMenuTooltip {
-                    editor: editor.clone(),
-                    text: reason.into(),
-                })
-                .into()
-            })
-            .into_any_element()
-        } else {
-            item.into_any_element()
-        }
     }
 
     fn render_format_context_menu_item(
@@ -3918,7 +3291,6 @@ impl EditorView {
                 });
                 this.context_submenu_hovered = false;
                 if this.context_submenu.as_ref() != Some(&submenu_kind) {
-                    this.table_adjustment_menu = TableAdjustmentMenu::default();
                     this.context_submenu = Some(submenu_kind.clone());
                     cx.notify();
                 }
@@ -3932,7 +3304,6 @@ impl EditorView {
                     origin: event.position,
                 });
                 this.context_submenu_hovered = false;
-                this.table_adjustment_menu = TableAdjustmentMenu::default();
                 this.context_submenu = Some(submenu_kind.clone());
                 cx.notify();
             })
@@ -3951,17 +3322,7 @@ impl EditorView {
             })
             .child(row)
             .into_any_element();
-        if matches!(submenu_kind, ContextMenuKind::Table { .. }) {
-            SelectionToolbarHoverRegion {
-                child: trigger,
-                editor: cx.entity().clone(),
-                region: "table-parent-trigger",
-                menu_kind: None,
-            }
-            .into_any_element()
-        } else {
-            trigger
-        }
+        trigger
     }
 
     fn render_context_menu_separator(&self) -> AnyElement {
@@ -4000,9 +3361,7 @@ impl EditorView {
                     let mut changed = false;
                     for starred_path in &context_paths {
                         let normalized = Self::normalize_sidebar_path(starred_path);
-                        changed |= this
-                            .app_settings
-                            .remove_starred_file(&this.active_starred_workspace_key(), &normalized);
+                        changed |= this.app_settings.remove_starred_file(&normalized);
                     }
                     if changed {
                         this.app_settings.save();
@@ -4346,113 +3705,7 @@ impl EditorView {
             bar = bar.child(row);
         }
 
-        if let Some(ContextMenuKind::TableResize { table_start_line }) =
-            self.format_toolbar_table_target(active_line)
-        {
-            let kind = ContextMenuKind::TableResize { table_start_line };
-            let hover_kind = kind.clone();
-            let trigger_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-            let click_bounds = trigger_bounds.clone();
-            let label = crate::i18n::table_adjustment_label(self.ui_language, false);
-            let row = crate::ui::list::list_item(
-                self.styles.format_footer_row(),
-                Default::default(),
-                self.ui_scale,
-            )
-            .id("format-toolbar-table-adjustment")
-            .h_auto()
-            .min_h(px(self.scaled(self.styles.context_menu.menu_item_height_px)))
-            .child(
-                div()
-                    .size(px(metrics.button))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        svg()
-                            .path(FMT_TABLE_SVG)
-                            .size(px(self.scaled(fts.format_toolbar_icon_size_px)))
-                            .text_color(fts.format_toolbar_icon_color),
-                    ),
-            )
-            .child(div().flex_1().min_w_0().child(label))
-            .child(
-                svg()
-                    .path("assets/icons/navigation/right.svg")
-                    .size(px(self.scaled(12.0)))
-                    .text_color(fts.format_toolbar_icon_color),
-            )
-            .when(interactive, |this| {
-                this.on_click(cx.listener(move |this, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.open_selection_toolbar_menu(kind.clone(), click_bounds.get(), cx);
-                }))
-            });
-            bar = bar.child(SelectionToolbarHoverRegion {
-                child: div()
-                    .w_full()
-                    .on_children_prepainted(move |bounds: Vec<Bounds<Pixels>>, _, _| {
-                        trigger_bounds.set(bounds.first().copied());
-                    })
-                    .child(row)
-                    .into_any_element(),
-                editor: cx.entity().clone(),
-                region: "table-adjustment-trigger",
-                menu_kind: interactive.then_some(hover_kind),
-            });
-            bar = bar.child(
-                crate::ui::list::list_item(
-                    self.styles.format_footer_row(),
-                    Default::default(),
-                    self.ui_scale,
-                )
-                .id("format-toolbar-table-source")
-                .h_auto()
-                .min_h(px(self.scaled(self.styles.context_menu.menu_item_height_px)))
-                .child(
-                    div()
-                        .size(px(metrics.button))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            svg()
-                                .path(FMT_CODE_SVG)
-                                .size(px(self.scaled(fts.format_toolbar_icon_size_px)))
-                                .text_color(fts.format_toolbar_icon_color),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(crate::i18n::table_source_view_label(self.ui_language)),
-                )
-                .when(interactive, |this| {
-                    this.on_click(cx.listener(move |this, _, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.show_table_source(table_start_line, cx);
-                    }))
-                }),
-            );
-        }
-
         bar.into_any_element()
-    }
-
-    fn format_toolbar_table_target(&self, active_line: Option<usize>) -> Option<ContextMenuKind> {
-        let line = active_line.unwrap_or_else(|| self.cursor_line());
-        let info = self.decorations.get(line)?.table_info.as_ref()?;
-        if info.is_front_matter {
-            return None;
-        }
-        Some(ContextMenuKind::TableResize {
-            table_start_line: info.table_start_line,
-        })
     }
 
     fn render_format_toolbar_button(
@@ -4515,10 +3768,7 @@ impl EditorView {
             && self.context_menu.as_ref().is_some_and(|menu| {
                 matches!(
                     menu.kind,
-                    ContextMenuKind::FormatHeading
-                        | ContextMenuKind::FormatMore
-                        | ContextMenuKind::Table { .. }
-                        | ContextMenuKind::TableResize { .. }
+                    ContextMenuKind::FormatHeading | ContextMenuKind::FormatMore
                 )
             })
     }
@@ -4597,10 +3847,7 @@ impl EditorView {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.format_toolbar_owns_hover_menu()
-            && !matches!(self.context_submenu, Some(ContextMenuKind::Table { .. }))
-            && self.table_adjustment_menu.popup_table.is_none()
-        {
+        if !self.format_toolbar_owns_hover_menu() {
             return;
         }
         let state = &mut self.selection_toolbar_menu_hover;
@@ -4624,15 +3871,6 @@ impl EditorView {
                     if this.selection_toolbar_menu_hover.regions.is_empty() {
                         if this.format_toolbar_owns_hover_menu() {
                             this.close_context_menu_immediately(cx);
-                        } else if matches!(
-                            this.context_submenu,
-                            Some(ContextMenuKind::Table { .. })
-                        ) {
-                            this.table_adjustment_menu = TableAdjustmentMenu::default();
-                            this.context_submenu = None;
-                            this.context_submenu_hovered = false;
-                            this.table_size_hover = None;
-                            cx.notify();
                         }
                     }
                 });
@@ -4678,14 +3916,7 @@ impl EditorView {
     }
 
     fn render_format_context_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let table_submenu_kind = self
-            .context_menu
-            .as_ref()
-            .and_then(|menu| match &menu.kind {
-                ContextMenuKind::Table { .. } => Some(menu.kind.clone()),
-                _ => None,
-            });
-        if table_submenu_kind.is_none() && self.current_image_menu_target().is_some() {
+        if self.current_image_menu_target().is_some() {
             return self.render_image_context_menu(cx);
         }
 
@@ -5204,13 +4435,6 @@ impl EditorView {
         } else {
             self.cursor.offset
         };
-        if self.table_cell_for_offset(anchor_offset).is_some()
-            && let Some(geometry) = self.table_cursor_paint_bounds
-            && geometry.offset == anchor_offset
-        {
-            return f32::from(geometry.paint_bounds.size.height)
-                / self.styles.cursor.cursor_height_factor.clamp(0.1, 1.0);
-        }
         let (line, _) = self.buffer.offset_to_line_col(anchor_offset);
         self.visual_row_vertical_bounds_for_offset(anchor_offset)
             .map(|(top, bottom)| bottom - top)
@@ -5288,22 +4512,14 @@ impl EditorView {
         menu: &ContextMenu,
         submenu_kind: &ContextMenuKind,
     ) -> Option<ContextMenuPanelLayout> {
-        if !matches!(
-            menu.kind,
-            ContextMenuKind::Format | ContextMenuKind::Table { .. }
-        ) || !self.can_render_format_submenu()
-        {
+        if !matches!(menu.kind, ContextMenuKind::Format) || !self.can_render_format_submenu() {
             return None;
         }
 
         let ms = &self.styles.context_menu;
         let main_menu_width = self.scaled(ms.menu_format_width_px);
         let main_menu_height = self.format_main_menu_height();
-        let submenu_width = self.scaled(if matches!(submenu_kind, ContextMenuKind::Table { .. }) {
-            TABLE_CONTEXT_MENU_WIDTH_PX
-        } else {
-            ms.menu_format_width_px
-        });
+        let submenu_width = self.scaled(ms.menu_format_width_px);
         let submenu_height = self.format_submenu_height(submenu_kind);
         let submenu_gap = self.scaled(ms.menu_submenu_gap_px);
         let main_layout =
@@ -5337,7 +4553,6 @@ impl EditorView {
                 0.0
             }
             + separator_height;
-        let table_trigger_top = heading_trigger_top + item_height;
         let measured_trigger = match submenu_kind {
             ContextMenuKind::FormatHeading => self.format_heading_trigger_bounds.get(),
             ContextMenuKind::FormatMore => self.format_more_trigger_bounds.get(),
@@ -5368,7 +4583,6 @@ impl EditorView {
         } else {
             match submenu_kind {
                 ContextMenuKind::FormatHeading => heading_trigger_top,
-                ContextMenuKind::Table { .. } => table_trigger_top,
                 ContextMenuKind::FormatMore => main_menu_bottom - submenu_visible_height,
                 _ => main_menu_bottom - submenu_visible_height,
             }
@@ -5398,11 +4612,7 @@ impl EditorView {
         let Some(menu) = &self.context_menu else {
             return false;
         };
-        if !matches!(
-            menu.kind,
-            ContextMenuKind::Format | ContextMenuKind::Table { .. }
-        ) || self.context_submenu.is_none()
-        {
+        if !matches!(menu.kind, ContextMenuKind::Format) || self.context_submenu.is_none() {
             return false;
         }
 
@@ -5416,11 +4626,7 @@ impl EditorView {
             return false;
         };
 
-        let submenu_width = self.scaled(if matches!(submenu_kind, ContextMenuKind::Table { .. }) {
-            TABLE_CONTEXT_MENU_WIDTH_PX
-        } else {
-            self.styles.context_menu.menu_format_width_px
-        });
+        let submenu_width = self.scaled(self.styles.context_menu.menu_format_width_px);
         let submenu_height = self
             .format_submenu_height(submenu_kind)
             .min(submenu_layout.max_height);
@@ -5457,11 +4663,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ms = &self.styles.context_menu;
-        let table_resize_panel = panel_id == "table-cells-popup"
-            || self
-                .context_menu
-                .as_ref()
-                .is_some_and(|menu| matches!(menu.kind, ContextMenuKind::TableResize { .. }));
+        let table_resize_panel = panel_id == "table-cells-popup";
         let fixed_corner_padding = !table_resize_panel
             && self.styles.ui.base_spec.appearance.corners == crate::style::UiCorners::Full;
 
@@ -5531,44 +4733,15 @@ impl EditorView {
             .on_mouse_move(cx.listener(|_this, _event, _window, cx| {
                 cx.stop_propagation();
             }))
-            .on_scroll_wheel(cx.listener(|_this, _event, _window, cx| {
+            .on_scroll(cx.listener(|_this, _event, _window, cx| {
                 cx.stop_propagation();
             }));
 
-        let menu_div = if !self.format_toolbar_owns_hover_menu()
-            && self
-                .context_menu
-                .as_ref()
-                .is_some_and(|menu| matches!(menu.kind, ContextMenuKind::TableResize { .. }))
-        {
-            menu_div.on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                if !*hovered {
-                    this.close_context_menu(cx);
-                }
-            }))
-        } else {
-            menu_div
-        };
-        let is_table_panel = (panel_id == "context-submenu"
-            && matches!(self.context_submenu, Some(ContextMenuKind::Table { .. })))
-            || (panel_id == "context-menu"
-                && self.format_toolbar_owns_hover_menu()
-                && matches!(
-                    self.context_menu.as_ref().map(|menu| &menu.kind),
-                    Some(ContextMenuKind::Table { .. })
-                ));
-        if self.format_toolbar_owns_hover_menu()
-            || is_table_panel
-            || panel_id == "table-cells-popup"
-        {
+        if self.format_toolbar_owns_hover_menu() || panel_id == "table-cells-popup" {
             return SelectionToolbarHoverRegion {
                 child: menu_div.into_any_element(),
                 editor: cx.entity().clone(),
-                region: if is_table_panel {
-                    "table-adjustment-menu"
-                } else {
-                    panel_id
-                },
+                region: panel_id,
                 menu_kind: None,
             }
             .into_any_element();
@@ -5608,12 +4781,7 @@ impl EditorView {
     }
 
     fn can_render_format_submenu(&self) -> bool {
-        let table_context = self
-            .context_menu
-            .as_ref()
-            .is_some_and(|menu| matches!(menu.kind, ContextMenuKind::Table { .. }));
-        self.slash_menu_start.is_none()
-            && (table_context || self.current_image_menu_target().is_none())
+        self.slash_menu_start.is_none() && self.current_image_menu_target().is_none()
     }
 
     fn context_menu_separator_block_height(&self) -> f32 {
@@ -5644,13 +4812,6 @@ impl EditorView {
         padding + item_height * 7.0
     }
 
-    fn table_context_menu_height(&self, is_front_matter: bool) -> f32 {
-        let (items, separators) = TableMenuLayout::new(is_front_matter).counts();
-        self.scaled(self.styles.context_menu.menu_padding_y_px) * 2.0
-            + self.scaled(self.styles.context_menu.menu_item_height_px) * items as f32
-            + self.context_menu_separator_block_height() * separators as f32
-    }
-
     fn format_submenu_height(&self, submenu_kind: &ContextMenuKind) -> f32 {
         match submenu_kind {
             ContextMenuKind::Export { .. } => {
@@ -5659,12 +4820,6 @@ impl EditorView {
             }
             ContextMenuKind::FormatHeading => self.format_heading_menu_height(),
             ContextMenuKind::FormatMore => self.format_more_menu_height(),
-            ContextMenuKind::TableBorder {
-                table_start_line, ..
-            } => self.table_context_menu_height(self.block_is_front_matter(*table_start_line)),
-            ContextMenuKind::Table {
-                table_start_line, ..
-            } => self.table_context_menu_height(self.block_is_front_matter(*table_start_line)),
             _ => self.format_more_menu_height(),
         }
     }
@@ -5823,183 +4978,6 @@ impl EditorView {
         }
     }
 
-    fn render_table_context_submenu(
-        &self,
-        table_start_line: usize,
-        row: usize,
-        col: usize,
-        border_axis: Option<bool>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let border = border_axis.and_then(|is_column| {
-            self.table_handles.selection.as_ref().filter(|selection| {
-                selection.table_start_line == table_start_line
-                    && selection.is_column == is_column
-                    && selection.contains(if is_column { col } else { row })
-            })
-        });
-        let selection = self
-            .table_cell_selection
-            .as_ref()
-            .filter(|selection| selection.contains(table_start_line, row, col));
-        let (first_row, last_row, first_column, last_column) = selection
-            .map(|selection| selection.insertion_edges())
-            .unwrap_or((row, row, col, col));
-        let selected_rows = selection
-            .map(|selection| selection.rows.clone().collect::<Vec<_>>())
-            .unwrap_or_else(|| vec![row]);
-        let selected_columns = selection
-            .map(|selection| selection.columns.clone().collect::<Vec<_>>())
-            .unwrap_or_else(|| vec![col]);
-        let is_front_matter = self
-            .decorations
-            .get(table_start_line)
-            .and_then(|dec| dec.table_info.as_ref())
-            .is_some_and(|info| info.is_front_matter);
-        let target = if let Some(is_column) = border_axis {
-            TableMenuSelection::for_border(
-                table_start_line,
-                is_column,
-                if is_column { col } else { row },
-                border,
-                is_front_matter,
-            )
-        } else {
-            TableMenuSelection {
-                table: table_start_line,
-                rows: selected_rows,
-                columns: selected_columns,
-                first_row,
-                last_row,
-                first_column,
-                last_column,
-                is_front_matter,
-                border_axis: None,
-            }
-        };
-        let mut items = self.render_table_structure_menu(target, cx);
-        items.push(self.render_context_menu_separator());
-        items.extend(self.render_table_cells_context_menu(
-            table_start_line,
-            row,
-            col,
-            border_axis,
-            cx,
-        ));
-        items
-    }
-
-    fn render_table_size_picker(
-        &self,
-        table_start_line: usize,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        const MAX_ROWS: usize = crate::table_ops::TABLE_SIZE_PICKER_MAX_ROWS;
-        const MAX_COLUMNS: usize = crate::table_ops::TABLE_SIZE_PICKER_MAX_COLUMNS;
-
-        let (current_rows, current_columns) = self
-            .table_lines_for_block(table_start_line)
-            .map(|(_, _, lines)| {
-                let model = crate::table_ops::parse_table_block(&lines);
-                (model.data_rows.len().max(1), model.col_count.max(1))
-            })
-            .unwrap_or((1, 1));
-        let (hover_rows, hover_columns) = self
-            .table_size_hover
-            .unwrap_or((current_rows.min(MAX_ROWS), current_columns.min(MAX_COLUMNS)));
-        let ms = &self.styles.context_menu;
-        let grid_style = self.styles.table_size_grid();
-        let gap = self.scaled(grid_style.gap_px);
-        let padding = self.scaled(ms.menu_padding_y_px);
-        let mut rows = Vec::with_capacity(MAX_ROWS);
-
-        for row in 1..=MAX_ROWS {
-            let mut cells = Vec::with_capacity(MAX_COLUMNS);
-            for column in 1..=MAX_COLUMNS {
-                let hovered = row <= hover_rows && column <= hover_columns;
-                let currently_covered = row <= current_rows && column <= current_columns;
-                let cell = crate::ui::list::selection_grid_cell(
-                    grid_style,
-                    currently_covered,
-                    false,
-                    self.ui_scale,
-                )
-                .id(SharedString::from(format!(
-                    "table-size-{table_start_line}-{row}-{column}"
-                )))
-                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered && this.table_size_hover != Some((row, column)) {
-                        this.table_size_hover = Some((row, column));
-                        cx.notify();
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        this.table_resize(table_start_line, row, column, cx);
-                    }),
-                );
-                cells.push(crate::ui::motion::transition(
-                    ("table-grid-hover", row * MAX_COLUMNS + column),
-                    cell,
-                    if hovered { 1.0 } else { 0.0 },
-                    None,
-                    self.styles
-                        .ui
-                        .spec
-                        .motion_duration(self.styles.ui.spec.hover_motion_duration),
-                    self.styles.ui.spec.easing,
-                    move |cell, progress| {
-                        cell.bg(gpui::interpolate_color(
-                            if currently_covered {
-                                grid_style.current
-                            } else {
-                                gpui::transparent_black()
-                            },
-                            if currently_covered {
-                                grid_style.overlap
-                            } else {
-                                grid_style.hover
-                            },
-                            progress,
-                        ))
-                        .border_color(gpui::interpolate_color(
-                            if currently_covered {
-                                grid_style.active_border
-                            } else {
-                                grid_style.border
-                            },
-                            grid_style.active_border,
-                            progress,
-                        ))
-                    },
-                ));
-            }
-            rows.push(div().flex().gap(px(gap)).children(cells));
-        }
-
-        vec![
-            div()
-                .p(px(padding))
-                .flex()
-                .flex_col()
-                .gap(px(gap))
-                .child(
-                    div()
-                        .h(px(self.scaled(ms.menu_item_height_px) - padding))
-                        .flex()
-                        .items_center()
-                        .text_size(px(self.scaled(ms.menu_item_font_size_px)))
-                        .text_color(ms.menu_item_primary_text_color)
-                        .child(format!("{} × {}", hover_columns, hover_rows)),
-                )
-                .children(rows)
-                .into_any_element(),
-        ]
-    }
-
     pub(crate) fn render_context_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(menu) = &self.context_menu else {
             return div().into_any_element();
@@ -6155,109 +5133,6 @@ impl EditorView {
                     self.styles.context_menu.menu_format_width_px
                 }),
             ),
-            ContextMenuKind::FrontMatterType {
-                line,
-                pane_id,
-                tab_id,
-                source,
-            } => {
-                let context_matches = front_matter_type_menu_matches(
-                    self.current_pane_id(),
-                    self.active_tab_id.as_deref(),
-                    self.buffer.text(),
-                    *pane_id,
-                    tab_id.as_deref(),
-                    source.as_ref(),
-                );
-                let current = if context_matches {
-                    front_matter::property_type(&self.buffer, &self.decorations, *line)
-                } else {
-                    None
-                };
-                let read_only = self.active_tab_is_read_only();
-                let label = |key| crate::i18n::front_matter_type_label(self.ui_language, key);
-
-                let ms = &self.styles.context_menu;
-                let icon_styles = &self.styles.context_menu;
-                let text_width = front_matter::TYPES
-                    .iter()
-                    .map(|ty| {
-                        shortcut::estimate_text_width(
-                            label(front_matter_type_label_key(*ty)),
-                            self.scaled(ms.menu_item_font_size_px),
-                        )
-                    })
-                    .fold(0.0, f32::max);
-                let (icon_col_w, gap) = menu_icon_column_metrics(
-                    ms.menu_format_icon_size_px,
-                    icon_styles.menu_item_check_size_px,
-                    icon_styles.menu_item_action_gap_px,
-                );
-                let width = (text_width
-                    + self.scaled(
-                        2.0 * ms.menu_border_width_px
-                            + 2.0 * ms.menu_item_padding_x_px
-                            + icon_col_w
-                            + 2.0 * gap
-                            + icon_styles.menu_item_check_size_px,
-                    ))
-                .ceil();
-                let mut items = Vec::with_capacity(front_matter::TYPES.len());
-                for target in front_matter::TYPES {
-                    let enabled =
-                        front_matter_type_choice_enabled(current, target, read_only, || {
-                            front_matter::type_change_edit(
-                                &self.buffer,
-                                &self.decorations,
-                                *line,
-                                target,
-                            )
-                            .is_some()
-                        });
-                    let disabled_reason = if enabled {
-                        None
-                    } else if !context_matches || current.is_none() {
-                        Some(label("changed"))
-                    } else if read_only {
-                        Some(label("read_only"))
-                    } else {
-                        Some(label("changed"))
-                    };
-                    let line = *line;
-                    let pane_id = *pane_id;
-                    let tab_id = tab_id.clone();
-                    let source = source.clone();
-                    items.push(self.render_front_matter_type_choice_item(
-                        target,
-                        current == Some(target),
-                        disabled_reason,
-                        cx,
-                        move |this, cx| {
-                            if !front_matter_type_menu_matches(
-                                this.current_pane_id(),
-                                this.active_tab_id.as_deref(),
-                                this.buffer.text(),
-                                pane_id,
-                                tab_id.as_deref(),
-                                source.as_ref(),
-                            ) || this.active_tab_is_read_only()
-                            {
-                                return;
-                            }
-                            let Some(current) =
-                                front_matter::property_type(&this.buffer, &this.decorations, line)
-                            else {
-                                return;
-                            };
-                            if current == target {
-                                return;
-                            }
-                            this.change_front_matter_type(line, target, cx);
-                        },
-                    ));
-                }
-                (items, width)
-            }
             ContextMenuKind::Image => {
                 let mut items = Vec::new();
                 items.push(self.render_context_menu_item_with_icon(
@@ -6392,32 +5267,6 @@ impl EditorView {
                     self.scaled(self.styles.context_menu.menu_tab_width_px),
                 )
             }
-            ContextMenuKind::TableBorder {
-                table_start_line,
-                is_column,
-                index,
-            } => (
-                self.render_table_context_submenu(
-                    *table_start_line,
-                    if *is_column { 0 } else { *index },
-                    if *is_column { *index } else { 0 },
-                    Some(*is_column),
-                    cx,
-                ),
-                self.scaled(TABLE_CONTEXT_MENU_WIDTH_PX),
-            ),
-            ContextMenuKind::Table {
-                table_start_line,
-                row,
-                col,
-            } => (
-                self.render_table_context_submenu(*table_start_line, *row, *col, None, cx),
-                self.scaled(TABLE_CONTEXT_MENU_WIDTH_PX),
-            ),
-            ContextMenuKind::TableResize { table_start_line } => (
-                self.render_table_size_picker(*table_start_line, cx),
-                self.scaled(105.0),
-            ),
         };
 
         let estimated_menu_height =
@@ -6425,13 +5274,6 @@ impl EditorView {
                 // Choose the side using the unfiltered height. Otherwise narrowing
                 // the query can flip the menu across the anchor row mid-typing.
                 self.estimated_context_menu_height(self.slash_menu_items().len())
-            } else if matches!(menu.kind, ContextMenuKind::TableResize { .. }) {
-                self.scaled(105.0 + self.styles.context_menu.menu_item_height_px)
-            } else if matches!(
-                menu.kind,
-                ContextMenuKind::Table { .. } | ContextMenuKind::TableBorder { .. }
-            ) {
-                self.format_submenu_height(&menu.kind)
             } else {
                 self.estimated_context_menu_height(items.len())
             };
@@ -6452,10 +5294,7 @@ impl EditorView {
         let mut layout = if let Some(bounds) = toolbar_bounds.filter(|_| {
             matches!(
                 menu.kind,
-                ContextMenuKind::FormatHeading
-                    | ContextMenuKind::FormatMore
-                    | ContextMenuKind::Table { .. }
-                    | ContextMenuKind::TableResize { .. }
+                ContextMenuKind::FormatHeading | ContextMenuKind::FormatMore
             )
         }) {
             let border_w = self.styles.window.window_border_width_px;
@@ -6477,15 +5316,9 @@ impl EditorView {
                 overlay_height,
                 gap,
                 margin,
-                matches!(
-                    menu.kind,
-                    ContextMenuKind::FormatMore | ContextMenuKind::Table { .. }
-                ),
+                matches!(menu.kind, ContextMenuKind::FormatMore),
             );
-            let align_bottom = matches!(
-                menu.kind,
-                ContextMenuKind::FormatMore | ContextMenuKind::Table { .. }
-            );
+            let align_bottom = matches!(menu.kind, ContextMenuKind::FormatMore);
             ContextMenuPanelLayout {
                 left,
                 estimated_top: if align_bottom { 0.0 } else { top },
@@ -6514,21 +5347,12 @@ impl EditorView {
             layout.bottom_anchor = Some(bottom_anchor);
             layout.max_height = (layout.overlay_height - bottom_anchor - margin).max(1.0);
         }
-        if matches!(menu.kind, ContextMenuKind::TableResize { .. }) && toolbar_bounds.is_none() {
-            let (anchor_x, anchor_y) = self.context_menu_overlay_coordinates(anchor_position);
-            layout.left = anchor_x;
-            layout.estimated_top = anchor_y;
-            layout.bottom_anchor = None;
-            layout.max_height = (layout.overlay_height - anchor_y).max(1.0);
-        }
         let main_menu = self.render_context_menu_panel("context-menu", layout, width, items, cx);
 
         let export_submenu_open =
             matches!(self.context_submenu, Some(ContextMenuKind::Export { .. }));
-        let format_submenu_open = matches!(
-            menu.kind,
-            ContextMenuKind::Format | ContextMenuKind::Table { .. }
-        ) && self.context_submenu.is_some()
+        let format_submenu_open = matches!(menu.kind, ContextMenuKind::Format)
+            && self.context_submenu.is_some()
             && !self.format_toolbar_owns_hover_menu()
             && self.can_render_format_submenu();
         let submenu = if export_submenu_open || format_submenu_open {
@@ -6541,17 +5365,10 @@ impl EditorView {
                 Some(ContextMenuKind::FormatMore) => {
                     self.render_format_more_context_menu(false, cx)
                 }
-                Some(ContextMenuKind::Table {
-                    table_start_line,
-                    row,
-                    col,
-                }) => self.render_table_context_submenu(*table_start_line, *row, *col, None, cx),
                 _ => Vec::new(),
             };
             let submenu_width = if export_submenu_open {
                 self.scaled(self.styles.context_menu.menu_export_width_px)
-            } else if matches!(submenu_kind, Some(ContextMenuKind::Table { .. })) {
-                self.scaled(TABLE_CONTEXT_MENU_WIDTH_PX)
             } else {
                 self.scaled(self.styles.context_menu.menu_format_width_px)
             };
@@ -6587,42 +5404,6 @@ impl EditorView {
             None
         };
 
-        let active_table = match menu.kind {
-            ContextMenuKind::Table {
-                table_start_line, ..
-            } => Some(table_start_line),
-            _ => match self.context_submenu {
-                Some(ContextMenuKind::Table {
-                    table_start_line, ..
-                }) => Some(table_start_line),
-                _ => None,
-            },
-        };
-        let cells_popup = self
-            .table_adjustment_menu
-            .popup_table
-            .filter(|table| Some(*table) == active_table)
-            .zip(self.table_adjustment_menu.bounds.get())
-            .map(|(table_start_line, bounds)| {
-                let (left, top) = self.context_menu_overlay_coordinates(bounds.origin);
-                let popup_width = self.scaled(105.0);
-                let gap = self.scaled(self.styles.context_menu.menu_submenu_gap_px);
-                let popup_layout = table_cells_popup_layout(
-                    Bounds::new(Point::new(px(left), px(top)), bounds.size),
-                    layout,
-                    popup_width,
-                    gap,
-                );
-                let picker = self.render_table_size_picker(table_start_line, cx);
-                self.render_context_menu_panel(
-                    "table-cells-popup",
-                    popup_layout,
-                    popup_width,
-                    picker,
-                    cx,
-                )
-            });
-
         let mut backdrop = Vec::new();
         if let Some(bounds) = toolbar_bounds {
             let (left, top) = self.context_menu_overlay_coordinates(bounds.origin);
@@ -6647,24 +5428,22 @@ impl EditorView {
                         .w(px(width.max(0.0)))
                         .h(px(height.max(0.0)))
                         .occlude()
-                        .on_scroll_wheel(cx.listener(
-                            |this, event: &gpui::ScrollWheelEvent, window, cx| {
-                                let over_editor = this
-                                    .line_format_toolbar_line
-                                    .and_then(|line| {
-                                        this.line_format_toolbar_geometries
-                                            .iter()
-                                            .find(|geometry| geometry.line == line)
-                                    })
-                                    .is_some_and(|geometry| {
-                                        geometry.viewport.contains(&event.position)
-                                    });
-                                if over_editor {
-                                    this.on_scroll(event, window, cx);
-                                }
-                                cx.stop_propagation();
-                            },
-                        ))
+                        .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, window, cx| {
+                            let over_editor = this
+                                .line_format_toolbar_line
+                                .and_then(|line| {
+                                    this.line_format_toolbar_geometries
+                                        .iter()
+                                        .find(|geometry| geometry.line == line)
+                                })
+                                .is_some_and(|geometry| {
+                                    geometry.viewport.contains(&event.position)
+                                });
+                            if over_editor {
+                                this.on_scroll(event, window, cx);
+                            }
+                            cx.stop_propagation();
+                        }))
                         .into_any_element(),
                 );
             }
@@ -6715,7 +5494,6 @@ impl EditorView {
             .children(backdrop)
             .child(main_menu)
             .when_some(submenu, |this, submenu| this.child(submenu))
-            .when_some(cells_popup, |this, popup| this.child(popup))
             .into_any_element()
     }
 }
@@ -6804,228 +5582,6 @@ fn line_format_action(block_type: &BlockType) -> FormatMenuAction {
         BlockType::HorizontalRule => FormatMenuAction::HorizontalRule,
         BlockType::Table => FormatMenuAction::Table,
         BlockType::Normal | BlockType::Heading(_) => FormatMenuAction::Paragraph,
-    }
-}
-
-#[cfg(test)]
-mod front_matter_type_menu_tests {
-    use super::{
-        front_matter, front_matter_type_choice_enabled, front_matter_type_label_key,
-        front_matter_type_menu_matches,
-    };
-    use front_matter::FrontMatterType as Type;
-
-    #[test]
-    fn type_menu_requires_the_same_pane_tab_and_entire_source() {
-        let source = "---\nvalue: hello\n---\nbody\n";
-        assert!(front_matter_type_menu_matches(
-            1,
-            Some("tab"),
-            source,
-            1,
-            Some("tab"),
-            source,
-        ));
-        assert!(front_matter_type_menu_matches(
-            1, None, source, 1, None, source
-        ));
-        assert!(!front_matter_type_menu_matches(
-            2,
-            Some("tab"),
-            source,
-            1,
-            Some("tab"),
-            source,
-        ));
-        assert!(!front_matter_type_menu_matches(
-            1,
-            Some("other"),
-            source,
-            1,
-            Some("tab"),
-            source,
-        ));
-        assert!(!front_matter_type_menu_matches(
-            1,
-            None,
-            source,
-            1,
-            Some("tab"),
-            source,
-        ));
-        assert!(!front_matter_type_menu_matches(
-            1,
-            Some("tab"),
-            "---\nvalue: hello\n---\nchanged body\n",
-            1,
-            Some("tab"),
-            source,
-        ));
-    }
-
-    #[test]
-    fn stale_context_disables_all_choices_without_planning() {
-        let source = "---\nvalue: !custom hello\n---\nbody\n";
-        let buffer = crate::buffer::Buffer::from_text(source);
-        let decorations = crate::markdown::parse_decorations(source);
-        for (pane, tab, current_source) in [
-            (2, Some("tab"), source),
-            (1, Some("other"), source),
-            (1, None, source),
-            (
-                1,
-                Some("tab"),
-                "---\nvalue: !custom hello\n---\nchanged body\n",
-            ),
-            (1, Some("tab"), "---\nvalue: changed\n---\nbody\n"),
-        ] {
-            let context_matches =
-                front_matter_type_menu_matches(pane, tab, current_source, 1, Some("tab"), source);
-            let current = if context_matches {
-                front_matter::property_type(&buffer, &decorations, 1)
-            } else {
-                None
-            };
-            assert!(!context_matches);
-            for target in front_matter::TYPES {
-                assert!(!front_matter_type_choice_enabled(
-                    current,
-                    target,
-                    false,
-                    || panic!("stale contexts must not plan edits"),
-                ));
-            }
-        }
-    }
-
-    #[test]
-    fn unavailable_and_current_choices_skip_conversion_planning() {
-        let must_not_plan = || panic!("conversion planning should be skipped");
-        for target in front_matter::TYPES {
-            assert!(!front_matter_type_choice_enabled(
-                None,
-                target,
-                false,
-                must_not_plan,
-            ));
-            assert!(front_matter_type_choice_enabled(
-                Some(target),
-                target,
-                false,
-                must_not_plan,
-            ));
-            for current in front_matter::TYPES.into_iter().chain([Type::Raw]) {
-                assert!(!front_matter_type_choice_enabled(
-                    Some(current),
-                    target,
-                    true,
-                    must_not_plan,
-                ));
-            }
-        }
-        assert!(!front_matter_type_choice_enabled(
-            Some(Type::Text),
-            Type::Raw,
-            false,
-            must_not_plan,
-        ));
-    }
-
-    #[test]
-    fn every_source_type_can_choose_every_selectable_type() {
-        for current in front_matter::TYPES.into_iter().chain([Type::Raw]) {
-            for target in front_matter::TYPES {
-                assert!(front_matter_type_choice_enabled(
-                    Some(current),
-                    target,
-                    false,
-                    || true,
-                ));
-            }
-        }
-    }
-
-    #[test]
-    fn choices_still_require_a_lexically_valid_edit_plan() {
-        for current in front_matter::TYPES.into_iter().chain([Type::Raw]) {
-            for target in front_matter::TYPES {
-                assert_eq!(
-                    front_matter_type_choice_enabled(Some(current), target, false, || false),
-                    current == target,
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn lossy_raw_and_collection_choices_follow_the_reset_capable_plan() {
-        for source in [
-            "---\nvalue: hello\n---\n",
-            "---\nvalue: |-\n  hello\n  world\n---\n",
-            "---\nvalue: true\n---\n",
-            "---\nvalue: 2026-10-13\n---\n",
-            "---\nvalue: 2026-10-13T12:30:00\n---\n",
-            "---\nvalue: [hello, world]\n---\n",
-            "---\nvalue: 42\n---\n",
-            "---\nvalue: null\n---\n",
-            "---\nvalue: {nested: value}\n---\n",
-            "---\nvalue: !custom hello\n---\n",
-            "---\nvalue: &anchor hello\n---\n",
-            "---\nvalue: *anchor\n---\n",
-            "---\nvalue:\n  nested: value\n  # child comment\n---\n",
-        ] {
-            let buffer = crate::buffer::Buffer::from_text(source);
-            let decorations = crate::markdown::parse_decorations(source);
-            let current = front_matter::property_type(&buffer, &decorations, 1);
-            assert!(current.is_some(), "{source}");
-            for target in front_matter::TYPES {
-                assert!(
-                    front_matter_type_choice_enabled(current, target, false, || {
-                        front_matter::type_change_edit(&buffer, &decorations, 1, target).is_some()
-                    }),
-                    "{current:?} -> {target:?}: {source}",
-                );
-                assert_eq!(buffer.text(), source);
-            }
-        }
-    }
-
-    #[test]
-    fn non_property_contexts_disable_all_choices_without_planning() {
-        let source = "---\n# comment\nvalue:\n  - child\n---\nbody\n";
-        let buffer = crate::buffer::Buffer::from_text(source);
-        let decorations = crate::markdown::parse_decorations(source);
-        for line in [0, 1, 3, 4, 5, buffer.line_count()] {
-            let current = front_matter::property_type(&buffer, &decorations, line);
-            assert_eq!(current, None, "line {line}");
-            for target in front_matter::TYPES {
-                assert!(!front_matter_type_choice_enabled(
-                    current,
-                    target,
-                    false,
-                    || panic!("non-property contexts must not plan edits"),
-                ));
-                assert!(
-                    front_matter::type_change_edit(&buffer, &decorations, line, target).is_none()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn exactly_nine_distinct_types_are_selectable_and_raw_is_not_one() {
-        let keys: std::collections::HashSet<_> = front_matter::TYPES
-            .iter()
-            .copied()
-            .map(front_matter_type_label_key)
-            .collect();
-        assert_eq!(keys.len(), 9);
-        assert!(!keys.contains(front_matter_type_label_key(Type::Raw)));
-        for &language in crate::i18n::UiLanguage::supported() {
-            for key in &keys {
-                assert!(!crate::i18n::front_matter_type_label(language, key).is_empty());
-            }
-        }
     }
 }
 
@@ -7206,32 +5762,6 @@ mod submenu_layout_tests {
     use super::{aligned_submenu_top, toolbar_side_menu_position};
 
     #[test]
-    fn cell_picker_stays_top_aligned_and_switches_sides_near_window_edges() {
-        let overlay = super::ContextMenuPanelLayout {
-            left: 0.0,
-            estimated_top: 0.0,
-            max_height: 600.0,
-            bottom_anchor: None,
-            overlay_width: 800.0,
-            overlay_height: 600.0,
-            margin: 8.0,
-        };
-        for (left, top, expected_left, expected_height) in
-            [(200.0, 120.0, 424.0, 472.0), (550.0, 510.0, 441.0, 82.0)]
-        {
-            let parent = gpui::Bounds::new(
-                gpui::point(gpui::px(left), gpui::px(top)),
-                gpui::size(gpui::px(220.0), gpui::px(200.0)),
-            );
-            let layout = super::table_cells_popup_layout(parent, overlay, 105.0, 4.0);
-            assert_eq!(layout.left, expected_left);
-            assert_eq!(layout.estimated_top, top);
-            assert_eq!(layout.max_height, expected_height);
-            assert!(layout.bottom_anchor.is_none());
-        }
-    }
-
-    #[test]
     fn submenu_top_aligns_with_trigger_when_space_below_is_available() {
         assert_eq!(aligned_submenu_top(120.0, 144.0, 180.0, 600.0, 8.0), 120.0);
     }
@@ -7255,91 +5785,5 @@ mod submenu_layout_tests {
             ),
             (486.0, 350.0)
         );
-    }
-}
-
-#[cfg(test)]
-mod table_menu_tests {
-    use super::{TableMenuLayout, TableMenuSelection};
-    use crate::editor::table_handles::TableBorderSelection;
-
-    #[test]
-    fn handles_only_target_the_selected_structural_axis() {
-        let columns = TableBorderSelection {
-            table_start_line: 7,
-            is_column: true,
-            anchor: 3,
-            indices: vec![1, 3],
-        };
-        let target = TableMenuSelection::for_border(7, true, 3, Some(&columns), false);
-        assert_eq!(target.rows, [0]);
-        assert_eq!(target.columns, [1, 3]);
-        assert_eq!((target.first_column, target.last_column), (1, 3));
-        let layout = TableMenuLayout::new(false);
-        assert!(layout.rows && layout.columns && layout.alignment);
-
-        let rows = TableBorderSelection {
-            table_start_line: 7,
-            is_column: false,
-            anchor: 2,
-            indices: vec![2, 4],
-        };
-        let target = TableMenuSelection::for_border(7, false, 4, Some(&rows), false);
-        assert_eq!(target.rows, [2, 4]);
-        assert_eq!(target.columns, [0]);
-        assert_eq!((target.first_row, target.last_row), (2, 4));
-        let layout = TableMenuLayout::new(false);
-        assert!(layout.rows && layout.columns && layout.alignment);
-    }
-
-    #[test]
-    fn front_matter_column_handle_has_the_cell_menu_structure() {
-        let target = TableMenuSelection::for_border(7, true, 0, None, true);
-        assert_eq!(target.rows, [0]);
-        let layout = TableMenuLayout::new(target.is_front_matter);
-        assert!(layout.rows && !layout.columns && !layout.alignment);
-        assert_eq!(layout.counts(), (8, 4));
-    }
-
-    #[test]
-    fn table_menu_height_counts_match_items_and_separators_by_context() {
-        assert_eq!(TableMenuLayout::new(false).counts(), (15, 5));
-        assert_eq!(TableMenuLayout::new(true).counts(), (8, 4));
-    }
-
-    #[test]
-    fn cross_axis_delete_targets_only_the_clicked_row_or_column() {
-        let lines = [
-            "| A | B | C |",
-            "| --- | --- | --- |",
-            "| a | b | c |",
-            "| d | e | f |",
-        ]
-        .map(str::to_string);
-        let all_columns = TableBorderSelection {
-            table_start_line: 0,
-            is_column: true,
-            anchor: 0,
-            indices: vec![0, 1, 2],
-        };
-        let target = TableMenuSelection::for_border(0, true, 1, Some(&all_columns), false);
-        assert_eq!(target.rows, [0]);
-        let updated = crate::table_ops::delete_rows_at(&lines, &target.rows);
-        let model = crate::table_ops::parse_table_block(&updated);
-        assert_eq!(model.header_cells, ["a", "b", "c"]);
-        assert_eq!(model.data_rows, [["d", "e", "f"]]);
-
-        let all_rows = TableBorderSelection {
-            table_start_line: 0,
-            is_column: false,
-            anchor: 0,
-            indices: vec![0, 1, 2],
-        };
-        let target = TableMenuSelection::for_border(0, false, 1, Some(&all_rows), false);
-        assert_eq!(target.columns, [0]);
-        let updated = crate::table_ops::delete_columns_at(&lines, &target.columns);
-        let model = crate::table_ops::parse_table_block(&updated);
-        assert_eq!(model.header_cells, ["B", "C"]);
-        assert_eq!(model.data_rows, [["b", "c"], ["e", "f"]]);
     }
 }

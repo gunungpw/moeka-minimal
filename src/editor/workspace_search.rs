@@ -482,7 +482,7 @@ impl EditorView {
                 input.set_text(&query, cx);
                 input.select_all(cx);
             });
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
 
         cx.notify();
@@ -497,7 +497,7 @@ impl EditorView {
         self.workspace_search_blur_sub = None;
         self.workspace_search_input_focused = false;
         self.clear_workspace_search_preview_state();
-        window.focus(&self.focus_handle(cx));
+        window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -1466,10 +1466,10 @@ impl EditorView {
                     Some(self.new_workspace_search_filter_input(false, cx));
             }
             if let Some(editor) = &self.workspace_search_include_editor {
-                editor.focus_handle(cx).focus(window);
+                editor.focus_handle(cx).focus(window, cx);
             }
         } else if let Some(editor) = &self.workspace_search_editor {
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
     }
@@ -2315,7 +2315,7 @@ impl EditorView {
                             .h_full()
                             .min_h(px(0.0))
                             .overflow_y_scroll()
-                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            .on_scroll(cx.listener(|this, _, _, cx| {
                                 if this
                                     .workspace_search_disclosure
                                     .borrow_mut()

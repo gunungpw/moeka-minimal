@@ -308,54 +308,6 @@ impl ThemeColorField {
         Self::StatusSuccess,
         Self::StatusWarning,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::TextPrimary => "text_primary",
-            Self::TextSecondary => "text_secondary",
-            Self::TextBright => "text_bright",
-            Self::TextAccent => "text_accent",
-            Self::TextDanger => "text_danger",
-            Self::TextOnAccent => "text_on_accent",
-            Self::TextWarning => "text_warning",
-            Self::TextWarningHover => "text_warning_hover",
-            Self::BgPrimary => "bg_primary",
-            Self::BgSecondary => "bg_secondary",
-            Self::BgTertiary => "bg_tertiary",
-            Self::BgElevated => "bg_elevated",
-            Self::BgHover => "bg_hover",
-            Self::BgSelected => "bg_selected",
-            Self::BgBar => "bg_bar",
-            Self::BgTab => "bg_tab",
-            Self::BgTabHover => "bg_tab_hover",
-            Self::BgTabActive => "bg_tab_active",
-            Self::BgCode => "bg_code",
-            Self::BgCodeInline => "bg_code_inline",
-            Self::BorderPrimary => "border_primary",
-            Self::BorderSecondary => "border_secondary",
-            Self::BorderTertiary => "border_tertiary",
-            Self::BorderDecorative => "border_decorative",
-            Self::BorderCodeBlock => "border_code_block",
-            Self::WindowBorder => "window_border",
-            Self::Cursor => "cursor",
-            Self::Selection => "selection",
-            Self::LineHighlight => "line_highlight",
-            Self::Heading => "heading",
-            Self::Bold => "bold",
-            Self::Italic => "italic",
-            Self::Strikethrough => "strikethrough",
-            Self::InlineCode => "inline_code",
-            Self::InlineCodeBg => "inline_code_bg",
-            Self::HighlightBg => "highlight_bg",
-            Self::Link => "link",
-            Self::SyntaxMarker => "syntax_marker",
-            Self::ListMarker => "list_marker",
-            Self::CheckboxChecked => "checkbox_checked",
-            Self::GutterHeading => "gutter_heading",
-            Self::StatusSuccess => "status_success",
-            Self::StatusWarning => "status_warning",
-        }
-    }
 }
 
 #[macro_export]
@@ -1780,16 +1732,11 @@ pub enum UiColor {
     Success,
     Warning,
     Info,
-    // Reserved color slots only; Moeka has no application chart component.
-    Chart1,
-    Chart2,
-    Chart3,
-    Chart4,
-    Chart5,
 }
 
 impl UiColor {
-    pub const ALL: [Self; 35] = [
+    #[cfg(test)]
+    pub const ALL: [Self; 30] = [
         Self::Background,
         Self::Foreground,
         Self::Card,
@@ -1820,11 +1767,6 @@ impl UiColor {
         Self::Success,
         Self::Warning,
         Self::Info,
-        Self::Chart1,
-        Self::Chart2,
-        Self::Chart3,
-        Self::Chart4,
-        Self::Chart5,
     ];
 
     pub fn source(self) -> ThemeColorField {
@@ -1848,11 +1790,9 @@ impl UiColor {
             Self::Destructive => F::TextDanger,
             Self::DestructiveForeground => F::TextOnAccent,
             Self::Border | Self::Input | Self::SidebarBorder => F::BorderPrimary,
-            Self::Ring | Self::SidebarRing | Self::Info | Self::Chart1 => F::TextAccent,
-            Self::Success | Self::Chart2 => F::StatusSuccess,
-            Self::Warning | Self::Chart3 => F::TextWarning,
-            Self::Chart4 => F::TextDanger,
-            Self::Chart5 => F::TextBright,
+            Self::Ring | Self::SidebarRing | Self::Info => F::TextAccent,
+            Self::Success => F::StatusSuccess,
+            Self::Warning => F::TextWarning,
         }
     }
 }
@@ -2016,6 +1956,7 @@ impl Theme {
         }
     }
 
+    #[cfg(test)]
     pub fn set_color(&mut self, field: ThemeColorField, color: Hsla) {
         match field {
             ThemeColorField::TextPrimary => self.text_primary = color,
@@ -4304,12 +4245,6 @@ pub struct SelfDrawnPalette {
     pub gutter_fold_hover_color: Hsla,
     pub image_edit_icon_color: Hsla,
     pub sidebar_scrollbar_thumb_color: Hsla,
-    pub table_handle_neutral: Hsla,
-    pub table_handle_indicator: Hsla,
-    pub front_matter_type: Hsla,
-    pub front_matter_type_hover: Hsla,
-    pub front_matter_delete: Hsla,
-    pub table_handle_active: Hsla,
     pub pane_divider: Hsla,
     pub pane_divider_active: Hsla,
     pub drop_overlay: Hsla,
@@ -4331,12 +4266,6 @@ impl SelfDrawnPalette {
             gutter_fold_hover_color: theme.text_secondary,
             image_edit_icon_color: theme.text_secondary,
             sidebar_scrollbar_thumb_color: with_alpha(sidebar_theme.text_primary, 1.0),
-            table_handle_neutral: with_alpha(theme.border_decorative, 0.25),
-            table_handle_indicator: theme.cursor,
-            front_matter_type: theme.text_secondary,
-            front_matter_type_hover: theme.text_accent,
-            front_matter_delete: theme.text_secondary,
-            table_handle_active: with_alpha(theme.cursor, 0.3),
             pane_divider: theme.border_secondary,
             pane_divider_active: sidebar_theme.text_accent,
             drop_overlay: with_alpha(theme.text_accent, 0.2),
@@ -4348,11 +4277,11 @@ impl SelfDrawnPalette {
 /// theme source; setting one slot never mutates another slot or the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiColorOverrides {
-    values: [Option<Hsla>; 35],
+    values: [Option<Hsla>; 30],
 }
 impl Default for UiColorOverrides {
     fn default() -> Self {
-        Self { values: [None; 35] }
+        Self { values: [None; 30] }
     }
 }
 impl UiColorOverrides {

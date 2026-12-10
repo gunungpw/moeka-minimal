@@ -643,7 +643,7 @@ impl EditorView {
                     if let Some(editor) = this.settings_attachment_folder_editor.clone() {
                         editor.update(cx, |input, cx| {
                             input.replace_text_in_range(None, variable, window, cx);
-                            window.focus(&input.focus_handle);
+                            window.focus(&input.focus_handle, cx);
                         });
                     }
                     cx.stop_propagation();
@@ -1199,14 +1199,10 @@ impl EditorView {
         let previous_left_alignment = self.app_settings.default_left_align;
         let previous_attachment_template = self.app_settings.effective_attachment_folder_template();
         self.app_settings = settings;
-        let workspace = self.active_starred_workspace_key();
-        if self.app_settings.migrate_legacy_stars(&workspace) {
+        if self.app_settings.migrate_legacy_stars() {
             self.save_settings_in_background(cx);
         }
-        self.sidebar_starred_collapsed = self
-            .app_settings
-            .stars_for(&workspace)
-            .is_some_and(|stars| stars.collapsed);
+        self.sidebar_starred_collapsed = self.app_settings.starred_collapsed;
         let template = self.app_settings.effective_attachment_folder_template();
         if template != previous_attachment_template
             && let Some(editor) = self.settings_attachment_folder_editor.as_ref()
@@ -2558,7 +2554,7 @@ impl EditorView {
             },
         )
         .detach();
-        editor.focus_handle(cx).focus(window);
+        editor.focus_handle(cx).focus(window, cx);
         self.settings_font_picker_editor = Some(editor);
         cx.notify();
     }

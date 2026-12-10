@@ -84,12 +84,8 @@ fn line_is_commented(line: &str, style: CommentStyle) -> bool {
     }
 }
 
-fn line_comment_edits(
-    line: &str,
-    style: CommentStyle,
-    uncomment: bool,
-) -> Vec<table_cell_list_edit::Edit> {
-    use table_cell_list_edit::Edit;
+fn line_comment_edits(line: &str, style: CommentStyle, uncomment: bool) -> Vec<edit_plans::Edit> {
+    use edit_plans::Edit;
 
     let leading_len = line.len() - line.trim_start_matches([' ', '\t']).len();
     let end = line.len() - usize::from(line.ends_with('\r'));
@@ -125,7 +121,7 @@ fn line_comment_edits(
 fn apply_line_comment_edits(
     buffer: &mut Buffer,
     cursors: &mut [(Cursor, bool)],
-    edits: Vec<table_cell_list_edit::Edit>,
+    edits: Vec<edit_plans::Edit>,
 ) {
     let suffix_len = |offset| {
         edits
@@ -140,7 +136,7 @@ fn apply_line_comment_edits(
         .iter()
         .map(|(cursor, _)| (suffix_len(cursor.offset), suffix_len(cursor.anchor)))
         .collect();
-    table_cell_list_edit::apply_prefix_edits(buffer, cursors, edits);
+    edit_plans::apply_prefix_edits(buffer, cursors, edits);
     for ((cursor, _), (offset_bias, anchor_bias)) in cursors.iter_mut().zip(biases) {
         cursor.offset -= offset_bias;
         cursor.anchor -= anchor_bias;
@@ -245,19 +241,17 @@ fn code_indentation_edits(
     cursors: &[Cursor],
     indent: Option<&str>,
     unindent_width: usize,
-) -> Vec<table_cell_list_edit::Edit> {
+) -> Vec<edit_plans::Edit> {
     selected_line_spans(buffer, cursors, false)
         .into_iter()
         .flat_map(|(start, end)| start..=end)
         .filter_map(|line| {
             let start = buffer.line_start(line);
             if let Some(text) = indent {
-                (!text.is_empty())
-                    .then(|| table_cell_list_edit::Edit::new(start..start, text.to_string()))
+                (!text.is_empty()).then(|| edit_plans::Edit::new(start..start, text.to_string()))
             } else {
                 let width = code_unindent_width(buffer.line_content(line), unindent_width);
-                (width > 0)
-                    .then(|| table_cell_list_edit::Edit::new(start..start + width, String::new()))
+                (width > 0).then(|| edit_plans::Edit::new(start..start + width, String::new()))
             }
         })
         .collect()
@@ -295,7 +289,7 @@ impl EditorView {
             self.checkpoint();
             self.pending_line_display_transfer = None;
             self.invalidate_line_display_info_for_lines(&edited_lines);
-            table_cell_list_edit::apply_prefix_edits(&mut self.buffer, &mut cursor_states, edits);
+            edit_plans::apply_prefix_edits(&mut self.buffer, &mut cursor_states, edits);
             self.restore_cursor_states(cursor_states);
             self.remap_folded_anchor_offsets(anchors, &fold_edits);
             self.reparse();
@@ -572,7 +566,7 @@ mod tests {
             let edits = code_indentation_edits(&buffer, &[cursor], Some("    "), 4);
             assert_eq!(edits.len(), 3);
             buffer.begin_edit_recording();
-            table_cell_list_edit::apply_prefix_edits(&mut buffer, &mut cursors, edits);
+            edit_plans::apply_prefix_edits(&mut buffer, &mut cursors, edits);
             let undo = buffer.finish_edit_recording();
             assert_eq!(buffer.text(), "    α\r\n    beta\r\n     γ\r\nend");
             let selected = cursors[0].0;
@@ -583,7 +577,7 @@ mod tests {
             assert_eq!(buffer.text(), source);
             assert!(buffer.apply_edits_forward(&undo));
             let edits = code_indentation_edits(&buffer, &[selected], None, 4);
-            table_cell_list_edit::apply_prefix_edits(&mut buffer, &mut cursors, edits);
+            edit_plans::apply_prefix_edits(&mut buffer, &mut cursors, edits);
             assert_eq!(buffer.text(), source);
             assert_eq!(cursors[0].0, cursor);
         }
@@ -612,7 +606,7 @@ mod tests {
             .map(|edit| buffer.offset_to_line_col(edit.range.start).0)
             .collect::<Vec<_>>();
         super::super::invalidate_cached_line_entries(&mut cache, &lines);
-        table_cell_list_edit::apply_prefix_edits(&mut buffer, &mut cursors, edits);
+        edit_plans::apply_prefix_edits(&mut buffer, &mut cursors, edits);
         assert_eq!(buffer.text(), "  alpha\n    beta\n  γ\nunchanged");
         for line in 0..3 {
             assert!(cache[line].is_none());
@@ -647,7 +641,7 @@ mod tests {
         let mut cursors = vec![(first, true), (second, false), (third, false)];
         let edits = code_indentation_edits(&buffer, &[first, second, third], None, 4);
         assert_eq!(edits.len(), 2);
-        table_cell_list_edit::apply_prefix_edits(&mut buffer, &mut cursors, edits);
+        edit_plans::apply_prefix_edits(&mut buffer, &mut cursors, edits);
         assert_eq!(buffer.text(), "first\nsecond\nthird\nfourth");
         let edits = code_indentation_edits(
             &buffer,
@@ -659,7 +653,7 @@ mod tests {
             4,
         );
         assert_eq!(edits.len(), 4);
-        table_cell_list_edit::apply_prefix_edits(&mut buffer, &mut cursors, edits);
+        edit_plans::apply_prefix_edits(&mut buffer, &mut cursors, edits);
         assert_eq!(buffer.text(), "\tfirst\n\tsecond\n\tthird\n\tfourth");
         assert_eq!(cursors.len(), 3);
     }

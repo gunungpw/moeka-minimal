@@ -20,7 +20,6 @@ pub(super) enum ResourceMenuAction {
     Expand,
     Search,
     Reveal,
-    CloseWorkspace,
     Separator,
 }
 
@@ -70,9 +69,6 @@ pub(super) fn resource_menu_actions(
         ]);
     }
     actions.extend([Separator, Reveal]);
-    if root {
-        actions.extend([Separator, CloseWorkspace]);
-    }
     actions
 }
 
@@ -164,7 +160,6 @@ mod resource_menu_tests {
             assert_eq!(actions.contains(&Rename), !root && count == 1);
             assert_eq!(actions.contains(&Paste), paste);
             assert_eq!(actions.contains(&Export), !root && !directory && markdown);
-            assert_eq!(actions.contains(&CloseWorkspace), root);
             assert!(actions.contains(&Collapse) && actions.contains(&Expand));
             assert!(actions.contains(&Reveal));
             assert!(!root || !actions.contains(&Delete));
@@ -265,7 +260,7 @@ impl EditorView {
             true,
             cx,
         );
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
     }
 
     pub(super) fn select_file_list_resource(
@@ -313,10 +308,9 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if clipboard.is_cut
+            && !self.sidebar_root.as_os_str().is_empty()
             && clipboard.resources.iter().any(|resource| {
-                self.workspaces
-                    .iter()
-                    .any(|root| resource_is_within(&ResourcePath::local(root), resource))
+                resource_is_within(&ResourcePath::local(&self.sidebar_root), resource)
             })
         {
             self.notify_error(
@@ -405,11 +399,6 @@ impl EditorView {
             }
             Copy | Cut => self.set_resource_clipboard(resources.to_vec(), action == Cut),
             Delete => self.confirm_resource_trash(resources.to_vec(), cx),
-            CloseWorkspace => {
-                if let Some(path) = local {
-                    self.close_workspace(&path, cx);
-                }
-            }
             Reveal => {
                 if let Some(path) = local {
                     self.reveal_in_file_manager(&path, cx);
@@ -489,7 +478,7 @@ impl EditorView {
         if let Ok(path) = resource.local_path()
             && let Some(root) = self.workspace_root_for_path(&path)
         {
-            self.switch_workspace(root, cx);
+            self.set_notes_folder(root, cx);
         }
     }
 
@@ -503,10 +492,9 @@ impl EditorView {
     }
 
     pub(super) fn resource_is_starred(&self, resource: &ResourcePath) -> bool {
-        let workspace = self.active_starred_workspace_key();
         resource
             .local_path()
-            .is_ok_and(|path| self.app_settings.is_starred_file(&workspace, &path))
+            .is_ok_and(|path| self.app_settings.is_starred_file(&path))
     }
 
     pub(super) fn resource_is_known_file(&self, resource: &ResourcePath) -> bool {
@@ -521,22 +509,21 @@ impl EditorView {
         starred: bool,
         cx: &mut Context<Self>,
     ) {
-        let workspace = self.active_starred_workspace_key();
         for resource in resources {
             let Ok(path) = resource.local_path() else {
                 continue;
             };
             if starred {
                 self.app_settings
-                    .add_starred_file(&workspace, Self::normalize_sidebar_path(&path));
+                    .add_starred_file(Self::normalize_sidebar_path(&path));
             } else {
                 self.app_settings
-                    .remove_starred_file(&workspace, &Self::normalize_sidebar_path(&path));
+                    .remove_starred_file(&Self::normalize_sidebar_path(&path));
             }
         }
         if starred {
             self.sidebar_starred_collapsed = false;
-            self.app_settings.stars_for_mut(&workspace).collapsed = false;
+            self.app_settings.starred_collapsed = false;
         }
         self.save_settings_in_background(cx);
         cx.notify();
@@ -574,7 +561,7 @@ impl EditorView {
         let Ok(path) = resource.local_path() else {
             return false;
         };
-        if self.workspaces.contains(&path) {
+        if path == self.sidebar_root.as_path() {
             self.focused_workspace_root.as_ref() == Some(&path)
         } else {
             self.focused_workspace_root.is_none() && self.selected_sidebar_paths.contains(&path)
@@ -610,7 +597,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.modifiers();
-        let secondary = modifiers.secondary();
+        let secondary = modifiers.secondary(cx);
         let modified = secondary || modifiers.shift;
         self.select_file_tree_resource(&resource, modifiers.shift, secondary);
         if !modified {
@@ -632,7 +619,7 @@ impl EditorView {
                 }
             }
         }
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         window.prevent_default();
         cx.notify();
     }
@@ -669,6 +656,6 @@ impl EditorView {
             true,
             cx,
         );
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
     }
 }

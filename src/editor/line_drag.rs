@@ -10,7 +10,7 @@ use crate::buffer::Buffer;
 use crate::markdown::{BlockType, LineDecoration};
 use gpui::{
     AnyElement, AvailableSpace, Bounds, Context, CursorStyle, Entity, MouseButton, MouseMoveEvent,
-    Pixels, Point, ScrollWheelEvent, SharedString, Window, canvas, div, prelude::*, px, size,
+    Pixels, Point, ScrollEvent, SharedString, Window, canvas, div, prelude::*, px, size,
 };
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -642,8 +642,6 @@ impl EditorView {
             .into_iter()
             .map(|(anchor, line, column)| (anchor, self.buffer.line_col_to_offset(line, column)))
             .collect();
-        self.selected_handle = None;
-        self.table_boundary_caret = None;
         self.mark_active_tab_dirty();
         self.reparse();
         self.scroll_to_cursor();
@@ -819,7 +817,7 @@ impl EditorView {
             .size_full()
             .occlude()
             .cursor(CursorStyle::ClosedHand)
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 if this.line_drag_active()
                     && this.line_drag_valid()
                     && this

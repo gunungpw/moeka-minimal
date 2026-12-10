@@ -116,36 +116,34 @@ pub(crate) fn persist_session(editor: &EditorView) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let config = &mut *cached;
-    config.workspaces.roots = editor.workspaces.clone();
-    config.workspaces.order = editor.workspace_strip_order.clone();
-    config.workspaces.active_root = if editor.active_workspace_root().as_os_str().is_empty() {
-        None
+    let root = editor.sidebar_root.clone();
+    let has_root = !root.as_os_str().is_empty();
+    config.workspaces.roots = if has_root {
+        vec![root.clone()]
     } else {
-        Some(editor.active_workspace_root().to_path_buf())
+        Vec::new()
     };
+    config.workspaces.order = if has_root {
+        vec![super::app_settings::LegacyWorkspaceKey::Local(root.clone())]
+    } else {
+        Vec::new()
+    };
+    config.workspaces.active_root = has_root.then(|| root.clone());
     config
         .workspaces
         .bookmarks
-        .retain(|root, _| editor.workspaces.contains(root));
+        .retain(|candidate, _| *candidate == root);
     let session = workspace_session_record(editor, &editor.pane_layout, editor.focused_pane_id);
     // Startup/theme refreshes can operate on the default welcome tab before a
     // real restored session is ready. Preserve a previously saved work session
     // instead of overwriting it with that placeholder state.
     if !is_default_welcome_session(editor) || !session_contains_nonwelcome_tabs(&config.sessions) {
         config.sessions = session.clone();
-        config.workspace_sessions = editor
-            .workspace_states
-            .iter()
-            .map(|(root, state)| {
-                (
-                    root.clone(),
-                    workspace_session_record(editor, &state.layout, state.focused_pane),
-                )
-            })
-            .collect();
-        config
-            .workspace_sessions
-            .insert(editor.live_view_key(), session);
+        config.workspace_sessions = if has_root {
+            std::collections::BTreeMap::from([(root.clone(), session)])
+        } else {
+            std::collections::BTreeMap::new()
+        };
     }
     let snapshot = config.clone();
     let _ = session_writer().send(SessionWrite::Save(snapshot.clone()));
@@ -178,7 +176,7 @@ fn workspace_session_record(
 
 #[cfg(all(test, feature = "gpui-test-support"))]
 #[gpui::test]
-fn workspace_sessions_restore_hidden_layouts_without_loading_them(cx: &mut gpui::TestAppContext) {
+fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
     let directory = tempfile::tempdir().unwrap();
     let roots: Vec<_> = ["a", "b"]
@@ -225,10 +223,10 @@ fn workspace_sessions_restore_hidden_layouts_without_loading_them(cx: &mut gpui:
     let config = config_store::SessionsFile {
         workspaces: config_store::WorkspaceConfig {
             roots: roots.clone(),
-            active_root: Some(roots[0].clone()),
+            active_root: Some(roots[1].clone()),
             order: vec![
-                super::workspace_strip::WorkspaceKey::Local(roots[1].clone()),
-                super::workspace_strip::WorkspaceKey::Local(roots[0].clone()),
+                super::app_settings::LegacyWorkspaceKey::Local(roots[1].clone()),
+                super::app_settings::LegacyWorkspaceKey::Local(roots[0].clone()),
             ],
             ..Default::default()
         },
@@ -245,30 +243,14 @@ fn workspace_sessions_restore_hidden_layouts_without_loading_them(cx: &mut gpui:
         cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
     editor.update(cx, |editor, cx| {
         restore_session_config(editor, config, cx);
-        assert_eq!(editor.workspaces, roots);
-        assert_eq!(
-            editor.workspace_strip_order,
-            vec![
-                super::workspace_strip::WorkspaceKey::Local(roots[1].clone()),
-                super::workspace_strip::WorkspaceKey::Local(roots[0].clone()),
-            ]
-        );
+        assert_eq!(editor.sidebar_root, roots[1]);
         assert_eq!(editor.visible_pane_ids().len(), 2);
-        assert_eq!(editor.pane_ids().len(), 4);
-        assert_eq!(
-            editor.pane_ids().into_iter().collect::<HashSet<_>>().len(),
-            4
-        );
-        assert!(!editor.session_restore.pending["tab-3"].loading);
-        assert!(!editor.session_restore.pending["tab-4"].loading);
-        let state = &editor.workspace_states[&roots[1]];
-        let saved = workspace_session_record(editor, &state.layout, state.focused_pane);
-        assert_eq!(saved, session(1));
-        editor.switch_workspace(roots[1].clone(), cx);
+        assert_eq!(editor.pane_ids().len(), 2);
         assert_eq!(editor.active_tab_id.as_deref(), Some("tab-4"));
         assert_eq!(editor.buffer.text(), "draft-1-1");
-        assert_eq!(editor.visible_pane_ids().len(), 2);
-        assert!(editor.session_restore.pending["tab-4"].loading);
+        assert!(editor.session_restore.pending.contains_key("tab-3"));
+        assert!(editor.session_restore.pending.contains_key("tab-4"));
+        assert!(!editor.session_restore.pending.contains_key("tab-1"));
         assert!(editor.next_tab_id >= 5);
     });
 }
@@ -423,27 +405,26 @@ fn restore_session_config(
     mut config: config_store::SessionsFile,
     cx: &mut Context<EditorView>,
 ) {
-    let active_root = config.workspaces.active_root.clone().unwrap_or_default();
-    editor.workspace_strip_order = std::mem::take(&mut config.workspaces.order);
-    if let Some(session) = config.workspace_sessions.remove(&active_root) {
+    // The notes folder is the registered active root, else the first root.
+    // Sessions saved for other legacy roots are dropped, never parked.
+    let notes_root = config
+        .workspaces
+        .active_root
+        .clone()
+        .filter(|root| config.workspaces.roots.contains(root))
+        .or_else(|| config.workspaces.roots.first().cloned());
+    if let Some(root) = &notes_root
+        && let Some(session) = config.workspace_sessions.remove(root)
+    {
         config.sessions = session;
     }
-    editor.workspace_states.clear();
-    editor.workspaces = config.workspaces.roots.clone();
-    for root in &editor.workspaces {
+    config.workspace_sessions.clear();
+    if let Some(root) = &notes_root {
         fs_task::register_workspace_root(root);
-    }
-    if let Some(active_root) = config.workspaces.active_root.clone() {
-        fs_task::register_workspace_root(&active_root);
-        editor.sidebar_root = active_root.clone();
+        editor.sidebar_root = root.clone();
         editor.sidebar_visible = true;
-        editor.expanded_dirs.clear();
-        editor.expanded_dirs.insert(active_root);
+        editor.expanded_dirs.insert(root.clone());
     }
-    if !editor.workspaces.is_empty() {
-        editor.sidebar_visible = true;
-    }
-
     let restored_layout = config.sessions.pane_layout.as_ref().is_some_and(|layout| {
         restore_pane_layout(
             editor,
@@ -492,55 +473,6 @@ fn restore_session_config(
     } else {
         records = config.sessions.tabs.clone();
     }
-    for (root, session) in config.workspace_sessions {
-        if !root.as_os_str().is_empty() && !editor.workspaces.contains(&root) {
-            continue;
-        }
-        let record = session.pane_layout.unwrap_or(PaneLayoutRecord::Leaf {
-            tabs: session.tabs,
-            active_tab_id: session.active_tab_id,
-        });
-        let mut parked = Vec::new();
-        let Some(mut layout) = build_pane_layout(editor.ui_language, &record, &mut parked) else {
-            continue;
-        };
-        let offset = editor.next_pane_id;
-        fn offset_layout(layout: &mut PaneLayout, offset: usize) {
-            match layout {
-                PaneLayout::Leaf(id) => *id += offset,
-                PaneLayout::Split { children, .. } => {
-                    for child in children {
-                        offset_layout(child, offset);
-                    }
-                }
-            }
-        }
-        offset_layout(&mut layout, offset);
-        for pane in &mut parked {
-            pane.id += offset;
-        }
-        let focused = session
-            .focused_pane_leaf
-            .and_then(|index| layout.leaf_ids().get(index).copied())
-            .unwrap_or_else(|| layout.first_leaf());
-        if !prune_empty_panes(&mut layout, &mut parked) {
-            continue;
-        }
-        let focused = if layout.contains(focused) {
-            focused
-        } else {
-            layout.first_leaf()
-        };
-        editor.next_pane_id = editor
-            .next_pane_id
-            .max(parked.iter().map(|pane| pane.id + 1).max().unwrap_or(0));
-        let mut state = workspace::WorkspaceState::new(&root, layout.clone(), focused);
-        state.needs_hydration = true;
-        editor.workspace_states.insert(root.clone(), state);
-        editor.panes.extend(parked);
-        collect(&record, &mut records);
-        editor.next_tab_id = editor.next_tab_id.max(session.next_tab_id.unwrap_or(0));
-    }
     editor.next_tab_id = editor.next_tab_id.max(
         editor
             .all_tabs()
@@ -567,7 +499,7 @@ fn restore_session_config(
     }
     if cfg!(target_os = "macos") {
         for (root, bookmark) in config.workspaces.bookmarks {
-            if editor.workspaces.contains(&root) {
+            if notes_root.as_deref() == Some(root.as_path()) {
                 editor.session_restore.workspace_access.insert(
                     root,
                     WorkspaceAccess {
@@ -641,13 +573,6 @@ fn schedule_pending_restores(
     for id in ids {
         schedule_tab_restore(editor, &id, cx);
     }
-}
-
-pub(crate) fn schedule_visible_workspace_restores(
-    editor: &mut EditorView,
-    cx: &mut Context<EditorView>,
-) {
-    schedule_pending_restores(editor, None, cx);
 }
 
 fn schedule_workspace_access(editor: &mut EditorView, root: PathBuf, cx: &mut Context<EditorView>) {
@@ -740,24 +665,14 @@ fn relocate_restoring_workspace(
     to: &Path,
     cx: &mut Context<EditorView>,
 ) {
-    for workspace in &mut editor.workspaces {
-        if let Ok(relative) = workspace.strip_prefix(from) {
-            *workspace = to.join(relative);
-            fs_task::register_workspace_root(workspace);
-        }
-    }
-    let states = std::mem::take(&mut editor.workspace_states);
-    for (root, mut state) in states {
-        let relocate = |path: PathBuf| {
-            path.strip_prefix(from)
-                .map(|relative| to.join(relative))
-                .unwrap_or_else(|_| path.clone())
-        };
-        state.expanded_dirs = state.expanded_dirs.into_iter().map(&relocate).collect();
-        state.selected_paths = state.selected_paths.into_iter().map(&relocate).collect();
-        state.focused_path = state.focused_path.map(&relocate);
-        state.file_list_dir = relocate(state.file_list_dir);
-        editor.workspace_states.insert(relocate(root), state);
+    if editor.sidebar_root.starts_with(from) {
+        let relocated = editor
+            .sidebar_root
+            .strip_prefix(from)
+            .map(|relative| to.join(relative))
+            .unwrap_or_else(|_| editor.sidebar_root.clone());
+        editor.sidebar_root = relocated.clone();
+        fs_task::register_workspace_root(&relocated);
     }
     let access = std::mem::take(&mut editor.session_restore.workspace_access);
     for (root, state) in access {
@@ -833,7 +748,12 @@ pub(crate) fn schedule_tab_restore(
         .clone()
         .or_else(|| pending.record.history.undo_log_path.clone())
         .unwrap_or_else(|| history_store::default_journal_path(tab_id, None));
-    let scope = restore_scope_for_path(&path, &editor.workspaces);
+    let roots: Vec<PathBuf> = if editor.sidebar_root.as_os_str().is_empty() {
+        Vec::new()
+    } else {
+        vec![editor.sidebar_root.clone()]
+    };
+    let scope = restore_scope_for_path(&path, &roots);
     editor
         .session_restore
         .pending
@@ -1170,14 +1090,6 @@ fn prune_empty_panes(layout: &mut PaneLayout, panes: &mut Vec<Pane>) -> bool {
     }
     panes.retain(|pane| !empty.contains(&pane.id));
     true
-}
-
-/// Loads the (root-swapped-in) pane's active tab snapshot into the live
-/// document fields; mirrors the legacy restore tail.
-pub(crate) fn hydrate_visible_workspace(editor: &mut EditorView) {
-    for pane in editor.visible_pane_ids() {
-        editor.with_pane(pane, hydrate_active_tab_state);
-    }
 }
 
 fn hydrate_active_tab_state(editor: &mut EditorView) {

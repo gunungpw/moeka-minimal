@@ -234,6 +234,7 @@ impl RingStyle {
             offset: gpui::point(gpui::px(0.0), gpui::px(0.0)),
             blur_radius: gpui::px(0.0),
             spread_radius: gpui::px((self.width_px + self.offset_px) * scale),
+            inset: false,
         }];
         if self.offset_px > 0.0 {
             layers.push(gpui::BoxShadow {
@@ -241,6 +242,7 @@ impl RingStyle {
                 offset: gpui::point(gpui::px(0.0), gpui::px(0.0)),
                 blur_radius: gpui::px(0.0),
                 spread_radius: gpui::px(self.offset_px * scale),
+                inset: false,
             });
         }
         layers
@@ -334,6 +336,7 @@ impl ShadowStyle {
                 offset: gpui::point(gpui::px(s.x_px * scale), gpui::px(s.y_px * scale)),
                 blur_radius: gpui::px(s.blur_px * scale),
                 spread_radius: gpui::px(s.spread_px * scale),
+                inset: false,
             })
             .collect()
     }
@@ -2118,7 +2121,6 @@ pub struct TableStyles {
     pub table_outer_radius_px: f32,
     pub table_header_bg: Hsla,
     pub front_matter_key_text_color: Hsla,
-    pub front_matter_key_padding_right_px: f32,
     pub table_selection_border_width_px: f32,
 }
 
@@ -3371,7 +3373,6 @@ impl Styles {
                 table_outer_radius_px: 6.0,
                 table_header_bg: theme.bg_code,
                 front_matter_key_text_color: with_alpha(theme.text_bright, 1.0),
-                front_matter_key_padding_right_px: 10.0,
                 table_selection_border_width_px: 2.0,
             },
             gutter: GutterStyles {
@@ -4540,10 +4541,6 @@ impl Default for ScrollbarStyleSpec {
 #[derive(Clone, Copy)]
 pub struct SelfDrawnSpec {
     pub code_block_horizontal_scrollbar_margin_x_px: f32,
-    pub front_matter_list_delete_gap_px: f32,
-    pub front_matter_list_delete_width_px: f32,
-    pub front_matter_list_item_gap_px: f32,
-    pub front_matter_type_opacity: f32,
     pub line_toolbar_viewport_margin_px: f32,
     pub line_toolbar_trigger_gap_px: f32,
 
@@ -4604,10 +4601,6 @@ impl Default for SelfDrawnSpec {
     fn default() -> Self {
         Self {
             code_block_horizontal_scrollbar_margin_x_px: 3.0,
-            front_matter_list_delete_gap_px: 4.0,
-            front_matter_list_delete_width_px: 14.0,
-            front_matter_list_item_gap_px: 3.0,
-            front_matter_type_opacity: 0.76,
             line_toolbar_viewport_margin_px: 6.0,
             line_toolbar_trigger_gap_px: 0.0,
 
@@ -5604,17 +5597,6 @@ pub enum GroupAlignment {
     Stretch,
 }
 
-#[derive(Clone, Copy)]
-pub struct SelectionGridStyle {
-    pub cell_size_px: f32,
-    pub gap_px: f32,
-    pub border_width_px: f32,
-    pub border: Hsla,
-    pub active_border: Hsla,
-    pub current: Hsla,
-    pub hover: Hsla,
-    pub overlap: Hsla,
-}
 impl Styles {
     pub fn settings_folder_picker(&self) -> ControlStyle {
         let mut c = self.settings_picker();
@@ -5632,19 +5614,6 @@ impl Styles {
         row.control.normal.foreground = self.format_toolbar.format_toolbar_icon_color;
         row.control.hover.foreground = row.control.normal.foreground;
         row
-    }
-    pub fn table_size_grid(&self) -> SelectionGridStyle {
-        let m = &self.context_menu;
-        SelectionGridStyle {
-            cell_size_px: self.ui.spec.application.table_grid_cell_px,
-            gap_px: self.ui.spec.application.table_grid_gap_px,
-            border_width_px: self.ui.spec.border_width_px,
-            border: m.menu_border_color,
-            active_border: m.menu_format_active_text_color,
-            current: with_alpha(m.menu_format_active_text_color, 0.46),
-            hover: with_alpha(m.menu_format_active_text_color, 0.22),
-            overlap: with_alpha(m.menu_format_active_text_color, 0.62),
-        }
     }
 }
 

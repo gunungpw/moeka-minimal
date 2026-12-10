@@ -1,11 +1,100 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window, point, px,
+    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Rgba, Window, point, px,
 };
 
-pub(crate) use gpui::{ScalarTransition as Transition, ease_out_quart as ease_out};
+/// Monotonic easing for short interface transitions.
+pub(crate) fn ease_out(progress: f32) -> f32 {
+    1.0 - (1.0 - progress.clamp(0.0, 1.0)).powi(4)
+}
+
+/// A retargetable scalar transition. Settled values never require a frame.
+#[derive(Clone, Copy)]
+pub(crate) struct ScalarTransition {
+    from: f32,
+    target: f32,
+    started: Instant,
+    duration: Duration,
+    easing: fn(f32) -> f32,
+}
+
+impl ScalarTransition {
+    /// Start at the actual displayed value, without a first-mount animation.
+    pub(crate) fn settled(value: f32, now: Instant) -> Self {
+        Self {
+            from: value,
+            target: value,
+            started: now,
+            duration: Duration::ZERO,
+            easing: ease_out,
+        }
+    }
+
+    /// Sample the current presentation.
+    pub(crate) fn value(self, now: Instant) -> f32 {
+        if self.duration.is_zero() {
+            return self.target;
+        }
+        let progress =
+            now.saturating_duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32();
+        self.from + (self.target - self.from) * (self.easing)(progress.clamp(0.0, 1.0))
+    }
+
+    /// Reverse from the current value, or snap immediately for zero duration.
+    pub(crate) fn retarget(&mut self, target: f32, duration: Duration, now: Instant) {
+        if duration.is_zero() {
+            self.from = target;
+            self.target = target;
+            self.started = now;
+            self.duration = Duration::ZERO;
+        } else if self.target != target {
+            self.from = self.value(now);
+            self.target = target;
+            self.started = now;
+            self.duration = duration;
+        }
+    }
+
+    /// Whether another presentation frame is needed.
+    pub(crate) fn running(self, now: Instant) -> bool {
+        self.from != self.target && now.saturating_duration_since(self.started) < self.duration
+    }
+
+    /// Change the curve without restarting the transition or jumping.
+    pub(crate) fn set_easing(&mut self, easing: fn(f32) -> f32, now: Instant) {
+        if !std::ptr::fn_addr_eq(self.easing, easing) {
+            let value = self.value(now);
+            self.duration = self
+                .duration
+                .saturating_sub(now.saturating_duration_since(self.started));
+            self.from = value;
+            self.started = now;
+            self.easing = easing;
+        }
+    }
+}
+
+pub(crate) type Transition = ScalarTransition;
+
+/// Interpolate premultiplied sRGB, including transitions from transparent fills.
+pub(crate) fn interpolate_color(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    let t = progress.clamp(0.0, 1.0);
+    let a: Rgba = from.into();
+    let b: Rgba = to.into();
+    let alpha = a.a + (b.a - a.a) * t;
+    if alpha <= f32::EPSILON {
+        return Hsla::default();
+    }
+    Rgba {
+        r: (a.r * a.a * (1.0 - t) + b.r * b.a * t) / alpha,
+        g: (a.g * a.a * (1.0 - t) + b.g * b.a * t) / alpha,
+        b: (a.b * a.a * (1.0 - t) + b.b * b.a * t) / alpha,
+        a: alpha,
+    }
+    .into()
+}
 
 pub(crate) const CARET_FADE_FRAMES: usize = 4;
 pub(crate) const CARET_FADE_FRAME_INTERVAL: Duration = Duration::from_millis(35);
@@ -75,6 +164,8 @@ pub(crate) fn hover_progress(
     name: &'static str,
     bounds: Bounds<Pixels>,
     hovered: bool,
+    duration: Duration,
+    easing: fn(f32) -> f32,
     window: &mut Window,
 ) -> f32 {
     if !window.content_mask().bounds.intersects(&bounds) {
@@ -83,7 +174,43 @@ pub(crate) fn hover_progress(
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     bounds.hash(&mut hash);
-    window.hover_transition_progress(ElementId::NamedInteger(name.into(), hash.finish()), hovered)
+    hover_progress_id(
+        ElementId::NamedInteger(name.into(), hash.finish()),
+        hovered,
+        duration,
+        easing,
+        window,
+    )
+}
+
+pub(crate) fn hover_progress_id(
+    id: impl Into<ElementId>,
+    hovered: bool,
+    duration: Duration,
+    easing: fn(f32) -> f32,
+    window: &mut Window,
+) -> f32 {
+    let target = if hovered { 1.0 } else { 0.0 };
+    let duration = if window.is_window_active() {
+        duration
+    } else {
+        Duration::ZERO
+    };
+    if duration.is_zero() {
+        return target;
+    }
+    window.with_global_id(id.into(), |id, window| {
+        window.with_element_state(id, |state: Option<Transition>, window| {
+            let now = transition_now();
+            let mut state = state.unwrap_or_else(|| Transition::settled(target, now));
+            state.set_easing(easing, now);
+            state.retarget(target, duration, now);
+            if state.running(now) {
+                window.request_animation_frame();
+            }
+            (state.value(now), state)
+        })
+    })
 }
 
 pub(crate) fn value_transition(
@@ -103,7 +230,7 @@ pub(crate) fn value_transition(
             let mut state = state.unwrap_or_else(|| Transition::settled(target, now));
             state.retarget(target, duration, now);
             if state.running(now) {
-                window.request_presentation_frame();
+                window.request_animation_frame();
             }
             (state.value(now), state)
         })
@@ -156,14 +283,6 @@ struct Slide {
     element: AnyElement,
     offset_y: f32,
     clip_y: Option<std::ops::Range<f32>>,
-}
-
-impl IntoElement for Slide {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Slide {
@@ -228,13 +347,6 @@ impl Element for Slide {
     }
 }
 
-impl<E: IntoElement + 'static, F: Fn(E, f32) -> E + 'static> IntoElement for MotionElement<E, F> {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<E: IntoElement + 'static, F: Fn(E, f32) -> E + 'static> Element for MotionElement<E, F> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
@@ -272,7 +384,7 @@ impl<E: IntoElement + 'static, F: Fn(E, f32) -> E + 'static> Element for MotionE
                 );
                 let value = state.value(now);
                 if state.running(now) {
-                    window.request_presentation_frame();
+                    window.request_animation_frame();
                 }
                 let mut element =
                     (self.paint)(self.element.take().expect("motion layout runs once"), value)
@@ -316,8 +428,7 @@ mod tests {
     #[test]
     fn hover_color_interpolation_preserves_hue_from_transparent() {
         let blue: gpui::Hsla = gpui::rgb(0x2060c0).into();
-        let middle: gpui::Rgba =
-            gpui::interpolate_color(gpui::transparent_black(), blue, 0.5).into();
+        let middle: gpui::Rgba = interpolate_color(gpui::transparent_black(), blue, 0.5).into();
         let target: gpui::Rgba = blue.into();
         assert!((middle.a - 0.5).abs() < 0.001);
         assert!((middle.r - target.r).abs() < 0.001);

@@ -142,7 +142,6 @@ pub(crate) enum TextKey {
     RevealInFileTree,
     CopyPath,
     CopyRelativePath,
-    CloseFolder,
     Close,
     CloseOthers,
     CloseLeft,
@@ -151,17 +150,6 @@ pub(crate) enum TextKey {
     AppSettingsMenu,
     HelpManual,
     OfficialWebsite,
-    AlignLeft,
-    AlignCenter,
-    AlignRight,
-    AddRowAbove,
-    AddRowBelow,
-    AddColumnLeft,
-    AddColumnRight,
-    DeleteRow,
-    DeleteColumn,
-    DeleteFrontMatter,
-    DeleteTable,
     Heading,
     Paragraph,
     EditDescription,
@@ -517,35 +505,6 @@ fn document_mode_tooltips_fall_back_to_edit_for_unknown_modes() {
     }
 }
 
-pub(crate) fn table_paste_label(language: UiLanguage, overwrite: bool) -> &'static str {
-    match (language, overwrite) {
-        (UiLanguage::ChineseSimplified, false) => "粘贴插入",
-        (UiLanguage::ChineseSimplified, true) => "粘贴覆盖",
-        (UiLanguage::ChineseTraditional, false) => "貼上插入",
-        (UiLanguage::ChineseTraditional, true) => "貼上覆蓋",
-        (UiLanguage::Japanese, false) => "挿入して貼り付け",
-        (UiLanguage::Japanese, true) => "上書き貼り付け",
-        (UiLanguage::Korean, false) => "삽입하여 붙여넣기",
-        (UiLanguage::Korean, true) => "덮어쓰기 붙여넣기",
-        (UiLanguage::French, false) => "Coller et insérer",
-        (UiLanguage::French, true) => "Coller et remplacer",
-        (UiLanguage::German, false) => "Einfügen (neu)",
-        (UiLanguage::German, true) => "Einfügen (ersetzen)",
-        (UiLanguage::Spanish, false) => "Pegar e insertar",
-        (UiLanguage::Spanish, true) => "Pegar y reemplazar",
-        (UiLanguage::Portuguese, false) => "Colar e inserir",
-        (UiLanguage::Portuguese, true) => "Colar e substituir",
-        (UiLanguage::Russian, false) => "Вставить с добавлением",
-        (UiLanguage::Russian, true) => "Вставить с заменой",
-        (UiLanguage::Arabic, false) => "لصق وإدراج",
-        (UiLanguage::Arabic, true) => "لصق واستبدال",
-        (UiLanguage::Hindi, false) => "चिपकाएँ और डालें",
-        (UiLanguage::Hindi, true) => "चिपकाएँ और बदलें",
-        (UiLanguage::English, false) => "Paste Insert",
-        (UiLanguage::English, true) => "Paste Overwrite",
-    }
-}
-
 pub(crate) fn front_matter_fold_summary(language: UiLanguage, count: usize) -> String {
     match language {
         UiLanguage::ChineseSimplified => format!("笔记属性：{count} 个条目"),
@@ -589,33 +548,6 @@ fn front_matter_summary_is_localized_and_handles_zero_and_plural_counts() {
         front_matter_fold_summary(UiLanguage::English, 2),
         "Note properties: 2 entries"
     );
-}
-
-pub(crate) fn table_clear_cells_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "清空单元格内容",
-        UiLanguage::ChineseTraditional => "清空儲存格內容",
-        _ => "Clear Cell Contents",
-    }
-}
-
-pub(crate) fn table_paste_dimension_error(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "剪贴板尺寸与选中区段不匹配",
-        UiLanguage::ChineseTraditional => "剪貼簿尺寸與選取區段不符",
-        UiLanguage::Japanese => "クリップボードのサイズが選択範囲と一致しません",
-        UiLanguage::Korean => "클립보드 크기가 선택 영역과 일치하지 않습니다",
-        UiLanguage::French => {
-            "Les dimensions du presse-papiers ne correspondent pas à la sélection"
-        }
-        UiLanguage::German => "Zwischenablage und Auswahl haben unterschiedliche Größen",
-        UiLanguage::Spanish => "El tamaño del portapapeles no coincide con la selección",
-        UiLanguage::Portuguese => "O tamanho da área de transferência não corresponde à seleção",
-        UiLanguage::Russian => "Размер буфера обмена не соответствует выделению",
-        UiLanguage::Arabic => "أبعاد الحافظة لا تطابق التحديد",
-        UiLanguage::Hindi => "क्लिपбор्ड का आकार चयन से मेल नहीं खाता",
-        UiLanguage::English => "Clipboard dimensions do not match the selection",
-    }
 }
 
 pub(crate) fn sidebar_visibility_action_label(language: UiLanguage, visible: bool) -> &'static str {
@@ -1625,23 +1557,6 @@ const COMMAND_LABELS: &[(&str, [&str; 12])] = &[
             "पिछला टैब",
         ],
     ),
-    (
-        "switch_workspace",
-        [
-            "Switch Workspace",
-            "切换工作区",
-            "切換工作區",
-            "ワークスペースを切り替え",
-            "작업 영역 전환",
-            "Changer d'espace de travail",
-            "Arbeitsbereich wechseln",
-            "Cambiar espacio de trabajo",
-            "Alternar espaço de trabalho",
-            "Сменить рабочую область",
-            "تبديل مساحة العمل",
-            "कार्यक्षेत्र बदलें",
-        ],
-    ),
 ];
 
 fn command_label_index(language: UiLanguage) -> usize {
@@ -2339,278 +2254,6 @@ pub(crate) fn preview_action_label(language: UiLanguage, key: &str) -> &'static 
     }
 }
 
-pub(crate) fn front_matter_type_label(language: UiLanguage, key: &str) -> &'static str {
-    match (language, key) {
-        (UiLanguage::ChineseSimplified, "value_type") => "值类型",
-        (UiLanguage::ChineseSimplified, "text") => "文本",
-        (UiLanguage::ChineseSimplified, "multiline_text") => "多行文本",
-        (UiLanguage::ChineseSimplified, "checkbox") => "复选框",
-        (UiLanguage::ChineseSimplified, "date") => "日期",
-        (UiLanguage::ChineseSimplified, "date_time") => "日期和时间",
-        (UiLanguage::ChineseSimplified, "list") => "列表",
-        (UiLanguage::ChineseSimplified, "number") => "数字",
-        (UiLanguage::ChineseSimplified, "empty") => "空值",
-        (UiLanguage::ChineseSimplified, "object") => "对象",
-        (UiLanguage::ChineseSimplified, "raw") => "YAML／原始值",
-        (UiLanguage::ChineseSimplified, "unsafe_conversion") => "无法在不丢失数据的情况下转换此值",
-        (UiLanguage::ChineseSimplified, "read_only") => "此文档为只读，无法更改值类型",
-        (UiLanguage::ChineseSimplified, "changed") => {
-            "此属性或当前文档已更改，请重新打开类型选择菜单"
-        }
-        (UiLanguage::ChineseTraditional, "value_type") => "值類型",
-        (UiLanguage::ChineseTraditional, "text") => "文字",
-        (UiLanguage::ChineseTraditional, "multiline_text") => "多行文字",
-        (UiLanguage::ChineseTraditional, "checkbox") => "核取方塊",
-        (UiLanguage::ChineseTraditional, "date") => "日期",
-        (UiLanguage::ChineseTraditional, "date_time") => "日期與時間",
-        (UiLanguage::ChineseTraditional, "list") => "清單",
-        (UiLanguage::ChineseTraditional, "number") => "數字",
-        (UiLanguage::ChineseTraditional, "empty") => "空值",
-        (UiLanguage::ChineseTraditional, "object") => "物件",
-        (UiLanguage::ChineseTraditional, "raw") => "YAML／原始值",
-        (UiLanguage::ChineseTraditional, "unsafe_conversion") => "無法在不遺失資料的情況下轉換此值",
-        (UiLanguage::ChineseTraditional, "read_only") => "此文件為唯讀，無法變更值類型",
-        (UiLanguage::ChineseTraditional, "changed") => {
-            "此屬性或目前文件已變更，請重新開啟類型選擇選單"
-        }
-        (UiLanguage::Japanese, "value_type") => "値の種類",
-        (UiLanguage::Japanese, "text") => "テキスト",
-        (UiLanguage::Japanese, "multiline_text") => "複数行テキスト",
-        (UiLanguage::Japanese, "checkbox") => "チェックボックス",
-        (UiLanguage::Japanese, "date") => "日付",
-        (UiLanguage::Japanese, "date_time") => "日時",
-        (UiLanguage::Japanese, "list") => "リスト",
-        (UiLanguage::Japanese, "number") => "数値",
-        (UiLanguage::Japanese, "empty") => "空の値",
-        (UiLanguage::Japanese, "object") => "オブジェクト",
-        (UiLanguage::Japanese, "raw") => "YAML／未加工の値",
-        (UiLanguage::Japanese, "unsafe_conversion") => {
-            "データを失わずにこの値を変換することはできません"
-        }
-        (UiLanguage::Japanese, "read_only") => {
-            "この文書は読み取り専用のため、値の種類を変更できません"
-        }
-        (UiLanguage::Japanese, "changed") => {
-            "プロパティまたは現在の文書が変更されました。種類の選択メニューを開き直してください"
-        }
-        (UiLanguage::Korean, "value_type") => "값 유형",
-        (UiLanguage::Korean, "text") => "텍스트",
-        (UiLanguage::Korean, "multiline_text") => "여러 줄 텍스트",
-        (UiLanguage::Korean, "checkbox") => "체크박스",
-        (UiLanguage::Korean, "date") => "날짜",
-        (UiLanguage::Korean, "date_time") => "날짜 및 시간",
-        (UiLanguage::Korean, "list") => "목록",
-        (UiLanguage::Korean, "number") => "숫자",
-        (UiLanguage::Korean, "empty") => "빈 값",
-        (UiLanguage::Korean, "object") => "객체",
-        (UiLanguage::Korean, "raw") => "YAML / 원시 값",
-        (UiLanguage::Korean, "unsafe_conversion") => "데이터 손실 없이 이 값을 변환할 수 없습니다",
-        (UiLanguage::Korean, "read_only") => {
-            "이 문서는 읽기 전용이므로 값 유형을 변경할 수 없습니다"
-        }
-        (UiLanguage::Korean, "changed") => {
-            "속성 또는 현재 문서가 변경되었습니다. 유형 선택 메뉴를 다시 여세요"
-        }
-        (UiLanguage::French, "value_type") => "Type de valeur",
-        (UiLanguage::French, "text") => "Texte",
-        (UiLanguage::French, "multiline_text") => "Texte multiligne",
-        (UiLanguage::French, "checkbox") => "Case à cocher",
-        (UiLanguage::French, "date") => "Date",
-        (UiLanguage::French, "date_time") => "Date et heure",
-        (UiLanguage::French, "list") => "Liste",
-        (UiLanguage::French, "number") => "Nombre",
-        (UiLanguage::French, "empty") => "Valeur vide",
-        (UiLanguage::French, "object") => "Objet",
-        (UiLanguage::French, "raw") => "YAML / valeur brute",
-        (UiLanguage::French, "unsafe_conversion") => {
-            "Impossible de convertir cette valeur sans perdre de données"
-        }
-        (UiLanguage::French, "read_only") => {
-            "Ce document est en lecture seule. Le type de valeur ne peut pas être modifié"
-        }
-        (UiLanguage::French, "changed") => {
-            "La propriété ou le document actuel a changé. Rouvrez le sélecteur de type"
-        }
-        (UiLanguage::German, "value_type") => "Werttyp",
-        (UiLanguage::German, "text") => "Text",
-        (UiLanguage::German, "multiline_text") => "Mehrzeiliger Text",
-        (UiLanguage::German, "checkbox") => "Kontrollkästchen",
-        (UiLanguage::German, "date") => "Datum",
-        (UiLanguage::German, "date_time") => "Datum und Uhrzeit",
-        (UiLanguage::German, "list") => "Liste",
-        (UiLanguage::German, "number") => "Zahl",
-        (UiLanguage::German, "empty") => "Leerer Wert",
-        (UiLanguage::German, "object") => "Objekt",
-        (UiLanguage::German, "raw") => "YAML / Rohwert",
-        (UiLanguage::German, "unsafe_conversion") => {
-            "Dieser Wert kann nicht ohne Datenverlust umgewandelt werden"
-        }
-        (UiLanguage::German, "read_only") => {
-            "Dieses Dokument ist schreibgeschützt. Der Werttyp kann nicht geändert werden"
-        }
-        (UiLanguage::German, "changed") => {
-            "Die Eigenschaft oder das aktuelle Dokument wurde geändert. Öffnen Sie die Typauswahl erneut"
-        }
-        (UiLanguage::Spanish, "value_type") => "Tipo de valor",
-        (UiLanguage::Spanish, "text") => "Texto",
-        (UiLanguage::Spanish, "multiline_text") => "Texto multilínea",
-        (UiLanguage::Spanish, "checkbox") => "Casilla de verificación",
-        (UiLanguage::Spanish, "date") => "Fecha",
-        (UiLanguage::Spanish, "date_time") => "Fecha y hora",
-        (UiLanguage::Spanish, "list") => "Lista",
-        (UiLanguage::Spanish, "number") => "Número",
-        (UiLanguage::Spanish, "empty") => "Valor vacío",
-        (UiLanguage::Spanish, "object") => "Objeto",
-        (UiLanguage::Spanish, "raw") => "YAML / valor sin procesar",
-        (UiLanguage::Spanish, "unsafe_conversion") => {
-            "No se puede convertir este valor sin perder datos"
-        }
-        (UiLanguage::Spanish, "read_only") => {
-            "Este documento es de solo lectura. No se puede cambiar el tipo de valor"
-        }
-        (UiLanguage::Spanish, "changed") => {
-            "La propiedad o el documento actual ha cambiado. Vuelva a abrir el selector de tipo"
-        }
-        (UiLanguage::Portuguese, "value_type") => "Tipo de valor",
-        (UiLanguage::Portuguese, "text") => "Texto",
-        (UiLanguage::Portuguese, "multiline_text") => "Texto multilinha",
-        (UiLanguage::Portuguese, "checkbox") => "Caixa de seleção",
-        (UiLanguage::Portuguese, "date") => "Data",
-        (UiLanguage::Portuguese, "date_time") => "Data e hora",
-        (UiLanguage::Portuguese, "list") => "Lista",
-        (UiLanguage::Portuguese, "number") => "Número",
-        (UiLanguage::Portuguese, "empty") => "Valor vazio",
-        (UiLanguage::Portuguese, "object") => "Objeto",
-        (UiLanguage::Portuguese, "raw") => "YAML / valor bruto",
-        (UiLanguage::Portuguese, "unsafe_conversion") => {
-            "Não é possível converter este valor sem perder dados"
-        }
-        (UiLanguage::Portuguese, "read_only") => {
-            "Este documento é somente leitura. Não é possível alterar o tipo de valor"
-        }
-        (UiLanguage::Portuguese, "changed") => {
-            "A propriedade ou o documento atual foi alterado. Abra o seletor de tipo novamente"
-        }
-        (UiLanguage::Russian, "value_type") => "Тип значения",
-        (UiLanguage::Russian, "text") => "Текст",
-        (UiLanguage::Russian, "multiline_text") => "Многострочный текст",
-        (UiLanguage::Russian, "checkbox") => "Флажок",
-        (UiLanguage::Russian, "date") => "Дата",
-        (UiLanguage::Russian, "date_time") => "Дата и время",
-        (UiLanguage::Russian, "list") => "Список",
-        (UiLanguage::Russian, "number") => "Число",
-        (UiLanguage::Russian, "empty") => "Пустое значение",
-        (UiLanguage::Russian, "object") => "Объект",
-        (UiLanguage::Russian, "raw") => "YAML / исходное значение",
-        (UiLanguage::Russian, "unsafe_conversion") => {
-            "Невозможно преобразовать это значение без потери данных"
-        }
-        (UiLanguage::Russian, "read_only") => {
-            "Этот документ доступен только для чтения. Тип значения нельзя изменить"
-        }
-        (UiLanguage::Russian, "changed") => {
-            "Свойство или текущий документ изменились. Откройте меню выбора типа заново"
-        }
-        (UiLanguage::Arabic, "value_type") => "نوع القيمة",
-        (UiLanguage::Arabic, "text") => "نص",
-        (UiLanguage::Arabic, "multiline_text") => "نص متعدد الأسطر",
-        (UiLanguage::Arabic, "checkbox") => "مربع اختيار",
-        (UiLanguage::Arabic, "date") => "تاريخ",
-        (UiLanguage::Arabic, "date_time") => "تاريخ ووقت",
-        (UiLanguage::Arabic, "list") => "قائمة",
-        (UiLanguage::Arabic, "number") => "رقم",
-        (UiLanguage::Arabic, "empty") => "قيمة فارغة",
-        (UiLanguage::Arabic, "object") => "كائن",
-        (UiLanguage::Arabic, "raw") => "YAML / قيمة خام",
-        (UiLanguage::Arabic, "unsafe_conversion") => "لا يمكن تحويل هذه القيمة دون فقدان البيانات",
-        (UiLanguage::Arabic, "read_only") => "هذا المستند للقراءة فقط. لا يمكن تغيير نوع القيمة",
-        (UiLanguage::Arabic, "changed") => {
-            "تغيّرت الخاصية أو المستند الحالي. أعد فتح قائمة اختيار النوع"
-        }
-        (UiLanguage::Hindi, "value_type") => "मान का प्रकार",
-        (UiLanguage::Hindi, "text") => "पाठ",
-        (UiLanguage::Hindi, "multiline_text") => "बहुपंक्तीय पाठ",
-        (UiLanguage::Hindi, "checkbox") => "चेकबॉक्स",
-        (UiLanguage::Hindi, "date") => "तारीख",
-        (UiLanguage::Hindi, "date_time") => "तारीख और समय",
-        (UiLanguage::Hindi, "list") => "सूची",
-        (UiLanguage::Hindi, "number") => "संख्या",
-        (UiLanguage::Hindi, "empty") => "खाली मान",
-        (UiLanguage::Hindi, "object") => "ऑब्जेक्ट",
-        (UiLanguage::Hindi, "raw") => "YAML / मूल मान",
-        (UiLanguage::Hindi, "unsafe_conversion") => {
-            "डेटा खोए बिना इस मान को परिवर्तित नहीं किया जा सकता"
-        }
-        (UiLanguage::Hindi, "read_only") => {
-            "यह दस्तावेज़ केवल पढ़ने के लिए है। मान का प्रकार नहीं बदला जा सकता"
-        }
-        (UiLanguage::Hindi, "changed") => {
-            "यह गुण या वर्तमान दस्तावेज़ बदल गया है। प्रकार चयन मेनू फिर से खोलें"
-        }
-        (_, "value_type") => "Value type",
-        (_, "text") => "Text",
-        (_, "multiline_text") => "Multiline text",
-        (_, "checkbox") => "Checkbox",
-        (_, "date") => "Date",
-        (_, "date_time") => "Date and time",
-        (_, "list") => "List",
-        (_, "number") => "Number",
-        (_, "empty") => "Empty",
-        (_, "object") => "Object",
-        (_, "raw") => "YAML / Raw",
-        (_, "unsafe_conversion") => "Cannot convert this value without losing data",
-        (_, "read_only") => "This document is read-only. The value type cannot be changed",
-        (_, "changed") => "The property or current document has changed. Reopen the type picker",
-        _ => "",
-    }
-}
-
-pub(crate) fn table_adjustment_label(language: UiLanguage, cells: bool) -> &'static str {
-    match (language, cells) {
-        (UiLanguage::ChineseSimplified, false) => "表格调整",
-        (UiLanguage::ChineseSimplified, true) => "单元格调整",
-        (UiLanguage::ChineseTraditional, false) => "表格調整",
-        (UiLanguage::ChineseTraditional, true) => "儲存格調整",
-        (UiLanguage::Japanese, false) => "表の調整",
-        (UiLanguage::Japanese, true) => "セルの調整",
-        (UiLanguage::Korean, false) => "표 조정",
-        (UiLanguage::Korean, true) => "셀 조정",
-        (UiLanguage::French, false) => "Ajuster le tableau",
-        (UiLanguage::French, true) => "Ajuster les cellules",
-        (UiLanguage::German, false) => "Tabelle anpassen",
-        (UiLanguage::German, true) => "Zellen anpassen",
-        (UiLanguage::Spanish, false) => "Ajustar tabla",
-        (UiLanguage::Spanish, true) => "Ajustar celdas",
-        (UiLanguage::Portuguese, false) => "Ajustar tabela",
-        (UiLanguage::Portuguese, true) => "Ajustar células",
-        (UiLanguage::Russian, false) => "Настройка таблицы",
-        (UiLanguage::Russian, true) => "Настройка ячеек",
-        (UiLanguage::Arabic, false) => "ضبط الجدول",
-        (UiLanguage::Arabic, true) => "ضبط الخلايا",
-        (UiLanguage::Hindi, false) => "तालिका समायोजन",
-        (UiLanguage::Hindi, true) => "सेल समायोजन",
-        (UiLanguage::English, false) => "Adjust Table",
-        (UiLanguage::English, true) => "Adjust Cells",
-    }
-}
-
-pub(crate) fn table_source_view_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::ChineseSimplified => "表格源码视图",
-        UiLanguage::ChineseTraditional => "表格原始碼檢視",
-        UiLanguage::Japanese => "表のソース表示",
-        UiLanguage::Korean => "표 소스 보기",
-        UiLanguage::French => "Source du tableau",
-        UiLanguage::German => "Tabellenquelltext",
-        UiLanguage::Spanish => "Código fuente de tabla",
-        UiLanguage::Portuguese => "Código-fonte da tabela",
-        UiLanguage::Russian => "Исходный код таблицы",
-        UiLanguage::Arabic => "عرض مصدر الجدول",
-        UiLanguage::Hindi => "तालिका स्रोत दृश्य",
-        UiLanguage::English => "Table Source View",
-    }
-}
-
 pub(crate) fn adjustment_label(language: UiLanguage, increase: bool) -> &'static str {
     match (language, increase) {
         (UiLanguage::ChineseSimplified, true) => "增大",
@@ -3202,7 +2845,6 @@ fn translate_english(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "Reveal in Tree",
         TextKey::CopyPath => "Copy Path",
         TextKey::CopyRelativePath => "Copy Rel Path",
-        TextKey::CloseFolder => "Close Folder",
         TextKey::Close => "Close",
         TextKey::CloseOthers => "Close Others",
         TextKey::CloseLeft => "Close Left",
@@ -3211,17 +2853,6 @@ fn translate_english(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "Settings...",
         TextKey::HelpManual => "Help",
         TextKey::OfficialWebsite => "Website",
-        TextKey::AlignLeft => "Align Left",
-        TextKey::AlignCenter => "Align Center",
-        TextKey::AlignRight => "Align Right",
-        TextKey::AddRowAbove => "Row Above",
-        TextKey::AddRowBelow => "Row Below",
-        TextKey::AddColumnLeft => "Column Left",
-        TextKey::AddColumnRight => "Column Right",
-        TextKey::DeleteRow => "Delete Row",
-        TextKey::DeleteColumn => "Delete Column",
-        TextKey::DeleteFrontMatter => "Delete Metadata",
-        TextKey::DeleteTable => "Delete Table",
         TextKey::Heading => "Heading",
         TextKey::Paragraph => "Paragraph",
         TextKey::EditDescription => "Edit Desc",
@@ -3389,7 +3020,6 @@ fn translate_zh_cn(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "定位到文件树",
         TextKey::CopyPath => "复制路径",
         TextKey::CopyRelativePath => "复制相对路径",
-        TextKey::CloseFolder => "关闭目录",
         TextKey::Close => "关闭",
         TextKey::CloseOthers => "关闭其他",
         TextKey::CloseLeft => "关闭左侧",
@@ -3398,17 +3028,6 @@ fn translate_zh_cn(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "应用设置",
         TextKey::HelpManual => "帮助手册",
         TextKey::OfficialWebsite => "官方网站",
-        TextKey::AlignLeft => "左对齐",
-        TextKey::AlignCenter => "居中对齐",
-        TextKey::AlignRight => "右对齐",
-        TextKey::AddRowAbove => "上方新增行",
-        TextKey::AddRowBelow => "下方新增行",
-        TextKey::AddColumnLeft => "左侧新增列",
-        TextKey::AddColumnRight => "右侧新增列",
-        TextKey::DeleteRow => "删除行",
-        TextKey::DeleteColumn => "删除列",
-        TextKey::DeleteFrontMatter => "删除 Front Matter",
-        TextKey::DeleteTable => "删除表格",
         TextKey::Heading => "标题",
         TextKey::Paragraph => "正文",
         TextKey::EditDescription => "修改描述",
@@ -3568,7 +3187,6 @@ fn translate_zh_tw(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "在檔案樹中定位",
         TextKey::CopyPath => "複製路徑",
         TextKey::CopyRelativePath => "複製相對路徑",
-        TextKey::CloseFolder => "關閉資料夾",
         TextKey::Close => "關閉",
         TextKey::CloseOthers => "關閉其他",
         TextKey::CloseLeft => "關閉左側",
@@ -3577,17 +3195,6 @@ fn translate_zh_tw(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "應用程式設定...",
         TextKey::HelpManual => "幫助手冊",
         TextKey::OfficialWebsite => "官方網站",
-        TextKey::AlignLeft => "靠左對齊",
-        TextKey::AlignCenter => "置中對齊",
-        TextKey::AlignRight => "靠右對齊",
-        TextKey::AddRowAbove => "上方新增列",
-        TextKey::AddRowBelow => "下方新增列",
-        TextKey::AddColumnLeft => "左側新增欄",
-        TextKey::AddColumnRight => "右側新增欄",
-        TextKey::DeleteRow => "刪除列",
-        TextKey::DeleteColumn => "刪除欄",
-        TextKey::DeleteFrontMatter => "刪除 Front Matter",
-        TextKey::DeleteTable => "刪除表格",
         TextKey::Heading => "標題",
         TextKey::Paragraph => "正文",
         TextKey::EditDescription => "編輯描述",
@@ -3750,7 +3357,6 @@ fn translate_japanese(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "ツリーで表示",
         TextKey::CopyPath => "パスをコピー",
         TextKey::CopyRelativePath => "相対パスコピー",
-        TextKey::CloseFolder => "フォルダーを閉じる",
         TextKey::Close => "閉じる",
         TextKey::CloseOthers => "他を閉じる",
         TextKey::CloseLeft => "左側を閉じる",
@@ -3759,17 +3365,6 @@ fn translate_japanese(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "設定...",
         TextKey::HelpManual => "ヘルプ",
         TextKey::OfficialWebsite => "公式サイト",
-        TextKey::AlignLeft => "左揃え",
-        TextKey::AlignCenter => "中央揃え",
-        TextKey::AlignRight => "右揃え",
-        TextKey::AddRowAbove => "上に行",
-        TextKey::AddRowBelow => "下に行",
-        TextKey::AddColumnLeft => "左に列",
-        TextKey::AddColumnRight => "右に列",
-        TextKey::DeleteRow => "行を削除",
-        TextKey::DeleteColumn => "列を削除",
-        TextKey::DeleteFrontMatter => "メタ削除",
-        TextKey::DeleteTable => "表を削除",
         TextKey::Heading => "見出し",
         TextKey::Paragraph => "本文",
         TextKey::EditDescription => "説明を編集",
@@ -3932,7 +3527,6 @@ fn translate_korean(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "트리에서 표시",
         TextKey::CopyPath => "경로 복사",
         TextKey::CopyRelativePath => "상대 경로",
-        TextKey::CloseFolder => "폴더 닫기",
         TextKey::Close => "닫기",
         TextKey::CloseOthers => "다른 것 닫기",
         TextKey::CloseLeft => "왼쪽 닫기",
@@ -3941,17 +3535,6 @@ fn translate_korean(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "앱 설정...",
         TextKey::HelpManual => "도움말",
         TextKey::OfficialWebsite => "웹사이트",
-        TextKey::AlignLeft => "왼쪽 정렬",
-        TextKey::AlignCenter => "가운데 정렬",
-        TextKey::AlignRight => "오른쪽 정렬",
-        TextKey::AddRowAbove => "위 행",
-        TextKey::AddRowBelow => "아래 행",
-        TextKey::AddColumnLeft => "왼쪽 열",
-        TextKey::AddColumnRight => "오른쪽 열",
-        TextKey::DeleteRow => "행 삭제",
-        TextKey::DeleteColumn => "열 삭제",
-        TextKey::DeleteFrontMatter => "메타 삭제",
-        TextKey::DeleteTable => "표 삭제",
         TextKey::Heading => "제목",
         TextKey::Paragraph => "본문",
         TextKey::EditDescription => "설명 수정",
@@ -4114,7 +3697,6 @@ fn translate_french(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "Dans l'arbre",
         TextKey::CopyPath => "Copier le chemin",
         TextKey::CopyRelativePath => "Copier chemin rel.",
-        TextKey::CloseFolder => "Fermer le dossier",
         TextKey::Close => "Fermer",
         TextKey::CloseOthers => "Fermer les autres",
         TextKey::CloseLeft => "Fermer à gauche",
@@ -4123,17 +3705,6 @@ fn translate_french(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "Paramètres...",
         TextKey::HelpManual => "Aide",
         TextKey::OfficialWebsite => "Site",
-        TextKey::AlignLeft => "Aligner à gauche",
-        TextKey::AlignCenter => "Centrer",
-        TextKey::AlignRight => "Aligner à droite",
-        TextKey::AddRowAbove => "Ligne dessus",
-        TextKey::AddRowBelow => "Ligne dessous",
-        TextKey::AddColumnLeft => "Colonne gauche",
-        TextKey::AddColumnRight => "Colonne droite",
-        TextKey::DeleteRow => "Supprimer la ligne",
-        TextKey::DeleteColumn => "Supprimer la colonne",
-        TextKey::DeleteFrontMatter => "Suppr. méta",
-        TextKey::DeleteTable => "Supprimer le tableau",
         TextKey::Heading => "Titre",
         TextKey::Paragraph => "Paragraphe",
         TextKey::EditDescription => "Modifier desc.",
@@ -4296,7 +3867,6 @@ fn translate_german(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "Im Baum anzeigen",
         TextKey::CopyPath => "Pfad kopieren",
         TextKey::CopyRelativePath => "Rel. Pfad kopieren",
-        TextKey::CloseFolder => "Ordner schließen",
         TextKey::Close => "Schließen",
         TextKey::CloseOthers => "Andere schließen",
         TextKey::CloseLeft => "Links schließen",
@@ -4305,17 +3875,6 @@ fn translate_german(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "Einstellungen...",
         TextKey::HelpManual => "Hilfe",
         TextKey::OfficialWebsite => "Website",
-        TextKey::AlignLeft => "Linksbündig",
-        TextKey::AlignCenter => "Zentriert",
-        TextKey::AlignRight => "Rechtsbündig",
-        TextKey::AddRowAbove => "Zeile oben",
-        TextKey::AddRowBelow => "Zeile unten",
-        TextKey::AddColumnLeft => "Spalte links",
-        TextKey::AddColumnRight => "Spalte rechts",
-        TextKey::DeleteRow => "Zeile löschen",
-        TextKey::DeleteColumn => "Spalte löschen",
-        TextKey::DeleteFrontMatter => "Metadaten löschen",
-        TextKey::DeleteTable => "Tabelle löschen",
         TextKey::Heading => "Überschrift",
         TextKey::Paragraph => "Absatz",
         TextKey::EditDescription => "Beschreibung bearbeiten",
@@ -4478,7 +4037,6 @@ fn translate_spanish(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "Mostrar en árbol",
         TextKey::CopyPath => "Copiar ruta",
         TextKey::CopyRelativePath => "Copiar ruta rel.",
-        TextKey::CloseFolder => "Cerrar carpeta",
         TextKey::Close => "Cerrar",
         TextKey::CloseOthers => "Cerrar otras",
         TextKey::CloseLeft => "Cerrar a la izquierda",
@@ -4487,17 +4045,6 @@ fn translate_spanish(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "Config...",
         TextKey::HelpManual => "Ayuda",
         TextKey::OfficialWebsite => "Web",
-        TextKey::AlignLeft => "Alinear a la izquierda",
-        TextKey::AlignCenter => "Centrar",
-        TextKey::AlignRight => "Alinear a la derecha",
-        TextKey::AddRowAbove => "Fila arriba",
-        TextKey::AddRowBelow => "Fila abajo",
-        TextKey::AddColumnLeft => "Columna izq.",
-        TextKey::AddColumnRight => "Columna der.",
-        TextKey::DeleteRow => "Eliminar fila",
-        TextKey::DeleteColumn => "Eliminar columna",
-        TextKey::DeleteFrontMatter => "Eliminar meta",
-        TextKey::DeleteTable => "Eliminar tabla",
         TextKey::Heading => "Encabezado",
         TextKey::Paragraph => "Párrafo",
         TextKey::EditDescription => "Editar desc.",
@@ -4660,7 +4207,6 @@ fn translate_portuguese(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "Mostrar na árvore",
         TextKey::CopyPath => "Copiar caminho",
         TextKey::CopyRelativePath => "Copiar cam. rel.",
-        TextKey::CloseFolder => "Fechar pasta",
         TextKey::Close => "Fechar",
         TextKey::CloseOthers => "Fechar outras",
         TextKey::CloseLeft => "Fechar à esquerda",
@@ -4669,17 +4215,6 @@ fn translate_portuguese(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "Config...",
         TextKey::HelpManual => "Ajuda",
         TextKey::OfficialWebsite => "Site",
-        TextKey::AlignLeft => "Alinhar à esquerda",
-        TextKey::AlignCenter => "Centralizar",
-        TextKey::AlignRight => "Alinhar à direita",
-        TextKey::AddRowAbove => "Linha acima",
-        TextKey::AddRowBelow => "Linha abaixo",
-        TextKey::AddColumnLeft => "Coluna esq.",
-        TextKey::AddColumnRight => "Coluna dir.",
-        TextKey::DeleteRow => "Excluir linha",
-        TextKey::DeleteColumn => "Excluir coluna",
-        TextKey::DeleteFrontMatter => "Excluir meta",
-        TextKey::DeleteTable => "Excluir tabela",
         TextKey::Heading => "Título",
         TextKey::Paragraph => "Parágrafo",
         TextKey::EditDescription => "Editar desc.",
@@ -4842,7 +4377,6 @@ fn translate_russian(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "Показать в дереве",
         TextKey::CopyPath => "Копировать путь",
         TextKey::CopyRelativePath => "Копировать отн. путь",
-        TextKey::CloseFolder => "Закрыть папку",
         TextKey::Close => "Закрыть",
         TextKey::CloseOthers => "Закрыть остальные",
         TextKey::CloseLeft => "Закрыть слева",
@@ -4851,17 +4385,6 @@ fn translate_russian(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "Настройки...",
         TextKey::HelpManual => "Справка",
         TextKey::OfficialWebsite => "Сайт",
-        TextKey::AlignLeft => "По левому краю",
-        TextKey::AlignCenter => "По центру",
-        TextKey::AlignRight => "По правому краю",
-        TextKey::AddRowAbove => "Строка выше",
-        TextKey::AddRowBelow => "Строка ниже",
-        TextKey::AddColumnLeft => "Столбец слева",
-        TextKey::AddColumnRight => "Столбец справа",
-        TextKey::DeleteRow => "Удалить строку",
-        TextKey::DeleteColumn => "Удалить столбец",
-        TextKey::DeleteFrontMatter => "Удалить мета",
-        TextKey::DeleteTable => "Удалить таблицу",
         TextKey::Heading => "Заголовок",
         TextKey::Paragraph => "Абзац",
         TextKey::EditDescription => "Изм. описание",
@@ -5022,7 +4545,6 @@ fn translate_arabic(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "إظهار في الشجرة",
         TextKey::CopyPath => "نسخ المسار",
         TextKey::CopyRelativePath => "نسخ مسار نسبي",
-        TextKey::CloseFolder => "إغلاق المجلد",
         TextKey::Close => "إغلاق",
         TextKey::CloseOthers => "إغلاق الأخرى",
         TextKey::CloseLeft => "إغلاق إلى اليسار",
@@ -5031,17 +4553,6 @@ fn translate_arabic(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "إعدادات التطبيق...",
         TextKey::HelpManual => "دليل المساعدة",
         TextKey::OfficialWebsite => "الموقع",
-        TextKey::AlignLeft => "محاذاة لليسار",
-        TextKey::AlignCenter => "توسيط",
-        TextKey::AlignRight => "محاذاة لليمين",
-        TextKey::AddRowAbove => "صف أعلى",
-        TextKey::AddRowBelow => "صف أسفل",
-        TextKey::AddColumnLeft => "عمود يسار",
-        TextKey::AddColumnRight => "عمود يمين",
-        TextKey::DeleteRow => "حذف الصف",
-        TextKey::DeleteColumn => "حذف العمود",
-        TextKey::DeleteFrontMatter => "حذف البيانات",
-        TextKey::DeleteTable => "حذف الجدول",
         TextKey::Heading => "عنوان",
         TextKey::Paragraph => "فقرة",
         TextKey::EditDescription => "تعديل الوصف",
@@ -5204,7 +4715,6 @@ fn translate_hindi(key: TextKey) -> &'static str {
         TextKey::RevealInFileTree => "ट्री में दिखाएँ",
         TextKey::CopyPath => "पथ कॉपी करें",
         TextKey::CopyRelativePath => "सापेक्ष पथ",
-        TextKey::CloseFolder => "फ़ोल्डर बंद करें",
         TextKey::Close => "बंद करें",
         TextKey::CloseOthers => "अन्य बंद करें",
         TextKey::CloseLeft => "बाईं ओर बंद करें",
@@ -5213,17 +4723,6 @@ fn translate_hindi(key: TextKey) -> &'static str {
         TextKey::AppSettingsMenu => "ऐप सेटिंग्स...",
         TextKey::HelpManual => "सहायता पुस्तिका",
         TextKey::OfficialWebsite => "वेबसाइट",
-        TextKey::AlignLeft => "बाएँ संरेखित",
-        TextKey::AlignCenter => "मध्य में संरेखित",
-        TextKey::AlignRight => "दाएँ संरेखित",
-        TextKey::AddRowAbove => "ऊपर पंक्ति",
-        TextKey::AddRowBelow => "नीचे पंक्ति",
-        TextKey::AddColumnLeft => "बायाँ स्तंभ",
-        TextKey::AddColumnRight => "दायाँ स्तंभ",
-        TextKey::DeleteRow => "पंक्ति हटाएँ",
-        TextKey::DeleteColumn => "स्तंभ हटाएँ",
-        TextKey::DeleteFrontMatter => "मेटा हटाएँ",
-        TextKey::DeleteTable => "तालिका हटाएँ",
         TextKey::Heading => "शीर्षक",
         TextKey::Paragraph => "अनुच्छेद",
         TextKey::EditDescription => "विवरण बदलें",
@@ -5273,48 +4772,9 @@ fn translate_hindi(key: TextKey) -> &'static str {
 #[cfg(test)]
 mod action_label_tests {
     use super::{
-        UiLanguage, daily_notes_settings_label, front_matter_type_label, outline_action_label,
+        UiLanguage, daily_notes_settings_label, outline_action_label,
         sidebar_visibility_action_label, theme_action_label,
     };
-
-    #[test]
-    fn front_matter_type_labels_cover_every_language_without_duplicates() {
-        let type_keys = [
-            "text",
-            "multiline_text",
-            "checkbox",
-            "date",
-            "date_time",
-            "list",
-            "number",
-            "empty",
-            "object",
-            "raw",
-        ];
-        for &language in UiLanguage::supported() {
-            let mut labels = std::collections::HashSet::new();
-            for key in type_keys {
-                let label = front_matter_type_label(language, key);
-                assert!(!label.is_empty(), "missing {language:?} {key}");
-                assert!(labels.insert(label), "duplicate {language:?} {label}");
-            }
-            for key in ["value_type", "unsafe_conversion", "read_only", "changed"] {
-                assert!(
-                    !front_matter_type_label(language, key).is_empty(),
-                    "missing {language:?} {key}",
-                );
-            }
-        }
-        assert_eq!(front_matter_type_label(UiLanguage::English, "text"), "Text");
-        assert_eq!(
-            front_matter_type_label(UiLanguage::ChineseSimplified, "unsafe_conversion"),
-            "无法在不丢失数据的情况下转换此值",
-        );
-        assert_eq!(
-            front_matter_type_label(UiLanguage::ChineseTraditional, "checkbox"),
-            "核取方塊",
-        );
-    }
 
     #[test]
     fn simplified_chinese_visibility_labels_are_explicit_actions() {

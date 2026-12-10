@@ -183,7 +183,7 @@ impl EditorView {
                 ti.set_text(&self.quick_open_query, cx);
                 ti.select_all(cx);
             });
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
 
         cx.notify();
@@ -206,7 +206,7 @@ impl EditorView {
         self.quick_open_visible = false;
         self.quick_open_task = None;
         self.reset_quick_open_state(cx);
-        window.focus(&self.focus_handle(cx));
+        window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -537,7 +537,7 @@ impl EditorView {
                             .flex_1()
                             .max_h(px(max_results_h))
                             .overflow_y_scroll()
-                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            .on_scroll(cx.listener(|this, _, _, cx| {
                                 this.maybe_extend_quick_open_results(cx);
                             }))
                             .track_scroll(&self.quick_open_scroll_handle)

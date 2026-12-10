@@ -3104,7 +3104,7 @@ impl EditorView {
                     .min_w(px(0.0))
                     .overflow_x_hidden()
                     .overflow_y_scroll()
-                    .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                    .on_scroll(cx.listener(|this, _, _, cx| {
                         this.reveal_panel_scrollbar(PanelScrollbarKind::Outline, cx);
                     }))
                     .track_scroll(&self.outline_panel_scroll_handle)

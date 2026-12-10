@@ -1,6 +1,12 @@
-# Windows builds from macOS
+# Windows builds
 
-`make windows` produces self-contained executables with embedded UI assets, application icons, and manifests:
+Upstream GPUI 0.3.0 compiles its Windows shaders with `fxc` on the build
+host, so Windows binaries must be built on Windows (the release workflow
+uses `windows-latest` / `windows-11-arm` runners). Cross-compiling from
+macOS is no longer supported: the former vendored GPUI patches that enabled
+it were dropped when Moeka moved to the official GPUI release.
+
+`make windows` (Windows hosts) produces self-contained executables with embedded UI assets, application icons, and manifests:
 
 ```text
 dist/Moeka-windows-x86_64.zip
@@ -22,9 +28,9 @@ make windows
 
 `cargo-xwin` downloads and caches the MSVC CRT and Windows SDK on first use. Native Windows builds use MSVC Build Tools, the Windows SDK, and `fxc.exe`.
 
-## Cross-build maintenance
+## Build maintenance
 
-- Vendored GPUI embeds HLSL and uses runtime `D3DCompile` for cross-builds. Native builds retain precompiled shaders when `fxc` succeeds.
+- GPUI compiles shaders with `fxc` on native Windows builds.
 - `build.rs` generates icon/manifest resources directly and embeds assets in a single indexed blob. Disk assets take precedence during development.
 - Moeka disables GPUI's `windows-manifest` feature to keep one application manifest. Its own manifest supplies per-monitor DPI, UTF-8, and Common Controls v6; native tests inspect the linked resource.
 - `xwin-shims/` adapts ARM64 compiler flags for `ring` and assembly preprocessing for `psm`. `make windows` adds the shims to `PATH`.

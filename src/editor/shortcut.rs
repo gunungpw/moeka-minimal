@@ -417,6 +417,27 @@ pub(crate) fn keybinding_overrides(
 ) -> (Vec<(CommandId, String)>, Vec<String>) {
     let mut overrides = Vec::new();
     let mut warnings = Vec::new();
+    #[cfg(target_os = "macos")]
+    let os = gpui::OperatingSystem::Mac;
+    #[cfg(target_os = "windows")]
+    let os = gpui::OperatingSystem::Windows;
+    #[cfg(target_os = "linux")]
+    let os = gpui::OperatingSystem::Linux;
+    #[cfg(target_os = "freebsd")]
+    let os = gpui::OperatingSystem::FreeBsd;
+    #[cfg(target_os = "ios")]
+    let os = gpui::OperatingSystem::Ios;
+    #[cfg(target_os = "android")]
+    let os = gpui::OperatingSystem::Android;
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "ios",
+        target_os = "android"
+    )))]
+    let os = gpui::OperatingSystem::Linux;
     let mut used_keystrokes: std::collections::HashMap<&str, CommandId> =
         std::collections::HashMap::new();
     for (config_key, keystroke) in keybindings {
@@ -428,7 +449,7 @@ pub(crate) fn keybinding_overrides(
         if keystroke.is_empty()
             || keystroke
                 .split_whitespace()
-                .any(|stroke| gpui::Keystroke::parse(stroke).is_err())
+                .any(|stroke| gpui::Keystroke::parse_with_os(stroke, os).is_err())
         {
             warnings.push(
                 crate::i18n::runtime::rt!(InvalidShortcut, keystroke, config_key).to_string(),
@@ -469,7 +490,7 @@ pub(crate) fn register_keybinding_overrides(cx: &mut gpui::App) {
                 context.clone(),
                 false,
                 None,
-                &gpui::DummyKeyboardMapper,
+                cx,
             )
             .ok()
         })
@@ -513,6 +534,8 @@ fn menu_commands(
                 name: name.into(),
                 action: id.action(),
                 os_action,
+                checked: false,
+                disabled: false,
             }
         })
         .collect()
@@ -539,6 +562,7 @@ fn menu_submenu(
     }
     vec![gpui::MenuItem::submenu(gpui::Menu {
         name: name.to_string().into(),
+        disabled: false,
         items,
     })]
 }
@@ -558,6 +582,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
     vec![
         Menu {
             name: crate::i18n::application_display_name(language).into(),
+            disabled: false,
             items: menu_sections([
                 c(&[C::OpenSettings]),
                 sub(
@@ -578,17 +603,11 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: t(TextKey::MenuFile).into(),
+            disabled: false,
             items: menu_sections([
                 c(&[C::NewDocument, C::NewTab, C::OpenFile, C::QuickOpen]),
                 e(&[E::DailyNote]),
-                sub(
-                    label("menu_workspaces"),
-                    [e(&[
-                        E::OpenWorkspace,
-                        E::ChooseWorkspace,
-                        E::CloseWorkspace,
-                    ])],
-                ),
+                e(&[E::OpenWorkspace]),
                 c(&[C::Save, C::SaveAs]),
                 e(&[E::AutoSave]),
                 [
@@ -610,6 +629,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: t(TextKey::MenuEdit).into(),
+            disabled: false,
             items: menu_sections([
                 c(&[C::Undo, C::Redo]),
                 e(&[E::Cut, E::Copy, E::Paste]),
@@ -715,6 +735,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: t(TextKey::MenuFormat).into(),
+            disabled: false,
             items: menu_sections([
                 c(&[
                     C::Bold,
@@ -778,6 +799,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: t(TextKey::MenuView).into(),
+            disabled: false,
             items: menu_sections([
                 e(&[E::Palette]),
                 [
@@ -845,6 +867,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: label("Navigation").into(),
+            disabled: false,
             items: menu_sections([
                 e(&[E::Back, E::Forward]),
                 c(&[C::PreviousTab, C::NextTab, C::FocusNextPane]),
@@ -859,6 +882,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: label("Window").into(),
+            disabled: false,
             items: menu_sections([
                 e(&[E::Minimize, E::Maximize, E::Fullscreen]),
                 [
@@ -886,6 +910,7 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
         },
         Menu {
             name: label("menu_help").into(),
+            disabled: false,
             items: menu_sections([
                 e(&[E::Help, E::Website]),
                 sub(
@@ -897,25 +922,8 @@ pub(crate) fn app_menus(language: UiLanguage) -> Vec<gpui::Menu> {
     ]
 }
 
-pub(super) fn contextual_app_menus(
-    language: UiLanguage,
-    pinned: bool,
-    workspaces: &[std::path::PathBuf],
-) -> Vec<gpui::Menu> {
-    fn populate(
-        items: &mut Vec<gpui::MenuItem>,
-        language: UiLanguage,
-        pinned: bool,
-        workspaces: &[std::path::PathBuf],
-    ) {
-        let is_workspace_group = items.iter().any(|item| {
-            matches!(
-                item,
-                gpui::MenuItem::Action { action, .. }
-                    if super::commands::id_for_action(action.as_ref())
-                        == Some(CommandId::Extra(super::commands::ExtraCommand::ChooseWorkspace))
-            )
-        });
+pub(super) fn contextual_app_menus(language: UiLanguage, pinned: bool) -> Vec<gpui::Menu> {
+    fn populate(items: &mut Vec<gpui::MenuItem>, language: UiLanguage, pinned: bool) {
         for item in items.iter_mut() {
             match item {
                 gpui::MenuItem::Action { name, action, .. }
@@ -932,31 +940,15 @@ pub(super) fn contextual_app_menus(
                     )
                     .into();
                 }
-                gpui::MenuItem::Submenu(menu) => {
-                    populate(&mut menu.items, language, pinned, workspaces)
-                }
+                gpui::MenuItem::Submenu(menu) => populate(&mut menu.items, language, pinned),
                 _ => {}
             }
-        }
-        if is_workspace_group && !workspaces.is_empty() {
-            items.push(gpui::MenuItem::separator());
-            items.extend(workspaces.iter().map(|root| {
-                gpui::MenuItem::action(
-                    root.file_name()
-                        .unwrap_or(root.as_os_str())
-                        .to_string_lossy()
-                        .into_owned(),
-                    SwitchWorkspace {
-                        path: root.to_string_lossy().into_owned(),
-                    },
-                )
-            }));
         }
     }
 
     let mut menus = app_menus(language);
     for menu in &mut menus {
-        populate(&mut menu.items, language, pinned, workspaces);
+        populate(&mut menu.items, language, pinned);
     }
     menus
 }
@@ -965,7 +957,6 @@ pub(super) fn contextual_app_menus(
 pub(crate) fn set_application_menus(cx: &mut gpui::App) {
     let language = super::AppSettings::load().ui_language();
     apply_application_menus(cx, app_menus(language), language);
-    super::commands::install_menu_state(cx);
 }
 
 pub(super) fn apply_application_menus(
@@ -976,7 +967,6 @@ pub(super) fn apply_application_menus(
     cx.set_global(language);
     crate::i18n::runtime::set_language(language);
     cx.set_menus(menus);
-    cx.set_window_menu_name(crate::i18n::menu_command_label(language, "Window"));
 }
 
 pub(crate) static COMMAND_SPECS: std::sync::LazyLock<Vec<CommandSpec>> =
@@ -1898,10 +1888,10 @@ mod native_menu_tests {
     }
 
     #[test]
-    fn native_nested_tab_title_and_workspace_targets_follow_live_context() {
+    fn native_nested_tab_title_follows_live_context() {
         use super::CommandId;
         use crate::editor::commands::id_for_action;
-        fn inspect(items: &[gpui::MenuItem], pinned: bool, workspace_count: &mut usize) {
+        fn inspect(items: &[gpui::MenuItem], pinned: bool) {
             for item in items {
                 match item {
                     gpui::MenuItem::Action { name, action, .. }
@@ -1919,11 +1909,6 @@ mod native_menu_tests {
                             )
                         );
                     }
-                    gpui::MenuItem::Action { action, .. }
-                        if action.as_any().is::<crate::actions::SwitchWorkspace>() =>
-                    {
-                        *workspace_count += 1;
-                    }
                     gpui::MenuItem::Submenu(menu) => {
                         assert!(
                             !menu
@@ -1931,23 +1916,17 @@ mod native_menu_tests {
                                 .iter()
                                 .any(|item| matches!(item, gpui::MenuItem::Submenu(_)))
                         );
-                        inspect(&menu.items, pinned, workspace_count);
+                        inspect(&menu.items, pinned);
                     }
                     _ => {}
                 }
             }
         }
         for pinned in [false, true] {
-            let workspaces = [
-                std::path::PathBuf::from("first"),
-                std::path::PathBuf::from("second"),
-            ];
-            let menus = super::contextual_app_menus(UiLanguage::English, pinned, &workspaces);
-            let mut count = 0;
+            let menus = super::contextual_app_menus(UiLanguage::English, pinned);
             for menu in menus {
-                inspect(&menu.items, pinned, &mut count);
+                inspect(&menu.items, pinned);
             }
-            assert_eq!(count, 2);
         }
     }
 

@@ -85,10 +85,10 @@ impl Render for PanelContentView {
             }
         });
         if self.kind == PanelKind::Outline && editor.read(cx).outline_fold_motion_running() {
-            window.request_presentation_frame();
+            window.request_animation_frame();
         }
         if self.kind == PanelKind::WorkspaceSearch && editor.read(cx).search_disclosure_running() {
-            window.request_presentation_frame();
+            window.request_animation_frame();
         }
         content
     }
@@ -149,7 +149,7 @@ impl Render for MotionOverlay {
             self.opacity.value(now)
         };
         if self.kind != OverlayKind::Notifications && self.opacity.running(now) {
-            window.request_presentation_frame();
+            window.request_animation_frame();
         }
         let content = editor.update(cx, |editor, cx| match self.kind {
             OverlayKind::FontPicker => editor.render_font_picker_overlay(
@@ -179,8 +179,7 @@ impl Render for MotionOverlay {
 impl EditorView {
     pub(super) fn notify_panel_presentation(&self, cx: &mut Context<Self>) {
         if let Some(window) = self.presentation_window {
-            let view = cx.entity_id();
-            let _ = window.update(cx, |_, window, _| window.refresh_view(view));
+            let _ = window.update(cx, |_, window, _| window.refresh());
         } else {
             cx.notify();
         }

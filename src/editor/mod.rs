@@ -9,6 +9,7 @@ mod commands;
 pub(crate) mod config_paths;
 mod config_store;
 mod daily_notes;
+mod edit_plans;
 mod element;
 pub(crate) mod export;
 mod file_list;
@@ -16,11 +17,6 @@ pub(crate) mod file_ops;
 mod file_tree;
 mod file_watch;
 mod fold;
-mod front_matter;
-mod front_matter_backspace;
-mod front_matter_enter;
-mod front_matter_groups;
-mod front_matter_layout;
 mod handlers;
 mod helpers;
 mod history_store;
@@ -30,7 +26,6 @@ mod info_panel;
 mod input;
 mod input_entity;
 mod input_ime;
-mod input_table;
 mod input_wrap;
 mod line_diff;
 mod line_drag;
@@ -68,12 +63,8 @@ mod sidebar_ui;
 mod source_edit;
 mod source_input;
 mod status_bar;
-mod table_cell_edit;
-mod table_cell_interaction;
-mod table_cell_list_edit;
 mod table_cell_render;
 mod table_column_widths;
-mod table_handles;
 mod table_source;
 mod tabs;
 mod temp_store;
@@ -83,7 +74,6 @@ mod types;
 mod whitespace;
 mod workspace;
 mod workspace_search;
-mod workspace_strip;
 mod workspace_tree;
 
 pub(crate) use app_settings::{AppSettings, theme_kind_to_string};
@@ -116,8 +106,10 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use gpui::{
     Bounds, ClipboardEntry, ClipboardItem, Context, FocusHandle, Focusable, Pixels, Point, Render,
-    RenderImage, ScrollHandle, SharedString, Task, WrappedLine,
+    RenderImage, ScrollHandle, SharedString, Task,
 };
+
+use crate::wrapped_line::{ShapeWrappedExt, WrappedLine};
 
 use crate::actions::*;
 use crate::buffer::Buffer;
@@ -266,6 +258,8 @@ fn image_extension(format: gpui::ImageFormat) -> &'static str {
         gpui::ImageFormat::Svg => "svg",
         gpui::ImageFormat::Bmp => "bmp",
         gpui::ImageFormat::Tiff => "tiff",
+        gpui::ImageFormat::Ico => "ico",
+        gpui::ImageFormat::Pnm => "pnm",
     }
 }
 
@@ -389,15 +383,6 @@ pub(crate) enum ContextMenuKind {
     Format,
     FormatHeading,
     FormatMore,
-    FrontMatterType {
-        line: usize,
-        pane_id: PaneId,
-        tab_id: Option<String>,
-        source: Arc<str>,
-    },
-    TableResize {
-        table_start_line: usize,
-    },
     Export {
         source: ExportMenuSource,
     },
@@ -406,45 +391,6 @@ pub(crate) enum ContextMenuKind {
         tab_id: String,
     },
     Image,
-    Table {
-        table_start_line: usize,
-        row: usize,
-        col: usize,
-    },
-    TableBorder {
-        table_start_line: usize,
-        is_column: bool,
-        index: usize,
-    },
-}
-
-fn front_matter_type_icon(ty: front_matter::FrontMatterType) -> &'static str {
-    use front_matter::FrontMatterType::*;
-    match ty {
-        Text | MultilineText | Empty => "assets/icons/format/front-matter-text.svg",
-        Checkbox => FMT_TODO_SVG,
-        Date => FMT_DATE_TIME_SVG,
-        DateTime => HISTORY_SVG_PATH,
-        List => FMT_LIST_SVG,
-        Number => "assets/icons/format/front-matter-number.svg",
-
-        Object => TABLE_GRID_SVG,
-        Raw => FMT_CODE_SVG,
-    }
-}
-
-#[derive(Clone)]
-pub(crate) enum TableDragState {
-    DraggingColumn {
-        table_start_line: usize,
-        source_indices: Vec<usize>,
-        current_x: f32,
-    },
-    DraggingRow {
-        table_start_line: usize,
-        source_indices: Vec<usize>,
-        current_y: f32,
-    },
 }
 
 #[derive(Clone, Copy)]
@@ -1152,25 +1098,61 @@ fn table_separator_skip_offset(
     Some(buffer.line_start(target) + col.min(buffer.line_content(target).len()))
 }
 
-fn front_matter_boolean_edit(
+fn open_line_plan(buffer: &Buffer, cursor: Cursor) -> Option<edit_plans::Edit> {
+    let selection = cursor.selection_range();
+    buffer.text().get(selection.clone())?;
+    let mut edit = edit_plans::Edit::new(selection, "\n".to_string());
+    edit.caret = 0;
+    Some(edit)
+}
+
+fn ordinary_delete_plan(
     buffer: &Buffer,
-    decoration: &LineDecoration,
-    line: usize,
-) -> Option<(Range<usize>, &'static str)> {
-    let info = decoration.front_matter.as_ref()?;
-    if !matches!(
-        info.value,
-        crate::front_matter::FrontMatterValue::Boolean(_)
-    ) {
-        return None;
-    }
-    let token = buffer.line_content(line).get(info.value_range.clone())?;
-    let replacement = front_matter::toggled_yaml_boolean(token)?;
-    let start = buffer.line_start(line);
-    Some((
-        start + info.value_range.start..start + info.value_range.end,
-        replacement,
-    ))
+    cursor: Cursor,
+    action: edit_plans::DeleteAction,
+) -> edit_plans::Edit {
+    use edit_plans::DeleteAction;
+    let range = if cursor.has_selection() && action != DeleteAction::Line {
+        cursor.selection_range()
+    } else {
+        let offset = cursor.offset;
+        let line = buffer.offset_to_line_col(offset).0;
+        match action {
+            DeleteAction::Backward => buffer.prev_grapheme_boundary(offset)..offset,
+            DeleteAction::Forward => offset..buffer.next_grapheme_boundary(offset),
+            DeleteAction::Word { backwards } => {
+                let mut probe = Cursor {
+                    offset,
+                    anchor: offset,
+                };
+                if backwards {
+                    probe.move_word_left(buffer);
+                } else {
+                    probe.move_word_right(buffer);
+                }
+                offset.min(probe.offset)..offset.max(probe.offset)
+            }
+            DeleteAction::LineBoundary { to_start: true, .. } => buffer.line_start(line)..offset,
+            DeleteAction::LineBoundary {
+                to_start: false,
+                kill,
+            } => {
+                let end = buffer.line_end(line);
+                offset..if kill && offset == end && end < buffer.len() {
+                    end + 1
+                } else {
+                    end
+                }
+            }
+            DeleteAction::Line => {
+                let start = buffer.line_start(line);
+                let end = buffer.line_end(line);
+                let end = end + usize::from(end < buffer.len());
+                start.saturating_sub(usize::from(start == end && start > 0))..end
+            }
+        }
+    };
+    edit_plans::Edit::new(range, String::new())
 }
 
 fn offset_after_source_replacement(
@@ -1640,39 +1622,6 @@ pub(crate) struct PendingPreviewReveal {
 pub(crate) struct PendingHistoryTransaction {
     before_view: history_store::SnapshotViewState,
     merge_with_previous: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TableCursorGeometry {
-    pub(crate) offset: usize,
-    pub(crate) paint_bounds: Bounds<Pixels>,
-    pub(crate) content_top: f32,
-    pub(crate) row_height: f32,
-}
-
-impl TableCursorGeometry {
-    fn from_paint(
-        offset: usize,
-        paint_bounds: Bounds<Pixels>,
-        _visual_row: usize,
-        row_bounds: Range<f32>,
-        viewport_top: f32,
-        painted_scroll: f32,
-    ) -> Self {
-        Self {
-            offset,
-            paint_bounds,
-            // Bind the row to this paint's origin, not a prefix-height cache
-            // that may already contain measurements from a later layout.
-            content_top: row_bounds.start - viewport_top + painted_scroll,
-            row_height: row_bounds.end - row_bounds.start,
-        }
-    }
-
-    fn vertical_bounds(self) -> (f32, f32) {
-        let top = self.content_top;
-        (top, top + self.row_height)
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2269,14 +2218,6 @@ pub struct EditorView {
     pub(crate) ime_composition_snapshot: Option<EditorSnapshot>,
     pub(crate) fold_ime_cancellation: input_entity::FoldImeCancellation,
     pub(crate) checkbox_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
-    pub(crate) front_matter_type_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
-    pub(crate) front_matter_text_areas: Vec<input::FrontMatterTextHit>,
-    pub(crate) front_matter_delete_areas: Vec<(gpui::Bounds<Pixels>, usize, usize)>,
-    pub(crate) front_matter_list_scroll_areas: Vec<(gpui::Bounds<Pixels>, usize, f32)>,
-    pub(crate) front_matter_list_scroll_offsets: HashMap<usize, f32>,
-    pub(crate) front_matter_group_focus: Vec<(Range<usize>, bool, bool)>,
-    pub(crate) front_matter_group_geometry_dirty: bool,
-    pub(crate) front_matter_columns: Option<front_matter_layout::Columns>,
 
     pub(crate) hovering_checkbox: bool,
     pub(crate) hovering_checkbox_line: Option<usize>,
@@ -2326,31 +2267,10 @@ pub struct EditorView {
     pub(crate) code_block_copy_feedback_epoch: usize,
     pub(super) copied_export: Option<export::CopiedExport>,
     export_copy_feedback_epoch: usize,
-    /// Table cell click areas: (bounds, table_start_line, visual_row, col)
-    pub(crate) table_click_areas: Vec<(gpui::Bounds<Pixels>, usize, usize, usize)>,
-    /// Table column handle areas: (bounds, table_start_line, col_index)
-    pub(crate) table_column_border_segments: Vec<(gpui::Bounds<Pixels>, usize, usize)>,
-    /// Table row handle areas: (bounds, table_start_line, visual_row)
-    pub(crate) table_row_border_segments: Vec<(gpui::Bounds<Pixels>, usize, usize)>,
-    /// Top-left table controls: (bounds, table_start_line).
-    /// Blank-space hit areas beside a table: (bounds, boundary caret).
-    pub(crate) table_boundary_caret_areas: Vec<(gpui::Bounds<Pixels>, TableBoundaryCaret)>,
-    pub(crate) table_cursor_paint_bounds: Option<TableCursorGeometry>,
-    pub(crate) table_cell_selection: Option<table_handles::TableCellSelection>,
-    pub(crate) table_boundary_caret: Option<TableBoundaryCaret>,
-    pub(crate) table_boundary_drag_origin: Option<TableBoundaryCaret>,
-    /// Active table drag operation
-    pub(crate) table_drag: Option<TableDragState>,
-    pub(crate) table_handles: table_handles::TableHandles,
-    pub(crate) table_border_segment_areas: Vec<(gpui::Bounds<Pixels>, usize, bool, usize)>,
+    /// Painted table cell areas: (bounds, table_start_line). Clicking one
+    /// activates the table's source overlay for editing.
+    pub(crate) table_click_areas: Vec<(gpui::Bounds<Pixels>, usize)>,
     pub(crate) table_source: Option<table_source::TableSource>,
-    /// Which table (by table_start_line) the mouse is hovering near (for handle visibility)
-    pub(crate) hovering_table_start: Option<usize>,
-    /// Which specific handle the mouse is over: (table_start_line, is_column, index)
-    pub(crate) hovering_handle: Option<(usize, bool, usize)>,
-    pub(crate) table_size_hover: Option<(usize, usize)>,
-    /// Which specific handle is selected: (table_start_line, is_column, index)
-    pub(crate) selected_handle: Option<(usize, bool, usize)>,
     pub(crate) image_cache: HashMap<String, Option<Arc<RenderImage>>>,
     pub(crate) retired_images: Vec<Arc<RenderImage>>,
     pub(crate) generated_preview_svg_cache: HashMap<String, Arc<str>>,
@@ -2359,16 +2279,6 @@ pub struct EditorView {
     pub(crate) generated_preview_views: HashMap<String, ImageViewState>,
     pub(crate) generated_preview_drag_state: Option<GeneratedPreviewDragState>,
     pub(crate) sidebar_root: PathBuf,
-    pub(crate) workspace_states: HashMap<PathBuf, workspace::WorkspaceState>,
-    pub(crate) swapped_workspace_root: Option<PathBuf>,
-    pub(crate) focused_workspace_root: Option<PathBuf>,
-    pub(crate) workspace_roots_scroll: ScrollHandle,
-    pub(crate) workspace_strip_scroll: ScrollHandle,
-    pub(crate) workspace_strip_order: Vec<workspace_strip::WorkspaceKey>,
-    pub(crate) workspace_strip_drop_target: Option<(workspace_strip::WorkspaceKey, bool)>,
-    pub(crate) workspace_drop_target: Option<(PathBuf, bool)>,
-    pub(crate) workspace_drag_scroll: Option<Task<()>>,
-    pub(crate) workspace_close: Option<workspace::WorkspaceClose>,
     pub(crate) expanded_dirs: HashSet<PathBuf>,
     /// All selected sidebar paths.
     pub(crate) selected_sidebar_paths: HashSet<PathBuf>,
@@ -2430,7 +2340,6 @@ pub struct EditorView {
     pub(crate) format_heading_trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) format_more_trigger_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(crate) selection_toolbar_menu_hover: menus::SelectionToolbarMenuHover,
-    pub(crate) table_adjustment_menu: menus::TableAdjustmentMenu,
     pub(crate) line_format_toolbar_geometries: Vec<selection_toolbar::LineFormatToolbarGeometry>,
     pub(crate) line_drag: Option<line_drag::LineDrag>,
     pub(crate) line_drag_scroll_task: Option<Task<()>>,
@@ -2573,6 +2482,8 @@ pub struct EditorView {
     pub(crate) sidebar_starred_collapsed: bool,
     pub(crate) sidebar_starred_scroll_handle: ScrollHandle,
     pub(crate) focused_starred_path: Option<PathBuf>,
+    /// Keyboard focus on the notes-folder header row (the one folder root).
+    pub(crate) focused_workspace_root: Option<PathBuf>,
     /// Drag-hover target directory, used only for highlighting.
     pub(crate) sidebar_drag_hover_target: Option<PathBuf>,
     /// Drag-hover directory awaiting delayed expansion.
@@ -2645,7 +2556,6 @@ pub struct EditorView {
     /// True when the currently open sidebar context menu was opened from a
     /// FileList item (used to route the follow-up rename/create input row).
     pub(crate) file_list_menu_origin: bool,
-    pub(crate) workspaces: Vec<PathBuf>,
     pub(crate) _watcher_task: Option<Task<()>>,
     pub(crate) temp_save_tasks: HashMap<String, Task<()>>,
     pub(crate) temp_save_epochs: HashMap<String, usize>,
@@ -2805,7 +2715,6 @@ pub struct EditorView {
     clear_menu_origin_after_dispatch: bool,
     pending_command_focus_restore: bool,
     command_palette_pane_mode: bool,
-    command_palette_workspace_mode: bool,
     command_palette_pending_pane: Option<PaneId>,
     pub(crate) indentation_picker_visible: bool,
     pub(crate) indentation_picker_anchor: Option<Bounds<Pixels>>,
@@ -3063,14 +2972,6 @@ impl EditorView {
             ime_composition_snapshot: None,
             fold_ime_cancellation: input_entity::FoldImeCancellation::default(),
             checkbox_areas: Vec::new(),
-            front_matter_type_areas: Vec::new(),
-            front_matter_text_areas: Vec::new(),
-            front_matter_delete_areas: Vec::new(),
-            front_matter_list_scroll_areas: Vec::new(),
-            front_matter_list_scroll_offsets: HashMap::new(),
-            front_matter_group_focus: Vec::new(),
-            front_matter_group_geometry_dirty: false,
-            front_matter_columns: None,
 
             hovering_checkbox: false,
             hovering_checkbox_line: None,
@@ -3119,21 +3020,7 @@ impl EditorView {
             export_copy_feedback_epoch: 0,
             code_block_copy_feedback_epoch: 0,
             table_click_areas: Vec::new(),
-            table_column_border_segments: Vec::new(),
-            table_row_border_segments: Vec::new(),
-            table_boundary_caret_areas: Vec::new(),
-            table_cursor_paint_bounds: None,
-            table_cell_selection: None,
-            table_boundary_caret: None,
-            table_boundary_drag_origin: None,
-            table_drag: None,
-            hovering_table_start: None,
-            hovering_handle: None,
-            table_handles: table_handles::TableHandles::default(),
-            table_border_segment_areas: Vec::new(),
             table_source: None,
-            table_size_hover: None,
-            selected_handle: None,
             image_cache: HashMap::new(),
             retired_images: Vec::new(),
             generated_preview_svg_cache: HashMap::new(),
@@ -3163,7 +3050,6 @@ impl EditorView {
             pane_editor_content_views: HashMap::new(),
             pane_caret_overlay_views: HashMap::new(),
             selection_toolbar_menu_hover: menus::SelectionToolbarMenuHover::default(),
-            table_adjustment_menu: menus::TableAdjustmentMenu::default(),
             line_format_toolbar_geometries: Vec::new(),
             line_drag: None,
             line_drag_scroll_task: None,
@@ -3332,6 +3218,7 @@ impl EditorView {
             sidebar_starred_collapsed: false,
             sidebar_starred_scroll_handle: ScrollHandle::new(),
             focused_starred_path: None,
+            focused_workspace_root: None,
             sidebar_drag_hover_target: None,
             sidebar_drag_expand_hover_dir: None,
             sidebar_drag_child_hover_position: None,
@@ -3384,17 +3271,6 @@ impl EditorView {
             file_list_pending_reveal_centered: false,
             sidebar_edit_in_file_list: false,
             file_list_menu_origin: false,
-            workspaces: Vec::new(),
-            workspace_states: HashMap::new(),
-            swapped_workspace_root: None,
-            focused_workspace_root: None,
-            workspace_roots_scroll: ScrollHandle::new(),
-            workspace_strip_scroll: ScrollHandle::new(),
-            workspace_strip_order: Vec::new(),
-            workspace_strip_drop_target: None,
-            workspace_drop_target: None,
-            workspace_drag_scroll: None,
-            workspace_close: None,
             _watcher_task: None,
             temp_save_tasks: HashMap::new(),
             temp_save_epochs: HashMap::new(),
@@ -3539,7 +3415,6 @@ impl EditorView {
             clear_menu_origin_after_dispatch: false,
             pending_command_focus_restore: false,
             command_palette_pane_mode: false,
-            command_palette_workspace_mode: false,
             command_palette_pending_pane: None,
             indentation_picker_visible: false,
             indentation_picker_anchor: None,
@@ -3596,14 +3471,10 @@ impl EditorView {
             if restore_session {
                 session_store::restore_session(&mut this, cx);
             }
-            let workspace = this.active_starred_workspace_key();
-            if this.app_settings.migrate_legacy_stars(&workspace) {
+            if this.app_settings.migrate_legacy_stars() {
                 this.save_settings_in_background(cx);
             }
-            this.sidebar_starred_collapsed = this
-                .app_settings
-                .stars_for(&workspace)
-                .is_some_and(|stars| stars.collapsed);
+            this.sidebar_starred_collapsed = this.app_settings.starred_collapsed;
             if this.decorations.is_empty() {
                 this.reparse();
             }
@@ -5077,8 +4948,12 @@ impl EditorView {
         self.image_cache.insert(path.clone(), None);
         let source = navigation_io::DocumentContext::capture(self);
         let current_file = self.current_file_path.clone();
-        let workspaces = self.workspaces.clone();
         let workspace_root = self.sidebar_root.clone();
+        let workspaces = if workspace_root.as_os_str().is_empty() {
+            Vec::new()
+        } else {
+            vec![workspace_root.clone()]
+        };
         let entity_id = cx.entity_id();
         let request = navigation_io::begin_image_request(entity_id, source.pane_id(), &path);
         let operation_path =
@@ -6024,7 +5899,6 @@ impl EditorView {
         self.line_diff_selection = None;
         self.line_diff_selection_dragging = false;
         self.preserve_scroll_for_fold_change();
-        self.table_cursor_paint_bounds = None;
         self.painted_ime_caret = None;
         self.invalidate_line_geometry_cache();
         self.layout_dirty = true;
@@ -6196,7 +6070,6 @@ impl EditorView {
     }
 
     pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
-        self.workspace_close = None;
         self.dialog = None;
         self.pending_close_tab_ids.clear();
         self.restore_tab_after_close(cx);
@@ -6209,9 +6082,6 @@ impl EditorView {
         };
         match dialog.action {
             DialogAction::CloseTabUnsaved { tab_id } => {
-                if self.approve_workspace_tab_close(&tab_id, cx) {
-                    return;
-                }
                 let found = self
                     .all_tabs_mut()
                     .find(|t| t.id == tab_id)
@@ -6318,7 +6188,6 @@ impl EditorView {
                             .await;
                         let Some(path) = maybe_path else {
                             this.update(cx, |editor, cx| {
-                                editor.workspace_close = None;
                                 editor.pending_close_tab_ids.clear();
                                 editor.persist_recovery_for_tab(&tab_id);
                                 editor.restore_tab_after_close(cx);
@@ -6342,7 +6211,6 @@ impl EditorView {
                     token.observe_result(&result);
                     this.update(cx, |editor, cx| {
                         if !token.is_latest() || matches!(result, Ok(false)) {
-                            editor.workspace_close = None;
                             editor.pending_close_tab_ids.clear();
                             editor.persist_recovery_for_tab(&tab_id);
                             editor.restore_tab_after_close(cx);
@@ -6350,7 +6218,6 @@ impl EditorView {
                             return;
                         }
                         if let Err(error) = result {
-                            editor.workspace_close = None;
                             editor.pending_close_tab_ids.clear();
                             editor.notify_document_save_failed(&tab_id, &path, &error, cx);
                             editor.restore_tab_after_close(cx);
@@ -6386,7 +6253,6 @@ impl EditorView {
                             editor.tabs[index].history.saved_text = Some(saved_text.clone());
                             editor.refresh_line_diff();
                             if !unchanged {
-                                editor.workspace_close = None;
                                 editor.tabs[index].is_dirty = true;
                                 return false;
                             }
@@ -6442,23 +6308,12 @@ impl EditorView {
 
     fn insert_pasted_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let normalized = normalize_pasted_newlines(text);
-        let selection = self.cursor.selection_range();
-        let pasted_cell_text = (!self.has_extra_cursors())
-            .then(|| self.table_edit_cell_range(&selection))
-            .flatten()
-            .map(|_| markdown_table_cell_from_paste(&normalized));
-        let markdown_table = if pasted_cell_text.is_none()
-            && self.active_tab_is_markdown()
-            && self.table_source.is_none()
-        {
+        let markdown_table = if self.active_tab_is_markdown() && self.table_source.is_none() {
             markdown_table_from_tsv(&normalized)
         } else {
             None
         };
-        let text = pasted_cell_text
-            .as_deref()
-            .or(markdown_table.as_deref())
-            .unwrap_or(&normalized);
+        let text = markdown_table.as_deref().unwrap_or(&normalized);
         if text.contains('\n') {
             self.skip_folded_anchor_for_line_break();
         }
@@ -6501,6 +6356,8 @@ impl EditorView {
                 gpui::ImageFormat::Bmp => 4,
                 gpui::ImageFormat::Tiff => 5,
                 gpui::ImageFormat::Svg => 6,
+                gpui::ImageFormat::Ico => 7,
+                gpui::ImageFormat::Pnm => 8,
             });
             images.truncate(1);
         }
@@ -6553,11 +6410,6 @@ impl EditorView {
                             && editor.active_tab_id == tab_id
                             && editor.cursor.offset == cursor_offset
                         {
-                            if editor.table_boundary_caret.is_some()
-                                && !editor.insert_line_at_table_boundary(cx)
-                            {
-                                return;
-                            }
                             editor.insert_pasted_text(&insertion, cx);
                         }
                     }
@@ -7078,15 +6930,10 @@ impl EditorView {
                 segments,
             )
             .into_iter()
-            .map(|(plan, primary)| {
-                (
-                    table_cell_list_edit::Edit::new(plan.range, plan.text),
-                    primary,
-                )
-            })
+            .map(|(plan, primary)| (edit_plans::Edit::new(plan.range, plan.text), primary))
             .collect();
             self.pending_line_display_transfer = None;
-            self.apply_table_aware_cursor_plans(plans);
+            self.apply_cursor_plans(plans);
             return;
         }
         let cursor_states = self.cursor_states_with_primary_flag();
@@ -7186,7 +7033,7 @@ impl EditorView {
                 cx.listener(|_, _, _, cx| cx.stop_propagation()),
             )
             .on_mouse_move(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 crate::ui::surface::surface(&self.styles.dialog_surface(), 1.0)
                     .w(px(self.scaled(self.styles.dialog_width())))
@@ -7290,7 +7137,6 @@ impl EditorView {
         self.sync_line_diff_comparison_cursor(cx);
         self.reconcile_folded_cursors();
         self.schedule_fold_ime_cancellation(cx);
-        self.sync_front_matter_group_focus();
         self.next_blink_epoch();
         cx.notify();
     }
@@ -7402,10 +7248,7 @@ impl EditorView {
         self.fold_scroll_guard = None;
         let search_presentation_was_active =
             self.search_visible && self.search_current_index.is_some();
-        self.front_matter_columns = None;
         self.reconcile_table_source_edits();
-        self.reset_table_handles();
-        self.table_cursor_paint_bounds = None;
         if self
             .table_source
             .as_ref()
@@ -7836,7 +7679,6 @@ impl EditorView {
         self.prune_invalid_folded_sections();
         if self.collapsed_front_matter_range().is_some() {
             self.invalidate_line_display_info_for_line(0);
-            self.front_matter_group_geometry_dirty = true;
         }
         let finalize_started = Instant::now();
         let generated_preview_is_affected =
@@ -7848,7 +7690,6 @@ impl EditorView {
         {
             self.refresh_generated_block_previews();
         }
-        self.sync_table_boundary_caret_after_reparse();
         self.retain_valid_active_code_block_display_overrides();
         self.layout_dirty = true;
         self.invalidate_info_panel_cache();
@@ -9352,7 +9193,16 @@ impl EditorView {
         if table_info.is_separator || table_info.cell_ranges.is_empty() {
             return None;
         }
-        let ranges = input_table::rendered_cell_ranges(table_info, self.buffer.line_content(line));
+        let ranges: Vec<_> = (0..table_info.cell_ranges.len())
+            .map(|col| {
+                table_cell_render::content_with_range(
+                    table_info,
+                    self.buffer.line_content(line),
+                    col,
+                )
+                .1
+            })
+            .collect();
         if ranges
             .iter()
             .any(|range| (range.start..=range.end).contains(&col))
@@ -9382,7 +9232,6 @@ impl EditorView {
     pub(crate) fn clear_marked_ranges(&mut self) {
         self.marked_range = None;
         self.extra_marked_ranges.clear();
-        self.sync_front_matter_group_focus();
     }
 
     pub(crate) fn clear_vertical_move_goal_x(&mut self) {
@@ -9504,21 +9353,15 @@ impl EditorView {
         }
         if self.extra_cursors.is_empty() {
             let range = self.cursor.selection_range();
-            let text = self.table_cell_input_text(&range, text);
             if self.pending_line_display_transfer.is_none() {
-                self.queue_non_markdown_line_display_transfer(&range, &text);
+                self.queue_non_markdown_line_display_transfer(&range, text);
             }
-            self.cursor.insert(&mut self.buffer, &text);
+            self.cursor.insert(&mut self.buffer, text);
             return;
         }
         let all = self.collect_multi_cursor_targets_desc();
 
-        let replacements: Vec<_> = all
-            .iter()
-            .map(|(offset, anchor, _)| {
-                self.table_cell_input_text(&((*offset).min(*anchor)..(*offset).max(*anchor)), text)
-            })
-            .collect();
+        let replacements: Vec<_> = all.iter().map(|(_, _, _)| text.to_string()).collect();
         let folded_anchors = self.snapshot_folded_anchor_offsets();
         let mut edits = Vec::with_capacity(all.len());
         let mut fold_edits = Vec::with_capacity(all.len());
@@ -9544,12 +9387,12 @@ impl EditorView {
 
     /// Apply backspace across all cursors.
     pub(crate) fn multi_cursor_backspace(&mut self) {
-        self.apply_semantic_delete(table_cell_list_edit::DeleteAction::Backward);
+        self.apply_semantic_delete(edit_plans::DeleteAction::Backward);
     }
 
     /// Apply delete (forward) across all cursors.
     pub(crate) fn multi_cursor_delete(&mut self) {
-        self.apply_semantic_delete(table_cell_list_edit::DeleteAction::Forward);
+        self.apply_semantic_delete(edit_plans::DeleteAction::Forward);
     }
 
     /// Move all cursors left.
@@ -9679,11 +9522,11 @@ impl EditorView {
     }
 
     pub(crate) fn multi_cursor_delete_word_left(&mut self) {
-        self.apply_semantic_delete(table_cell_list_edit::DeleteAction::Word { backwards: true });
+        self.apply_semantic_delete(edit_plans::DeleteAction::Word { backwards: true });
     }
 
     pub(crate) fn multi_cursor_delete_word_right(&mut self) {
-        self.apply_semantic_delete(table_cell_list_edit::DeleteAction::Word { backwards: false });
+        self.apply_semantic_delete(edit_plans::DeleteAction::Word { backwards: false });
     }
 
     pub(crate) fn multi_cursor_enter(&mut self) {
@@ -9692,28 +9535,24 @@ impl EditorView {
             .into_iter()
             .map(|(offset, anchor, primary)| {
                 let cursor = Cursor { offset, anchor };
-                let plan = self
-                    .table_cell_enter_plan(cursor, false)
-                    .unwrap_or_else(|| {
-                        let line = self.buffer.offset_to_line_col(offset).0;
-                        let kind = self
-                            .decorations
-                            .get(line)
-                            .map(|d| &d.block_type)
-                            .unwrap_or(&BlockType::Normal);
-                        table_cell_list_edit::enter(
-                            self.buffer.text(),
-                            self.buffer.line_start(line)..self.buffer.line_end(line),
-                            kind,
-                            cursor.selection_range(),
-                            offset,
-                            "\n",
-                        )
-                    });
+                let line = self.buffer.offset_to_line_col(offset).0;
+                let kind = self
+                    .decorations
+                    .get(line)
+                    .map(|d| &d.block_type)
+                    .unwrap_or(&BlockType::Normal);
+                let plan = edit_plans::enter(
+                    self.buffer.text(),
+                    self.buffer.line_start(line)..self.buffer.line_end(line),
+                    kind,
+                    cursor.selection_range(),
+                    offset,
+                    "\n",
+                );
                 (plan, primary)
             })
             .collect();
-        self.apply_table_aware_cursor_plans(plans);
+        self.apply_cursor_plans(plans);
     }
 
     /// Select to line start for all cursors.
@@ -9847,9 +9686,6 @@ impl EditorView {
     }
 
     pub(crate) fn restore_snapshot(&mut self, snapshot: EditorSnapshot) {
-        // Snapshots store offsets, not visual boundary intent. Do not inherit
-        // the current boundary when a restored offset belongs to a cell.
-        self.table_boundary_caret = None;
         if !self.restore_table_source_snapshot(&snapshot.text) {
             self.buffer = Buffer::from_text(&snapshot.text);
         }
@@ -9875,7 +9711,6 @@ impl EditorView {
     }
 
     pub(crate) fn restore_tab_snapshot_state(&mut self, snapshot: &EditorSnapshot) {
-        self.table_boundary_caret = None;
         self.table_source = None;
         self.buffer = Buffer::from_text(&snapshot.text);
         self.cursor.offset = self.buffer.clamp_grapheme_offset(snapshot.cursor_offset);
@@ -10246,11 +10081,7 @@ impl EditorView {
                         .find(|range| range.start <= cursor.offset && cursor.offset <= range.end)
                         .expect("each caret belongs to a cut line range")
                         .clone();
-                    (
-                        cursor,
-                        primary,
-                        table_cell_list_edit::Edit::new(range, String::new()),
-                    )
+                    (cursor, primary, edit_plans::Edit::new(range, String::new()))
                 })
                 .collect::<Vec<_>>();
             let replacements = ranges
@@ -10264,7 +10095,7 @@ impl EditorView {
                 .map(|range| (range, 0))
                 .collect::<Vec<_>>();
             self.pending_line_display_transfer = None;
-            let resolved = table_cell_list_edit::apply_deletions_with_replacements(
+            let resolved = edit_plans::apply_deletions_with_replacements(
                 &mut self.buffer,
                 &plans,
                 &replacements,
@@ -10304,11 +10135,11 @@ impl EditorView {
             .cursor_states_with_primary_flag()
             .into_iter()
             .map(|(cursor, primary)| {
-                let edit = table_cell_list_edit::Edit::new(cursor.selection_range(), String::new());
+                let edit = edit_plans::Edit::new(cursor.selection_range(), String::new());
                 (cursor, primary, edit)
             })
             .collect::<Vec<_>>();
-        let replacements = table_cell_list_edit::deletion_ranges(&plans)
+        let replacements = edit_plans::deletion_ranges(&plans)
             .into_iter()
             .map(|range| (range, String::new()))
             .collect::<Vec<_>>();
@@ -10318,11 +10149,8 @@ impl EditorView {
             .map(|(range, text)| (range.clone(), text.len()))
             .collect::<Vec<_>>();
         self.pending_line_display_transfer = None;
-        let resolved = table_cell_list_edit::apply_deletions_with_replacements(
-            &mut self.buffer,
-            &plans,
-            &replacements,
-        );
+        let resolved =
+            edit_plans::apply_deletions_with_replacements(&mut self.buffer, &plans, &replacements);
         self.restore_cursor_states(
             resolved
                 .into_iter()
@@ -10391,19 +10219,6 @@ impl EditorView {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if self.table_cell_selection.is_some() {
-            if let Some(text) = item.text() {
-                self.paste_table_cell_selection(&text, true, cx);
-            }
-            return;
-        }
-        if self.table_handles.selection.is_some() {
-            if let Some(text) = item.text() {
-                self.paste_table_border_selection(&text, cx);
-            }
-            return;
-        }
-
         match self.import_clipboard_resources(&item, cx) {
             Ok(ClipboardPasteOutcome::Consumed) => {
                 return;
@@ -10417,9 +10232,6 @@ impl EditorView {
         }
 
         if let Some(text) = item.text() {
-            if self.table_boundary_caret.is_some() && !self.insert_line_at_table_boundary(cx) {
-                return;
-            }
             if let Some(multi_cursor_clipboard) = self.multi_cursor_clipboard.as_ref()
                 && multi_cursor_clipboard.serialized_text == text
                 && multi_cursor_clipboard.segments.len() == 1 + self.extra_cursors.len()
@@ -10472,21 +10284,8 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_current_line_prefix(&mut self, prefix: &str) {
-        if !self.table_block_format_allowed(matches!(prefix, "- [ ] " | "- " | "1. ")) {
-            return;
-        }
         if self.extra_cursors.is_empty() {
             self.toggle_current_line_prefix_single(prefix);
-            return;
-        }
-        if self.table_cursor_cell_range().is_some() {
-            self.apply_single_cursor_edit_to_all_cursors(
-                |this, offset, anchor| {
-                    let (start_line, _) = this.buffer.offset_to_line_col(offset.min(anchor));
-                    this.buffer.line_start(start_line)
-                },
-                |this| this.toggle_current_line_prefix_single(prefix),
-            );
             return;
         }
         let mut lines = std::collections::BTreeSet::new();
@@ -10509,11 +10308,11 @@ impl EditorView {
                     prefix
                 };
                 let start = self.buffer.line_start(line) + leading;
-                table_cell_list_edit::Edit::new(start..start + old_len, new_prefix.to_string())
+                edit_plans::Edit::new(start..start + old_len, new_prefix.to_string())
             })
             .collect();
         let mut cursors = self.cursor_states_with_primary_flag();
-        table_cell_list_edit::apply_prefix_edits(&mut self.buffer, &mut cursors, edits);
+        edit_plans::apply_prefix_edits(&mut self.buffer, &mut cursors, edits);
         self.restore_cursor_states(cursors);
         self.reparse();
         self.scroll_to_cursor();
@@ -10521,64 +10320,6 @@ impl EditorView {
 
     fn toggle_current_line_prefix_single(&mut self, prefix: &str) {
         let selection = self.cursor.selection_range();
-        if matches!(prefix, "- [ ] " | "- " | "1. ")
-            && self.table_cursor_cell_range().is_some()
-            && (self.table_cell_for_offset(selection.start)
-                != self.table_cell_for_offset(selection.end))
-        {
-            return;
-        }
-        if matches!(prefix, "- [ ] " | "- " | "1. ")
-            && let Some(cell_range) = self.table_cursor_cell_range()
-            && cell_range.start <= selection.start
-            && selection.end <= cell_range.end
-        {
-            let cell = self.buffer.text_for_range(cell_range.clone()).to_string();
-            let fragment = table_cell_fragment_range(&cell, selection.start - cell_range.start);
-            if selection.end - cell_range.start > fragment.end {
-                return;
-            }
-            let segment = &cell[fragment.clone()];
-            let leading = segment.len() - segment.trim_start_matches([' ', '\t']).len();
-            let trimmed = &segment[leading..];
-            let old_prefix = Self::detect_block_prefix_len(trimmed);
-            let content = &trimmed[old_prefix..];
-            let new_prefix = if trimmed.starts_with(prefix) {
-                ""
-            } else {
-                prefix
-            };
-            let new_cell = format!("{}{new_prefix}{content}", &segment[..leading]);
-            let segment_start = cell_range.start + fragment.start;
-            let segment_end = cell_range.start + fragment.end;
-            let old_content_start = segment_start + leading + old_prefix;
-            let adjust = |offset| {
-                Self::adjust_offset_for_replaced_line(
-                    offset,
-                    segment_start,
-                    segment_end,
-                    leading,
-                    old_prefix,
-                    new_prefix.len(),
-                    new_cell.len(),
-                )
-            };
-            let cursor_offset = adjust(self.cursor.offset);
-            let anchor_offset = adjust(self.cursor.anchor);
-            self.buffer.replace(segment_start..segment_end, &new_cell);
-            self.cursor.offset = cursor_offset.min(self.buffer.len());
-            self.cursor.anchor = anchor_offset.min(self.buffer.len());
-            if selection.is_empty()
-                && selection.start <= old_content_start
-                && !new_prefix.is_empty()
-            {
-                self.cursor
-                    .move_to(segment_start + new_cell.len(), &self.buffer);
-            }
-            self.reparse();
-            self.scroll_to_cursor();
-            return;
-        }
         let selection_start = selection.start.min(selection.end);
         let selection_end = selection.start.max(selection.end);
         let (start_line, _) = self.buffer.offset_to_line_col(selection_start);
@@ -10701,9 +10442,6 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_horizontal_rule_at_cursor(&mut self) {
-        if !self.table_block_format_allowed(false) {
-            return;
-        }
         let plans: Vec<_> =
             source_input::normalize_targets(self.cursor_states_with_primary_flag(), &self.buffer)
                 .into_iter()
@@ -10738,65 +10476,6 @@ impl EditorView {
                 anchor: target,
             },
         }
-    }
-
-    fn apply_single_cursor_edit_to_all_cursors(
-        &mut self,
-        mut edit_start_for_cursor: impl FnMut(&Self, usize, usize) -> usize,
-        mut apply_single: impl FnMut(&mut Self),
-    ) {
-        let targets = self.collect_multi_cursor_targets_desc();
-        let mut resolved = Vec::with_capacity(targets.len());
-
-        for (offset, anchor, is_primary) in targets {
-            let edit_start = edit_start_for_cursor(self, offset, anchor).min(self.buffer.len());
-            self.extra_cursors.clear();
-            self.cursor.offset = offset.min(self.buffer.len());
-            self.cursor.anchor = anchor.min(self.buffer.len());
-
-            let before_len = self.buffer.len();
-            apply_single(self);
-            let delta = self.buffer.len() as isize - before_len as isize;
-
-            for (resolved_offset, resolved_anchor, _) in &mut resolved {
-                if *resolved_offset >= edit_start {
-                    *resolved_offset = apply_offset_delta(*resolved_offset, delta);
-                }
-                if *resolved_anchor >= edit_start {
-                    *resolved_anchor = apply_offset_delta(*resolved_anchor, delta);
-                }
-            }
-
-            resolved.push((
-                self.cursor.offset.min(self.buffer.len()),
-                self.cursor.anchor.min(self.buffer.len()),
-                is_primary,
-            ));
-        }
-
-        self.extra_cursors.clear();
-        let mut primary_cursor = None;
-        for (offset, anchor, is_primary) in resolved {
-            let cursor = Cursor {
-                offset: offset.min(self.buffer.len()),
-                anchor: anchor.min(self.buffer.len()),
-            };
-            if is_primary {
-                primary_cursor = Some(cursor);
-            } else {
-                self.extra_cursors.push(cursor);
-            }
-        }
-
-        if let Some(primary_cursor) = primary_cursor {
-            self.cursor = primary_cursor;
-        }
-
-        if !self.extra_cursors.is_empty() {
-            self.dedup_cursors();
-        }
-
-        self.scroll_to_cursor();
     }
 
     pub(crate) fn set_ui_scale(&mut self, new_scale: f32, cx: &mut Context<Self>) {
@@ -10930,32 +10609,200 @@ impl EditorView {
         }
     }
 
+    pub(super) fn semantic_open_line_plan(&self) -> Option<edit_plans::Edit> {
+        self.semantic_open_line_plan_for_cursor(self.cursor)
+    }
+
+    pub(super) fn semantic_open_line_plan_for_cursor(
+        &self,
+        cursor: Cursor,
+    ) -> Option<edit_plans::Edit> {
+        open_line_plan(&self.buffer, cursor)
+    }
+
+    /// Generic semantic deletion (word/line/boundary) without table-cell
+    /// ownership: plans use ordinary source ranges for every cursor.
+    pub(super) fn apply_semantic_delete(&mut self, action: edit_plans::DeleteAction) -> bool {
+        let plans: Vec<(Cursor, bool, edit_plans::Edit)> = self
+            .cursor_states_with_primary_flag()
+            .into_iter()
+            .map(|(cursor, primary)| {
+                (
+                    cursor,
+                    primary,
+                    ordinary_delete_plan(&self.buffer, cursor, action),
+                )
+            })
+            .collect();
+        let ranges = edit_plans::deletion_ranges(&plans);
+        if ranges.is_empty() {
+            return false;
+        }
+        if matches!(
+            action,
+            edit_plans::DeleteAction::LineBoundary { kill: true, .. }
+        ) {
+            self.kill_ring = Some(
+                ranges
+                    .iter()
+                    .map(|r| self.buffer.text_for_range(r.clone()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        let replacements: Vec<_> = ranges
+            .iter()
+            .map(|range| (range.clone(), String::new()))
+            .collect();
+        if let [(range, text)] = replacements.as_slice() {
+            self.queue_non_markdown_line_display_transfer(range, text);
+        } else {
+            self.pending_line_display_transfer = None;
+        }
+        let folded_anchors = (ranges.len() > 1).then(|| self.snapshot_folded_anchor_offsets());
+        let fold_edits: Vec<_> = replacements
+            .iter()
+            .map(|(range, text)| (range.clone(), text.len()))
+            .collect();
+        let resolved =
+            edit_plans::apply_deletions_with_replacements(&mut self.buffer, &plans, &replacements);
+        if let Some(folded_anchors) = folded_anchors {
+            self.remap_folded_anchor_offsets(folded_anchors, &fold_edits);
+        }
+        self.extra_cursors.clear();
+        for (cursor, primary, _) in resolved {
+            if primary {
+                self.cursor = cursor;
+            } else {
+                self.extra_cursors.push(cursor);
+            }
+        }
+        self.clear_marked_ranges();
+        self.reset_cursor_visual_targeting();
+        self.reparse();
+        self.dedup_cursors();
+        true
+    }
+
+    pub(super) fn semantic_delete_plans(
+        &self,
+        action: edit_plans::DeleteAction,
+    ) -> Vec<(Cursor, bool, edit_plans::Edit)> {
+        self.cursor_states_with_primary_flag()
+            .into_iter()
+            .map(|(cursor, primary)| {
+                (
+                    cursor,
+                    primary,
+                    ordinary_delete_plan(&self.buffer, cursor, action),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn apply_semantic_delete_plans(
+        &mut self,
+        plans: Vec<(Cursor, bool, edit_plans::Edit)>,
+        action: edit_plans::DeleteAction,
+        caret_targets: &[Option<usize>],
+    ) -> bool {
+        let ranges = edit_plans::deletion_ranges(&plans);
+        let replacements: Vec<_> = ranges
+            .iter()
+            .map(|range| (range.clone(), String::new()))
+            .collect();
+        let folded_anchors = (ranges.len() > 1).then(|| self.snapshot_folded_anchor_offsets());
+        let fold_edits: Vec<_> = replacements
+            .iter()
+            .map(|(range, text)| (range.clone(), text.len()))
+            .collect();
+        if matches!(
+            action,
+            edit_plans::DeleteAction::LineBoundary { kill: true, .. }
+        ) && !ranges.is_empty()
+        {
+            self.kill_ring = Some(
+                ranges
+                    .iter()
+                    .map(|r| self.buffer.text_for_range(r.clone()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+        if let [(range, text)] = replacements.as_slice() {
+            self.queue_non_markdown_line_display_transfer(range, text);
+        } else if !ranges.is_empty() {
+            self.pending_line_display_transfer = None;
+        }
+        let mut resolved =
+            edit_plans::apply_deletions_with_replacements(&mut self.buffer, &plans, &replacements);
+        for ((cursor, primary, _), target) in resolved.iter_mut().zip(caret_targets) {
+            if let Some(target) = target {
+                if let Some((next, _)) = fold::folded_delete_cursor_targets(
+                    &self.buffer,
+                    &[(*target, *primary)],
+                    &fold_edits,
+                )
+                .into_iter()
+                .next()
+                {
+                    *cursor = next;
+                }
+            }
+        }
+        if let Some(folded_anchors) = folded_anchors {
+            self.remap_folded_anchor_offsets(folded_anchors, &fold_edits);
+        }
+        self.extra_cursors.clear();
+        for (cursor, primary, _) in resolved {
+            if primary {
+                self.cursor = cursor;
+            } else {
+                self.extra_cursors.push(cursor);
+            }
+        }
+        self.clear_marked_ranges();
+        self.reset_cursor_visual_targeting();
+        self.reparse();
+        self.dedup_cursors();
+        !ranges.is_empty()
+    }
+
+    /// Apply already-resolved cursor edit plans against the same source.
+    pub(super) fn apply_cursor_plans(&mut self, plans: Vec<(edit_plans::Edit, bool)>) -> bool {
+        let folded_anchors = self
+            .pending_line_display_transfer
+            .is_none()
+            .then(|| self.snapshot_folded_anchor_offsets());
+        let mut fold_edits = plans
+            .iter()
+            .map(|(edit, _)| (edit.range.clone(), edit.text.len()))
+            .collect::<Vec<_>>();
+        fold_edits.sort_unstable_by_key(|(range, len)| (range.start, range.end, *len));
+        fold_edits.dedup();
+        let Some(resolved) = edit_plans::apply(&mut self.buffer, &plans) else {
+            return false;
+        };
+        if let Some(folded_anchors) = folded_anchors {
+            self.remap_folded_anchor_offsets(folded_anchors, &fold_edits);
+        }
+        self.extra_cursors.clear();
+        for (cursor, primary, _) in resolved {
+            if primary {
+                self.cursor = cursor;
+            } else {
+                self.extra_cursors.push(cursor);
+            }
+        }
+        self.clear_marked_ranges();
+        self.reset_cursor_visual_targeting();
+        self.reparse();
+        self.dedup_cursors();
+        true
+    }
+
     pub(crate) fn toggle_checkbox(&mut self, line: usize) {
         if self.active_tab_is_read_only() {
-            return;
-        }
-        if let Some(decoration) = self.decorations.get(line)
-            && (decoration.front_matter.is_some()
-                || decoration
-                    .table_info
-                    .as_ref()
-                    .is_some_and(|table| table.is_front_matter))
-        {
-            if let Some((range, replacement)) =
-                front_matter_boolean_edit(&self.buffer, decoration, line)
-            {
-                self.queue_non_markdown_line_display_transfer(&range, replacement);
-                self.buffer.replace(range.clone(), replacement);
-                remap_source_edit_positions(
-                    &mut self.cursor,
-                    &mut self.extra_cursors,
-                    &mut self.marked_range,
-                    &mut self.extra_marked_ranges,
-                    &mut self.wrap_boundary_affinity,
-                    &range,
-                    replacement.len(),
-                );
-            }
             return;
         }
         let line_content = self.buffer.line_content(line).to_string();
@@ -10968,40 +10815,34 @@ impl EditorView {
         }
     }
 
-    pub(crate) fn toggle_table_cell_checkbox(
-        &mut self,
-        table: usize,
-        visual_row: usize,
-        col: usize,
-        cell_offset: usize,
-    ) -> bool {
-        let Some(line) = self.table_source_line_for_visual_row(table, visual_row) else {
-            return false;
-        };
-        let Some(info) = self
-            .decorations
-            .get(line)
-            .and_then(|dec| dec.table_info.as_ref())
-        else {
-            return false;
-        };
-        if col >= info.cells.len() || col >= info.cell_ranges.len() {
+    /// Enter inside front matter is a plain source newline: it must never
+    /// fall through to Markdown/table-cell Enter transforms (which would
+    /// rewrite the block as HTML or cells).
+    pub(super) fn insert_front_matter_plain_break(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.active_tab_is_markdown() {
             return false;
         }
-        let (cell, range) =
-            table_cell_render::content_with_range(info, self.buffer.line_content(line), col);
-        let Some((relative, replacement)) = table_task_checkbox_edit_at(&cell, cell_offset) else {
+        let Some(range) = leading_front_matter_line_range(&self.buffer) else {
             return false;
         };
-        let offset = self.buffer.line_start(line) + range.start + relative;
-        self.buffer.replace(offset..offset + 1, replacement);
+        let touches = self.all_cursors_snapshot().iter().any(|cursor| {
+            range.contains(&self.buffer.offset_to_line_col(cursor.offset).0)
+                || range.contains(&self.buffer.offset_to_line_col(cursor.anchor).0)
+        });
+        if !touches {
+            return false;
+        }
+        self.pending_code_fence = None;
+        self.checkpoint();
+        self.apply_source_literal_insert("\n");
+        self.reparse();
+        self.scroll_to_cursor();
+        self.pause_blinking(cx);
+        cx.notify();
         true
     }
 
     pub(crate) fn toggle_code_block_format(&mut self) {
-        if !self.table_block_format_allowed(false) {
-            return;
-        }
         let plans: Vec<_> =
             source_input::normalize_targets(self.cursor_states_with_primary_flag(), &self.buffer)
                 .into_iter()
@@ -11321,9 +11162,6 @@ impl EditorView {
     }
 
     pub(crate) fn apply_heading(&mut self, level: u8) {
-        if !self.table_block_format_allowed(false) {
-            return;
-        }
         if level != 0
             && self.extra_cursors.is_empty()
             && self.selected_line_span().0 == self.selected_line_span().1
@@ -11358,11 +11196,11 @@ impl EditorView {
                 };
                 let start = self.buffer.line_start(line) + quote + indent;
                 (old_len > 0 || !prefix.is_empty())
-                    .then(|| table_cell_list_edit::Edit::new(start..start + old_len, prefix))
+                    .then(|| edit_plans::Edit::new(start..start + old_len, prefix))
             })
             .collect();
         let mut cursors = self.cursor_states_with_primary_flag();
-        table_cell_list_edit::apply_prefix_edits(&mut self.buffer, &mut cursors, edits);
+        edit_plans::apply_prefix_edits(&mut self.buffer, &mut cursors, edits);
         self.restore_cursor_states(cursors);
         self.reparse();
         self.scroll_to_cursor();
@@ -11559,163 +11397,6 @@ impl EditorView {
         self.reparse();
         self.commit_history_transaction();
         self.schedule_auto_save_for_active_tab(cx);
-    }
-
-    pub(crate) fn table_insert_row(
-        &mut self,
-        table_start_line: usize,
-        visual_row: usize,
-        above: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        let Some((start, end, lines)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let insert_at = if above { visual_row } else { visual_row + 1 };
-        let new_lines = if self.block_is_front_matter(table_start_line) {
-            crate::table_ops::insert_front_matter_row(&lines, insert_at)
-        } else {
-            crate::table_ops::insert_row(&lines, insert_at)
-        };
-        self.replace_table_block(start, end, &new_lines, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn table_delete_rows(
-        &mut self,
-        table_start_line: usize,
-        visual_rows: &[usize],
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        let Some((start, end, lines)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let new_lines = if self.block_is_front_matter(table_start_line) {
-            let mut rows = lines;
-            for &visual_row in visual_rows.iter().rev() {
-                rows = crate::table_ops::delete_front_matter_row(&rows, visual_row);
-            }
-            rows
-        } else {
-            crate::table_ops::delete_rows_at(&lines, visual_rows)
-        };
-        self.replace_table_block(start, end, &new_lines, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn table_insert_column(
-        &mut self,
-        table_start_line: usize,
-        col: usize,
-        left: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        if self.block_is_front_matter(table_start_line) {
-            cx.notify();
-            return;
-        }
-        let Some((start, end, lines)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let insert_at = if left { col } else { col + 1 };
-        let new_lines = crate::table_ops::insert_column(&lines, insert_at);
-        self.replace_table_block(start, end, &new_lines, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn table_delete_columns(
-        &mut self,
-        table_start_line: usize,
-        columns: &[usize],
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        if self.block_is_front_matter(table_start_line) {
-            cx.notify();
-            return;
-        }
-        let Some((start, end, lines)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let new_lines = crate::table_ops::delete_columns_at(&lines, columns);
-        self.replace_table_block(start, end, &new_lines, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn table_resize(
-        &mut self,
-        table_start_line: usize,
-        data_rows: usize,
-        columns: usize,
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        self.table_size_hover = None;
-        if self.block_is_front_matter(table_start_line) {
-            cx.notify();
-            return;
-        }
-        let Some((start, end, lines)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let new_lines = crate::table_ops::resize_table_from_picker(&lines, data_rows, columns);
-        self.replace_table_block(start, end, &new_lines, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn table_set_columns_alignment(
-        &mut self,
-        table_start_line: usize,
-        columns: &[usize],
-        alignment: crate::markdown::TableAlign,
-        cx: &mut Context<Self>,
-    ) {
-        self.context_menu = None;
-        if self.block_is_front_matter(table_start_line) {
-            cx.notify();
-            return;
-        }
-        let Some((start, end, lines)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let new_lines = crate::table_ops::set_columns_alignment(&lines, columns, alignment);
-        self.replace_table_block(start, end, &new_lines, cx);
-        cx.notify();
-    }
-
-    pub(crate) fn table_delete_table(&mut self, table_start_line: usize, cx: &mut Context<Self>) {
-        self.context_menu = None;
-        let Some((start, end, _)) = self.table_lines_for_block(table_start_line) else {
-            cx.notify();
-            return;
-        };
-        let text_start = self.buffer.line_start(start);
-        let text_end = if end < self.buffer.line_count() {
-            self.buffer.line_start(end)
-        } else {
-            self.buffer.len()
-        };
-        self.ime_composition_snapshot = None;
-        self.checkpoint();
-        let replaced_range = text_start..text_end;
-        self.queue_non_markdown_line_display_transfer(&replaced_range, "");
-        self.buffer.replace(replaced_range, "");
-        self.cursor.offset = text_start.min(self.buffer.len());
-        self.cursor.anchor = self.cursor.offset;
-        self.invalidate_indent_guide_step_cache();
-        self.reparse();
-        self.commit_history_transaction();
-        self.schedule_auto_save_for_active_tab(cx);
-        cx.notify();
     }
 
     pub(crate) fn renumber_ordered_list_after(
@@ -12356,16 +12037,8 @@ impl EditorView {
     }
 
     pub(super) fn invalidate_front_matter_control_geometry(&mut self) {
-        self.front_matter_columns = None;
         if fold::front_matter_fold_range(&self.decorations, 0).is_some() {
             self.reconcile_folded_cursors();
-            self.front_matter_group_geometry_dirty = true;
-            self.last_stable_input_bounds = None;
-            self.pending_input_bounds = None;
-            self.front_matter_type_areas.clear();
-            self.front_matter_text_areas.clear();
-            self.front_matter_delete_areas.clear();
-            self.front_matter_list_scroll_areas.clear();
         }
     }
 
@@ -12377,7 +12050,6 @@ impl EditorView {
         self.document_mode_scroll_anchor = None;
         self.fold_scroll_guard = None;
         self.table_source = None;
-        self.reset_table_handles();
         self.buffer = Buffer::from_text("");
         self.source_syntax_context.get_mut().clear();
         self.cursor.offset = 0;
@@ -13670,6 +13342,7 @@ fn markdown_table_from_tsv(text: &str) -> Option<String> {
     Some(output.join("\n"))
 }
 
+#[cfg(test)]
 fn markdown_table_cell_from_paste(text: &str) -> String {
     text.split('\n')
         .map(escape_markdown_table_cell)
@@ -13686,32 +13359,6 @@ fn escape_markdown_table_cell(text: &str) -> String {
         escaped.push(character);
     }
     escaped
-}
-
-fn table_cell_fragment_range(cell: &str, offset: usize) -> std::ops::Range<usize> {
-    let decoration = helpers::table_cell_decoration(
-        &markdown::LineDecoration::default(),
-        cell,
-        &(0..cell.len()),
-    );
-    decoration
-        .table_cell_fragments
-        .iter()
-        .rev()
-        .find(|fragment| fragment.range.start <= offset)
-        .map_or(0..cell.len(), |fragment| fragment.range.clone())
-}
-
-fn table_task_checkbox_edit_at(cell: &str, offset: usize) -> Option<(usize, &'static str)> {
-    let fragment = table_cell_fragment_range(cell, offset);
-    let segment_start = fragment.start;
-    let segment = &cell[fragment];
-    let leading = helpers::list_marker_indent(segment);
-    if task_prefix_len(&segment[leading..]) == 0 {
-        return None;
-    }
-    let (range, replacement) = task_checkbox_edit(segment)?;
-    Some((segment_start + range.start, replacement))
 }
 
 #[cfg(test)]
@@ -13778,14 +13425,16 @@ mod tests {
         row_heights: &[f32],
         extra_height: f32,
     ) -> super::LineDisplayInfo {
-        let mut wrapped_line = gpui::WrappedLine::default();
-        let layout: &mut std::sync::Arc<gpui::WrappedLineLayout> = &mut wrapped_line;
-        std::sync::Arc::make_mut(layout).wrap_boundaries = (1..row_heights.len())
-            .map(|glyph_ix| gpui::WrapBoundary {
-                run_ix: 0,
-                glyph_ix,
-            })
-            .collect();
+        let mut wrapped_line = crate::wrapped_line::WrappedLine::default();
+        wrapped_line.layout = std::sync::Arc::new(gpui::WrappedLineLayout {
+            wrap_boundaries: (1..row_heights.len())
+                .map(|glyph_ix| gpui::WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix,
+                })
+                .collect(),
+            ..Default::default()
+        });
         wrapped_line.set_row_heights(row_heights.iter().copied().map(gpui::px).collect());
         super::LineDisplayInfo {
             display_text: String::new(),
@@ -13896,66 +13545,6 @@ mod tests {
         info.visual_line_count = 0;
         assert_eq!(info.text_height(), 0.0);
         assert_eq!(info.total_height(), 12.0);
-    }
-
-    #[test]
-    fn table_task_click_targets_only_the_clicked_cell() {
-        let row = "| - [ ] first | - [ ] second |";
-        let cells = markdown::parse_table_cells_with_ranges(row);
-        assert_eq!(cells.len(), 2);
-        let (relative, replacement) = super::table_task_checkbox_edit_at(&cells[1].0, 0).unwrap();
-        let absolute = cells[1].1.start + relative;
-        assert_eq!(&row[absolute..absolute + 1], " ");
-        let mut updated = row.to_string();
-        updated.replace_range(absolute..absolute + 1, replacement);
-        assert_eq!(updated, "| - [ ] first | - [x] second |");
-    }
-
-    #[test]
-    fn table_task_click_targets_nested_item_after_break() {
-        let cell = "- [ ] parent<br>  - [ ] child";
-        let at = cell.find("child").unwrap();
-        assert_eq!(
-            &cell[super::table_cell_fragment_range(cell, at)],
-            "  - [ ] child"
-        );
-        let (offset, replacement) = super::table_task_checkbox_edit_at(cell, at).unwrap();
-        let mut updated = cell.to_string();
-        updated.replace_range(offset..offset + 1, replacement);
-        assert_eq!(updated, "- [ ] parent<br>  - [x] child");
-    }
-
-    #[test]
-    fn table_task_click_requires_completed_marker_and_respects_protected_breaks() {
-        for cell in ["- [ ]", "- [x]", "lead<br>- [ ]", "lead<br>- [x]"] {
-            assert!(super::table_task_checkbox_edit_at(cell, cell.len()).is_none());
-        }
-        for cell in ["- [ ] ", "lead<br>- [ ] "] {
-            let (offset, replacement) =
-                super::table_task_checkbox_edit_at(cell, cell.len()).unwrap();
-            assert_eq!(&cell[offset..offset + 1], " ");
-            assert_eq!(replacement, "x");
-        }
-        for cell in ["`code<br>- [x] literal`", "[[note<br>- [x] literal]]"] {
-            let at = cell.find("literal").unwrap();
-            assert_eq!(super::table_cell_fragment_range(cell, at), 0..cell.len());
-            assert!(super::table_task_checkbox_edit_at(cell, at).is_none());
-        }
-    }
-
-    #[test]
-    fn table_task_click_supports_ordered_and_uppercase_markers() {
-        for (cell, expected) in [
-            ("1. [X] first", "1. [ ] first"),
-            ("2) [ ] todo<br>3) [x] done", "2) [ ] todo<br>3) [ ] done"),
-            ("- [ ] first<br>1. [ ] 项目", "- [ ] first<br>1. [x] 项目"),
-        ] {
-            let (offset, replacement) =
-                super::table_task_checkbox_edit_at(cell, cell.len()).unwrap();
-            let mut updated = cell.to_string();
-            updated.replace_range(offset..offset + 1, replacement);
-            assert_eq!(updated, expected);
-        }
     }
 
     #[test]
@@ -14601,166 +14190,6 @@ mod tests {
                     assert_eq!(buffer.offset_to_line_col(cursor.offset), (expected_line, 1));
                 }
             }
-        }
-    }
-
-    #[test]
-    fn front_matter_boolean_toggle_preserves_source_positions_and_history() {
-        for (token, toggled) in [
-            ("true", "false"),
-            ("True", "False"),
-            ("TRUE", "FALSE"),
-            ("false", "true"),
-            ("False", "True"),
-            ("FALSE", "TRUE"),
-        ] {
-            let source = format!("---\nconfig:\n  完了: {token}   # keep [ ]\n---\n\nbody🙂\n");
-            let expected = source.replacen(token, toggled, 1);
-            let mut buffer = Buffer::from_text(&source);
-            let decorations = parse_decorations(&source);
-            let (range, replacement) =
-                super::front_matter_boolean_edit(&buffer, &decorations[2], 2).unwrap();
-            assert_eq!(&source[range.clone()], token);
-            let mut cursor = crate::cursor::Cursor {
-                offset: source.find("body").unwrap(),
-                anchor: 0,
-            };
-            let mut extra = vec![crate::cursor::Cursor {
-                offset: source.len(),
-                anchor: range.start,
-            }];
-            let before = super::EditorSnapshot {
-                text: source.clone(),
-                cursor_offset: cursor.offset,
-                cursor_anchor: cursor.anchor,
-                scroll_offset: 25.0,
-                extra_cursors: vec![(extra[0].offset, extra[0].anchor)],
-            };
-            let mut marked = Some(range.end..source.len());
-            let mut extra_marked = vec![0..range.start, range.clone()];
-            let mut affinity = Some(super::WrapBoundaryAffinity {
-                offset: cursor.offset,
-                kind: super::WrapBoundaryAffinityKind::Upstream,
-            });
-            buffer.begin_edit_recording();
-            buffer.replace(range.clone(), replacement);
-            super::remap_source_edit_positions(
-                &mut cursor,
-                &mut extra,
-                &mut marked,
-                &mut extra_marked,
-                &mut affinity,
-                &range,
-                replacement.len(),
-            );
-            let edits = buffer.finish_edit_recording();
-            let new_end = range.start + replacement.len();
-            assert_eq!(buffer.text(), expected);
-            assert_eq!(edits.len(), 1);
-            assert_eq!(edits[0].start, range.start);
-            assert_eq!(edits[0].deleted_text, token);
-            assert_eq!(edits[0].inserted_text, toggled);
-            assert_eq!(cursor.offset, expected.find("body").unwrap());
-            assert_eq!(cursor.anchor, 0);
-            assert_eq!(
-                (extra[0].offset, extra[0].anchor),
-                (expected.len(), range.start)
-            );
-            assert_eq!(marked, Some(new_end..expected.len()));
-            assert_eq!(extra_marked, vec![0..range.start, range.start..new_end]);
-            assert_eq!(affinity.unwrap().offset, cursor.offset);
-            assert_eq!(
-                affinity.unwrap().kind,
-                super::WrapBoundaryAffinityKind::Upstream
-            );
-            let after = super::EditorSnapshot {
-                text: expected.clone(),
-                cursor_offset: cursor.offset,
-                cursor_anchor: cursor.anchor,
-                scroll_offset: before.scroll_offset,
-                extra_cursors: vec![(extra[0].offset, extra[0].anchor)],
-            };
-            let mut history = super::history_store::TabHistory::default();
-            history.push_undo_transaction(
-                edits.clone(),
-                super::history_store::SnapshotViewState::from(&before),
-                super::history_store::SnapshotViewState::from(&after),
-                false,
-            );
-            assert_eq!(history.take_undo(&after), Some(before.clone()));
-            assert_eq!(history.take_redo(&before), Some(after));
-            assert!(buffer.apply_edits_inverse(&edits));
-            assert_eq!(buffer.text(), source);
-            assert!(buffer.apply_edits_forward(&edits));
-            assert_eq!(buffer.text(), expected);
-            // Repeated clicks toggle the token again without relocating the caret.
-            let updated = parse_decorations(buffer.text());
-            let (range, replacement) =
-                super::front_matter_boolean_edit(&buffer, &updated[2], 2).unwrap();
-            buffer.replace(range.clone(), replacement);
-            super::remap_source_edit_positions(
-                &mut cursor,
-                &mut extra,
-                &mut marked,
-                &mut extra_marked,
-                &mut affinity,
-                &range,
-                replacement.len(),
-            );
-            assert_eq!(buffer.text(), source);
-            assert_eq!(cursor.offset, before.cursor_offset);
-            assert_eq!(cursor.anchor, before.cursor_anchor);
-        }
-    }
-
-    #[test]
-    fn front_matter_boolean_offsets_clamp_inside_token_and_shift_suffix() {
-        for (old_len, new_len) in [(4, 5), (5, 4)] {
-            let range = 10..10 + old_len;
-            for offset in 0..=25 {
-                let expected = if offset <= 10 {
-                    offset
-                } else if offset >= range.end {
-                    offset - old_len + new_len
-                } else {
-                    10 + (offset - 10).min(new_len)
-                };
-                assert_eq!(
-                    super::offset_after_source_replacement(offset, &range, new_len),
-                    expected
-                );
-            }
-        }
-        let mut cursor = crate::cursor::Cursor {
-            offset: 14,
-            anchor: 15,
-        };
-        let mut marked = Some(14..15);
-        let mut affinity = Some(super::WrapBoundaryAffinity {
-            offset: 15,
-            kind: super::WrapBoundaryAffinityKind::Downstream,
-        });
-        super::remap_source_edit_positions(
-            &mut cursor,
-            &mut [],
-            &mut marked,
-            &mut [],
-            &mut affinity,
-            &(10..15),
-            4,
-        );
-        assert_eq!((cursor.offset, cursor.anchor), (14, 14));
-        assert_eq!(marked, Some(14..14));
-        assert_eq!(affinity.unwrap().offset, 14);
-    }
-
-    #[test]
-    fn front_matter_boolean_edit_rejects_quoted_and_non_boolean_values() {
-        let source = "---\nquoted: 'true'\nempty: null\ntext: '[ ]'\ndescription: |\n  true\n---\n";
-        let buffer = Buffer::from_text(source);
-        let decorations = parse_decorations(source);
-        for line in 0..buffer.line_count() {
-            assert!(super::front_matter_boolean_edit(&buffer, &decorations[line], line).is_none());
         }
     }
 

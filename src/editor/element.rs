@@ -1,7 +1,7 @@
 use crate::ui::self_drawn::code_block_horizontal_thumb_geometry;
 use crate::ui::self_drawn::{
     FrontMatterControl, PaintedButton as CodeBlockCopyButtonPaint, PaintedButtonMetrics,
-    PaintedButtonRole, TableHandleControl, paint_code_block_button, shape_preview_button,
+    PaintedButtonRole, paint_code_block_button, shape_preview_button,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -10,9 +10,9 @@ use std::sync::Arc;
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, Element, ElementId,
     ElementInputHandler, Entity, Font, FontFallbacks, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, IntoElement, LayoutId, MouseMoveEvent, PaintQuad, Path, Pixels, Point,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, TransformationMatrix, Window, WrappedLine,
-    fill, point, px, quad, relative, size,
+    HitboxBehavior, Hsla, LayoutId, MouseMoveEvent, PaintQuad, Path, Pixels, Point, ShapedLine,
+    SharedString, Style, TextAlign, TextRun, TransformationMatrix, Window, fill, point, px, quad,
+    relative, size,
 };
 
 use crate::markdown::{BlockType, CalloutKind, TableLineInfo};
@@ -161,7 +161,7 @@ mod line_diff_feedback_tests {
         let hover_color = cx.update(|_, cx| {
             let styles = &editor.read(cx).styles.line_diff;
             crate::theme::with_alpha(
-                gpui::interpolate_color(
+                crate::ui::motion::interpolate_color(
                     styles.added_stripe_color,
                     styles.added_stripe_hover_color,
                     1.0,
@@ -195,7 +195,7 @@ mod line_diff_feedback_tests {
         assert_eq!(painted.borrow()[0].0, bounds(0.0, 4.0));
     }
 
-    type RestorePaint = (Bounds<Pixels>, ShapedLine, Point<Pixels>, Pixels);
+    type RestorePaint = (Bounds<Pixels>, ShapedLine, Hsla, Point<Pixels>, Pixels);
 
     struct RestoreProbe {
         editor: Entity<EditorView>,
@@ -222,14 +222,6 @@ mod line_diff_feedback_tests {
     struct RestoreProbeElement {
         inner: EditorElement,
         paints: Rc<RefCell<Vec<RestorePaint>>>,
-    }
-
-    impl IntoElement for RestoreProbeElement {
-        type Element = Self;
-
-        fn into_element(self) -> Self {
-            self
-        }
     }
 
     impl Element for RestoreProbeElement {
@@ -270,6 +262,11 @@ mod line_diff_feedback_tests {
                 self.paints.borrow_mut().push((
                     prepaint.line_diff_restore_hitboxes[0].bounds,
                     label.clone(),
+                    prepaint
+                        .line_diff_restore_label_colors
+                        .first()
+                        .copied()
+                        .unwrap_or_default(),
                     *origin,
                     *height,
                 ));
@@ -321,7 +318,7 @@ mod line_diff_feedback_tests {
         });
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
-        let (bounds, label, origin, height) = paints.borrow().last().unwrap().clone();
+        let (bounds, label, normal, origin, height) = paints.borrow().last().unwrap().clone();
         assert_eq!(bounds.size.width, label.width);
         assert_eq!(bounds.size.height, label.ascent + label.descent);
         assert_eq!(bounds.left(), origin.x);
@@ -339,10 +336,9 @@ mod line_diff_feedback_tests {
             bounds.top(),
             origin.y + (height - label.ascent - label.descent) * 0.5
         );
-        let normal = label.decoration_runs()[0].color;
         let hover = cx.update(|_, cx| {
             let styles = &editor.read(cx).styles.line_diff;
-            gpui::interpolate_color(
+            crate::ui::motion::interpolate_color(
                 styles.restore_text_color,
                 styles.restore_hover_text_color,
                 1.0,
@@ -361,10 +357,7 @@ mod line_diff_feedback_tests {
                 assert_eq!(editor.read(cx).buffer.text(), "new value\nlast");
                 assert!(editor.read(cx).line_diff.hunks[0].expanded);
             });
-            assert_eq!(
-                paints.borrow().last().unwrap().1.decoration_runs()[0].color,
-                normal
-            );
+            assert_eq!(paints.borrow().last().unwrap().2, normal);
         }
         let bounds = paints.borrow().last().unwrap().0;
         let frames_before = paints.borrow().len();
@@ -374,10 +367,10 @@ mod line_diff_feedback_tests {
         clock.advance(Duration::from_millis(80));
         cx.update(|window, cx| {
             window.refresh();
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
         });
         cx.run_until_parked();
-        let midway = paints.borrow().last().unwrap().1.decoration_runs()[0].color;
+        let midway = paints.borrow().last().unwrap().2;
         assert!(
             midway.a > normal.a && midway.a < hover.a,
             "normal={normal:?}, midway={midway:?}, hover={hover:?}"
@@ -385,13 +378,10 @@ mod line_diff_feedback_tests {
         clock.advance(Duration::from_millis(230));
         cx.update(|window, cx| {
             window.refresh();
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
         });
         cx.run_until_parked();
-        assert_eq!(
-            paints.borrow().last().unwrap().1.decoration_runs()[0].color,
-            hover
-        );
+        assert_eq!(paints.borrow().last().unwrap().2, hover);
         cx.simulate_mouse_move(
             point(bounds.right() + px(1.0), bounds.center().y),
             None,
@@ -401,13 +391,10 @@ mod line_diff_feedback_tests {
         clock.advance(Duration::from_millis(230));
         cx.update(|window, cx| {
             window.refresh();
-            window.draw(cx).clear();
+            window.draw(cx).clear(cx);
         });
         cx.run_until_parked();
-        assert_eq!(
-            paints.borrow().last().unwrap().1.decoration_runs()[0].color,
-            normal
-        );
+        assert_eq!(paints.borrow().last().unwrap().2, normal);
         cx.simulate_click(bounds.center(), Default::default());
         cx.run_until_parked();
         cx.update(|_, cx| {
@@ -608,7 +595,7 @@ fn resolve_line_diff_gutter_bars(
             window,
         );
         let color = crate::theme::with_alpha(
-            gpui::interpolate_color(color, hover_color, progress),
+            crate::ui::motion::interpolate_color(color, hover_color, progress),
             opacity,
         );
         resolved.extend(bounds.into_iter().map(|bounds| (bounds, color)));
@@ -1189,11 +1176,11 @@ pub(crate) struct LineDiffSelectionLayout {
 }
 
 impl LineDiffSelectionLayout {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "gpui-test-support"))]
     pub(super) fn clip_top(&self) -> Pixels {
         self.clip.top()
     }
-    #[cfg(test)]
+    #[cfg(all(test, feature = "gpui-test-support"))]
     pub(super) fn clip_bottom(&self) -> Pixels {
         self.clip.bottom()
     }
@@ -1347,7 +1334,7 @@ fn shape_line_diff_preview(
     );
     let mut wrapped = window
         .text_system()
-        .shape_text(
+        .shape_wrapped(
             SharedString::from(display.clone()),
             px(font_size),
             &runs,
@@ -1367,19 +1354,6 @@ fn shape_line_diff_preview(
     })
 }
 
-#[cfg(test)]
-pub(super) const LINE_FORMAT_ICON_SIZE_PX: f32 = 18.0;
-#[cfg(test)]
-const LINE_FORMAT_ICON_GAP_PX: f32 = 0.0;
-#[cfg(test)]
-pub(super) const LINE_FORMAT_CONTENT_GAP_PX: f32 = 6.0;
-#[cfg(test)]
-const FRONT_MATTER_LIST_DELETE_GAP_PX: f32 = 4.0;
-#[cfg(test)]
-const FRONT_MATTER_LIST_DELETE_WIDTH_PX: f32 = 14.0;
-#[cfg(test)]
-const FRONT_MATTER_LIST_ITEM_GAP_PX: f32 = 3.0;
-
 /// Shared by prepaint and the uncached hit-test/IME shaping path. Reserve the
 /// column on continuation rows too; source indentation stays inside the text.
 pub(super) fn front_matter_content_geometry(
@@ -1394,42 +1368,6 @@ pub(super) fn front_matter_content_geometry(
         wrap_width,
         column_width,
     )
-}
-
-fn front_matter_svg_left_inset(svg: &[u8]) -> Option<f32> {
-    fn painted_left(group: &usvg::Group) -> Option<f32> {
-        group
-            .children()
-            .iter()
-            .filter_map(|node| match node {
-                usvg::Node::Group(group) => painted_left(group),
-                usvg::Node::Path(path) if path.fill().is_some() || path.stroke().is_some() => {
-                    Some(path.abs_stroke_bounding_box().left())
-                }
-                _ => None,
-            })
-            .min_by(f32::total_cmp)
-    }
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
-    Some(painted_left(tree.root())? / tree.size().width())
-}
-
-fn front_matter_type_icon_inset(path: &'static str, cx: &App) -> f32 {
-    static INSETS: std::sync::OnceLock<std::sync::Mutex<HashMap<&'static str, f32>>> =
-        std::sync::OnceLock::new();
-    let mut insets = INSETS.get_or_init(Default::default).lock().unwrap();
-    *insets.entry(path).or_insert_with(|| {
-        cx.asset_source()
-            .load(path)
-            .ok()
-            .flatten()
-            .and_then(|svg| front_matter_svg_left_inset(&svg))
-            .unwrap_or(0.0)
-    })
-}
-
-fn front_matter_type_glyph_bounds(slot: Bounds<Pixels>, icon_size: Pixels) -> Bounds<Pixels> {
-    FrontMatterControl::glyph_bounds(slot, icon_size)
 }
 
 pub(super) fn front_matter_fold_hit_bounds(
@@ -1460,14 +1398,6 @@ fn markdown_fold_hit_bounds(
         point(px(left), px(top)),
         size(px((right - left).max(0.0)), px(height)),
     )
-}
-
-pub(super) fn front_matter_type_hit_bounds(
-    slot: Bounds<Pixels>,
-    viewport: Bounds<Pixels>,
-) -> Option<Bounds<Pixels>> {
-    let clipped = slot.intersect(&viewport);
-    (clipped.size.width > px(0.0) && clipped.size.height > px(0.0)).then_some(clipped)
 }
 
 #[cfg(test)]
@@ -1508,13 +1438,6 @@ fn front_matter_delimiters_and_summary_use_left_edge_and_fold_hits_stay_in_gutte
                 (100.0, 400.0)
             );
         }
-        let slot = Bounds::new(
-            point(px(100.0), px(50.0)),
-            size(px(18.0 * scale), px(18.0 * scale)),
-        );
-        let glyph = front_matter_type_glyph_bounds(slot, px(14.0 * scale));
-        assert_eq!(glyph.left(), slot.left());
-        assert_eq!(glyph.center().y, slot.center().y);
         let viewport = Bounds::new(point(px(85.0), px(50.0)), size(px(400.0), px(200.0)));
         let hit = front_matter_fold_hit_bounds(80.0, 100.0, 45.0, 25.0, viewport);
         assert_eq!(hit.left(), viewport.left());
@@ -1541,79 +1464,8 @@ fn markdown_fold_hit_bounds_stop_before_the_heading_hash() {
     assert_eq!(with_left_padding.right(), px(97.0));
 }
 
-#[cfg(test)]
-#[test]
-fn front_matter_visible_svg_ink_starts_at_content_left_without_changing_hit_targets() {
-    for svg in [
-        include_bytes!("../../assets/icons/format/front-matter-text.svg").as_slice(),
-        include_bytes!("../../assets/icons/format/front-matter-number.svg").as_slice(),
-    ] {
-        let inset = front_matter_svg_left_inset(svg).unwrap();
-        assert!(inset > 0.0);
-        for scale in [0.75, 1.0, 1.5, 2.0] {
-            let slot = Bounds::new(
-                point(px(100.0), px(50.0)),
-                size(px(18.0 * scale), px(18.0 * scale)),
-            );
-            let icon_size = px(14.0 * scale);
-            let mut glyph = front_matter_type_glyph_bounds(slot, icon_size);
-            glyph.origin.x -= icon_size * inset;
-            assert_eq!(glyph.left() + icon_size * inset, slot.left());
-            assert_eq!(glyph.size.width, icon_size);
-            assert_eq!(slot.size.width, px(18.0 * scale));
-        }
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn front_matter_list_spacing_moves_delete_right_without_shrinking_its_target() {
-    for scale in [0.75, 1.0, 1.5, 2.0] {
-        let text_end = 100.0;
-        let delete_left = text_end + FRONT_MATTER_LIST_DELETE_GAP_PX * scale;
-        let delete_right = delete_left + FRONT_MATTER_LIST_DELETE_WIDTH_PX * scale;
-        let next_item = delete_right + FRONT_MATTER_LIST_ITEM_GAP_PX * scale;
-        assert_eq!(delete_left - text_end, 4.0 * scale);
-        assert_eq!(delete_right - delete_left, 14.0 * scale);
-        assert_eq!(next_item - delete_right, 3.0 * scale);
-        assert!(next_item < text_end + (2.0 + 14.0 + 6.0) * scale);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn front_matter_type_hits_are_clipped_to_the_editor_viewport() {
-    let viewport = Bounds::new(point(px(100.0), px(50.0)), size(px(300.0), px(200.0)));
-    let slot = Bounds::new(point(px(95.0), px(45.0)), size(px(18.0), px(18.0)));
-    let hit = front_matter_type_hit_bounds(slot, viewport).unwrap();
-    assert_eq!(hit.origin, viewport.origin);
-    assert_eq!(hit.size, size(px(13.0), px(13.0)));
-    assert!(!hit.contains(&point(px(99.0), px(55.0))));
-    assert!(!hit.contains(&point(px(105.0), px(49.0))));
-    for origin in [point(px(80.0), px(60.0)), point(px(110.0), px(250.0))] {
-        assert!(front_matter_type_hit_bounds(Bounds::new(origin, slot.size), viewport).is_none());
-    }
-}
-
 fn table_group_expands_neighboring_rows(table: &TableLineInfo, cursor_line: usize) -> bool {
     !table.is_front_matter && (table.table_start_line..table.table_end_line).contains(&cursor_line)
-}
-
-#[cfg(test)]
-#[test]
-fn front_matter_scalar_focus_does_not_expand_neighboring_rows() {
-    let yaml = crate::markdown::parse_decorations("---\ntitle: 'Moeka'\nflag: true\n---");
-    for decoration in &yaml {
-        assert!(!table_group_expands_neighboring_rows(
-            decoration.table_info.as_ref().unwrap(),
-            1,
-        ));
-    }
-    let table = crate::markdown::parse_decorations("| title |\n| --- |\n| Moeka |");
-    assert!(table_group_expands_neighboring_rows(
-        table[0].table_info.as_ref().unwrap(),
-        2,
-    ));
 }
 
 fn generated_preview_heights_changed(
@@ -1719,36 +1571,6 @@ fn markdown_fold_opacity(
 
 #[cfg(test)]
 #[test]
-fn front_matter_hover_controls_share_heading_order_on_the_moved_property_row() {
-    let decorations = crate::markdown::parse_decorations("---\ntitle: Moeka\n---\nBody");
-    let control_line = super::fold::front_matter_fold_control_line(&decorations, &[], false);
-    assert_eq!(control_line, Some(1));
-    for scale in [0.75, 1.0, 1.5, 2.0] {
-        let content_left = 100.0;
-        let format_size = LINE_FORMAT_ICON_SIZE_PX * scale;
-        let fold_size = 12.0 * scale;
-        let content_gap = LINE_FORMAT_CONTENT_GAP_PX * scale;
-        let icon_gap = LINE_FORMAT_ICON_GAP_PX * scale;
-        let format_left = line_format_trigger_left(
-            content_left,
-            format_size,
-            Some(fold_size),
-            icon_gap,
-            content_gap,
-        );
-        let fold_left = content_left - content_gap - fold_size;
-        assert!(format_left < fold_left);
-        assert_eq!(format_left + format_size + icon_gap, fold_left);
-        assert!(fold_left + fold_size <= content_left);
-        assert_eq!(
-            line_format_trigger_left(content_left, format_size, None, icon_gap, content_gap),
-            content_left - format_size - content_gap
-        );
-    }
-}
-
-#[cfg(test)]
-#[test]
 fn front_matter_fold_buttons_are_hidden_until_row_or_button_hover() {
     assert_eq!(markdown_fold_opacity(false, false, 0.34, 0.0, 0.9), 0.0);
     assert_eq!(markdown_fold_opacity(false, true, 0.34, 0.0, 0.9), 0.34);
@@ -1770,8 +1592,26 @@ fn animated_fold_color(
     icon_hovered: bool,
     window: &mut Window,
 ) -> Hsla {
-    let row = window.hover_transition_progress(("fold-row", line), row_hovered);
-    let icon = window.hover_transition_progress(("fold-icon", line), icon_hovered);
+    let hover_duration = editor
+        .styles
+        .ui
+        .spec
+        .motion_duration(editor.styles.ui.spec.hover_motion_duration);
+    let hover_easing = editor.styles.ui.spec.easing;
+    let row = crate::ui::motion::hover_progress_id(
+        ("fold-row", line),
+        row_hovered,
+        hover_duration,
+        hover_easing,
+        window,
+    );
+    let icon = crate::ui::motion::hover_progress_id(
+        ("fold-icon", line),
+        icon_hovered,
+        hover_duration,
+        hover_easing,
+        window,
+    );
     let styles = &editor.styles.self_drawn;
     let row_opacity = if markdown {
         editor.format_trigger_opacity
@@ -1796,7 +1636,7 @@ fn animated_fold_color(
     } else {
         normal
     };
-    let mut color = gpui::interpolate_color(normal, hovered, row);
+    let mut color = crate::ui::motion::interpolate_color(normal, hovered, row);
     color.a = alpha + (icon_opacity - alpha) * icon;
     color
 }
@@ -2149,10 +1989,6 @@ pub(crate) struct EditorPrepaintState {
     inline_svgs: Vec<(Bounds<Pixels>, &'static str, Hsla)>,
     gutter_fold_icons: Vec<(Bounds<Pixels>, &'static str, Hsla)>,
     format_icons: Vec<(Bounds<Pixels>, Hsla)>,
-    front_matter_type_icons: Vec<(Bounds<Pixels>, &'static str, Hsla)>,
-
-    front_matter_group_texts: Vec<(Bounds<Pixels>, WrappedLine, Point<Pixels>, Pixels)>,
-    front_matter_delete_hitboxes: Vec<Hitbox>,
     /// HR lines: (y_position, start_x, width, is_dashed). `***` renders dashed,
     /// `---`/`___` render solid.
     hr_lines: Vec<(f32, f32, f32, bool)>,
@@ -2166,7 +2002,7 @@ pub(crate) struct EditorPrepaintState {
     image_borders: Vec<PaintQuad>,
     /// Table cell borders and backgrounds
     table_borders: Vec<PaintQuad>,
-    table_border_paths: Vec<(Path<Pixels>, Hsla)>,
+    table_border_paths: Vec<(Path, Hsla)>,
     table_bgs: Vec<PaintQuad>,
     table_icons: Vec<(Bounds<Pixels>, &'static str, Hsla)>,
     /// Image URL-edit icons: (bounds, line_idx, alpha)
@@ -2176,12 +2012,13 @@ pub(crate) struct EditorPrepaintState {
     inline_overlays: Vec<(ShapedLine, Point<Pixels>, Pixels)>,
     line_diff_previews: Vec<LineDiffPreviewPaint>,
     line_diff_restore_labels: Vec<(ShapedLine, Point<Pixels>, Pixels)>,
+    #[cfg(all(test, feature = "gpui-test-support"))]
+    line_diff_restore_label_colors: Vec<Hsla>,
     /// Per-cell shaped texts for table block rendering.
     table_cell_texts: Vec<(WrappedLine, Point<Pixels>, Pixels)>,
     code_block_copy_buttons: Vec<CodeBlockCopyButtonPaint>,
     code_block_copy_hitboxes: Vec<Hitbox>,
     format_trigger_hitboxes: Vec<(Hitbox, usize)>,
-    front_matter_type_hitboxes: Vec<(Hitbox, usize)>,
     preview_zoom_buttons: Vec<CodeBlockCopyButtonPaint>,
     preview_zoom_hitboxes: Vec<Hitbox>,
     tooltips: Vec<(Hitbox, Bounds<Pixels>, SharedString)>,
@@ -2370,7 +2207,6 @@ impl LineDragGhost {
                 .gutter_svgs
                 .iter()
                 .chain(&state.inline_svgs)
-                .chain(&state.front_matter_type_icons)
                 .filter(|(rect, _, _)| intersects(*rect))
                 .cloned()
                 .collect(),
@@ -2411,6 +2247,7 @@ impl LineDragGhost {
                         .paint_svg(
                             translate(*rect),
                             (*path).into(),
+                            None,
                             TransformationMatrix::default(),
                             *color,
                             cx,
@@ -2418,7 +2255,16 @@ impl LineDragGhost {
                         .ok();
                 }
                 for (shaped, position, height) in &self.shaped {
-                    shaped.paint(*position + offset, *height, window, cx).ok();
+                    shaped
+                        .paint(
+                            *position + offset,
+                            *height,
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        )
+                        .ok();
                 }
                 for (wrapped, position, height) in &self.wrapped {
                     wrapped
@@ -2472,6 +2318,7 @@ impl LineDragGhost {
                         |window| {
                             window
                                 .paint_image(
+                                    translate(*rect),
                                     translate(*rect),
                                     Corners::all(*radius),
                                     image.clone(),
@@ -2740,7 +2587,18 @@ fn push_checkbox_visuals(
         editor.hovering_checkbox_bounds,
         editor.hovering_checkbox_line,
     );
-    let hover = crate::ui::motion::hover_progress("checkbox", checkbox_bounds, hovered, window);
+    let hover = crate::ui::motion::hover_progress(
+        "checkbox",
+        checkbox_bounds,
+        hovered,
+        editor
+            .styles
+            .ui
+            .spec
+            .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+        editor.styles.ui.spec.easing,
+        window,
+    );
     let checkbox_opacity = checkbox_styles.checkbox_default_opacity
         + (checkbox_styles.checkbox_hover_opacity - checkbox_styles.checkbox_default_opacity)
             * hover;
@@ -2754,7 +2612,7 @@ fn push_checkbox_visuals(
         gutter_quads.push(quad(
             background,
             Corners::all(corner_radius + padding),
-            gpui::interpolate_color(
+            crate::ui::motion::interpolate_color(
                 gpui::transparent_black(),
                 checkbox_styles.checkbox_hover_bg,
                 hover,
@@ -2802,332 +2660,6 @@ fn push_checkbox_visuals(
     }
 }
 
-fn shape_front_matter_group_text(
-    window: &mut Window,
-    text: &str,
-    font: &gpui::Font,
-    color: Hsla,
-    font_size: f32,
-    letter_spacing: f32,
-) -> Option<WrappedLine> {
-    let run = TextRun {
-        len: text.len().max(1),
-        font: font.clone(),
-        color,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let mut shaped = window
-        .text_system()
-        .shape_text(
-            if text.is_empty() {
-                " ".into()
-            } else {
-                text.to_string().into()
-            },
-            px(font_size),
-            &[run],
-            None,
-            None,
-        )
-        .ok()?
-        .into_iter()
-        .next()?;
-    if letter_spacing != 0.0 {
-        helpers::apply_letter_spacing(&mut shaped, letter_spacing);
-    }
-    Some(shaped)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn push_front_matter_group_paint(
-    editor: &EditorView,
-    plan: &helpers::FrontMatterGroupPlan,
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    wrapped: &WrappedLine,
-    display_start: usize,
-    content_x: f32,
-    top: f32,
-    line_height: f32,
-    font_size: f32,
-    content_width: f32,
-    font: &gpui::Font,
-    texts: &mut Vec<(Bounds<Pixels>, WrappedLine, Point<Pixels>, Pixels)>,
-    hits: &mut Vec<super::input::FrontMatterTextHit>,
-    deletes: &mut Vec<(Bounds<Pixels>, usize, usize)>,
-    scroll_areas: &mut Vec<(Bounds<Pixels>, usize, f32)>,
-    clipped_selections: &mut Vec<(Bounds<Pixels>, Vec<PaintQuad>)>,
-) {
-    use super::front_matter_groups::GroupKind;
-    let buffer = &editor.buffer;
-    let header = plan.group.header_line;
-
-    let value_x = content_x + f32::from(wrapped.unwrapped_layout.x_for_index(display_start));
-    let right = content_x + content_width;
-    let viewport = bounds.intersect(&window.content_mask().bounds);
-    let letter_spacing = editor.styles.editor.editor_letter_spacing_px;
-    let selections: Vec<_> = editor
-        .all_cursor_ranges()
-        .into_iter()
-        .map(|(head, anchor)| head.min(anchor)..head.max(anchor))
-        .collect();
-    let mut push_selections = |hit: &super::input::FrontMatterTextHit, display: &str, clip| {
-        let quads: Vec<_> =
-            helpers::front_matter_display_selection_ranges(display, &hit.source_map, &selections)
-                .into_iter()
-                .map(|span| {
-                    let left = hit.shaped.unwrapped_layout.x_for_index(span.start);
-                    let right = hit.shaped.unwrapped_layout.x_for_index(span.end);
-                    fill(
-                        Bounds::new(
-                            hit.origin + point(left, px(0.0)),
-                            size(right - left, px(line_height)),
-                        ),
-                        editor
-                            .styles
-                            .document_selection_color(editor.has_extra_cursors()),
-                    )
-                })
-                .collect();
-        if !quads.is_empty() {
-            clipped_selections.push((clip, quads));
-        }
-    };
-    match plan.group.kind {
-        GroupKind::Multiline => {
-            if !plan.collapse_header {
-                return;
-            }
-            let source = buffer.line_content(header);
-            let Some(key) = editor
-                .decorations
-                .get(header)
-                .and_then(|d| d.front_matter.as_ref())
-                .and_then(|info| info.key_range.as_ref())
-            else {
-                return;
-            };
-            let end = source[key.end..]
-                .find(':')
-                .map(|col| key.end + col + 1)
-                .unwrap_or(key.end);
-            let label = &source[..end];
-            let runs = super::front_matter_layout::label_runs(
-                label,
-                key.clone(),
-                font,
-                editor.styles.table.front_matter_key_text_color,
-            );
-            if let Some(mut shaped) = window
-                .text_system()
-                .shape_text(label.to_owned().into(), px(font_size), &runs, None, None)
-                .ok()
-                .and_then(|lines| lines.into_iter().next())
-            {
-                helpers::apply_letter_spacing(&mut shaped, letter_spacing);
-                let origin = point(px(content_x), px(top));
-                let clip = Bounds::new(
-                    origin,
-                    size(px((value_x - content_x).max(0.0)), px(line_height)),
-                )
-                .intersect(&viewport);
-                if let Some(hit_bounds) = front_matter_type_hit_bounds(
-                    Bounds::new(origin, size(shaped.width(), px(line_height))),
-                    clip,
-                ) {
-                    let hit = super::input::FrontMatterTextHit {
-                        bounds: hit_bounds,
-                        origin,
-                        shaped: shaped.clone(),
-                        line_height,
-                        source_map: helpers::front_matter_item_source_map(
-                            label,
-                            label,
-                            buffer.line_start(header),
-                        ),
-                    };
-                    push_selections(&hit, label, clip);
-                    hits.push(hit);
-                }
-                texts.push((clip, shaped, origin, px(line_height)));
-            }
-        }
-        GroupKind::List => {
-            let clip = Bounds::new(
-                point(px(value_x), px(top)),
-                size(px((right - value_x).max(0.0)), px(line_height)),
-            )
-            .intersect(&viewport);
-            if clip.size.width <= px(0.0) || clip.size.height <= px(0.0) {
-                return;
-            }
-            let gap = editor.scaled(editor.styles.self_drawn.front_matter_list_delete_gap_px);
-            let delete_width =
-                editor.scaled(editor.styles.self_drawn.front_matter_list_delete_width_px);
-            let item_gap = editor.scaled(editor.styles.self_drawn.front_matter_list_item_gap_px);
-            let source = buffer.text();
-            let mut shaped_items = Vec::new();
-            let mut extent = 0.0;
-            for (index, item) in plan.group.items.iter().enumerate() {
-                if let Some(shaped) = shape_front_matter_group_text(
-                    window,
-                    &item.display_text,
-                    font,
-                    editor.theme.text_primary,
-                    font_size,
-                    letter_spacing,
-                ) {
-                    let width = f32::from(shaped.width());
-                    shaped_items.push((index, item, shaped, extent, width));
-                    extent += width + gap + delete_width + item_gap;
-                }
-            }
-            let max_offset = (extent - item_gap - f32::from(clip.size.width)).max(0.0);
-            let offset = editor
-                .front_matter_list_scroll_offsets
-                .get(&header)
-                .copied()
-                .unwrap_or(0.0)
-                .clamp(0.0, max_offset);
-            scroll_areas.push((clip, header, max_offset));
-            let close = shape_front_matter_group_text(
-                window,
-                "×",
-                font,
-                editor.styles.self_drawn.colors.front_matter_delete,
-                font_size,
-                0.0,
-            );
-            for (index, item, shaped, left, width) in shaped_items {
-                let origin = point(px(value_x + left - offset), px(top));
-                let text_bounds = Bounds::new(
-                    origin,
-                    size(px(width.max(editor.scaled(4.0))), px(line_height)),
-                );
-                if let Some(hit_bounds) = front_matter_type_hit_bounds(text_bounds, clip) {
-                    let hit = super::input::FrontMatterTextHit {
-                        bounds: hit_bounds,
-                        origin,
-                        shaped: shaped.clone(),
-                        line_height,
-                        source_map: helpers::front_matter_item_source_map(
-                            source.get(item.source_range.clone()).unwrap_or(""),
-                            &item.display_text,
-                            item.source_range.start,
-                        ),
-                    };
-                    push_selections(&hit, &item.display_text, clip);
-                    hits.push(hit);
-                    texts.push((clip, shaped, origin, px(line_height)));
-                }
-                let close_origin = origin + point(px(width + gap), px(0.0));
-                let close_bounds =
-                    Bounds::new(close_origin, size(px(delete_width), px(line_height)));
-                if let Some(hit_bounds) = front_matter_type_hit_bounds(close_bounds, clip) {
-                    if let Some(close) = &close {
-                        texts.push((clip, close.clone(), close_origin, px(line_height)));
-                    }
-                    if !editor.active_tab_is_read_only() {
-                        deletes.push((hit_bounds, header, index));
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn push_front_matter_boolean_paint(
-    editor: &EditorView,
-    decoration: &LineDecoration,
-    line_content: &str,
-    active_ranges: &[Range<usize>],
-    display_text: &str,
-    buffer_to_display: &[usize],
-    wrapped: &WrappedLine,
-    font_size: f32,
-    line_height: f32,
-    content_x: f32,
-    text_line_top: f32,
-    indent_px: f32,
-    line_idx: usize,
-    window: &mut Window,
-    gutter_quads: &mut Vec<PaintQuad>,
-    gutter_svgs: &mut Vec<(Bounds<Pixels>, &'static str, Hsla)>,
-    checkbox_hit_areas: &mut Vec<(Bounds<Pixels>, usize)>,
-) {
-    let Some(info) = decoration.front_matter.as_ref() else {
-        return;
-    };
-    let crate::front_matter::FrontMatterValue::Boolean(checked) = info.value else {
-        return;
-    };
-    if helpers::front_matter_row_is_active(active_ranges, line_content.len()) {
-        return;
-    }
-    let (Some(&display_start), Some(&display_end)) = (
-        buffer_to_display.get(info.value_range.start),
-        buffer_to_display.get(info.value_range.end),
-    ) else {
-        return;
-    };
-    if display_start >= display_end || display_end > display_text.len() {
-        return;
-    }
-    let position = if let Some(boundary_row) =
-        helpers::wrap_boundary_byte_indices(wrapped, display_text)
-            .iter()
-            .position(|boundary| *boundary == display_start)
-    {
-        point(
-            px(indent_px),
-            wrapped.row_top(boundary_row + 1, px(line_height)),
-        )
-    } else if let Some(position) = wrapped.position_for_index(display_start, px(line_height)) {
-        point(
-            position.x + px(helpers::indent_for_y(indent_px, position.y, line_height)),
-            position.y,
-        )
-    } else {
-        return;
-    };
-    let checkbox_size = font_size * editor.styles.checkbox.checkbox_size_factor;
-    let row_height = f32::from(wrapped.row_height(
-        wrapped.row_for_y(position.y, px(line_height)),
-        px(line_height),
-    ));
-    let checkbox_bounds = Bounds::new(
-        point(
-            px(content_x) + position.x,
-            px(text_line_top + (row_height - checkbox_size) / 2.0) + position.y,
-        ),
-        size(px(checkbox_size), px(checkbox_size)),
-    );
-    let hit = (!editor.active_tab_is_read_only()).then(|| {
-        let padding = px(editor.scaled(editor.styles.checkbox.checkbox_hit_padding_px));
-        (
-            Bounds::new(
-                checkbox_bounds.origin - point(padding, padding),
-                checkbox_bounds.size + size(padding * 2.0, padding * 2.0),
-            ),
-            line_idx,
-        )
-    });
-    push_checkbox_visuals(
-        editor,
-        checked,
-        checkbox_bounds,
-        hit,
-        window,
-        gutter_quads,
-        gutter_svgs,
-    );
-    if let Some((hit_bounds, line_idx)) = hit {
-        checkbox_hit_areas.push((hit_bounds, line_idx));
-    }
-}
-
 fn push_unordered_list_marker_paint(
     editor: &EditorView,
     line_content: &str,
@@ -3172,7 +2704,7 @@ fn push_unordered_list_marker_paint(
         strikethrough: None,
     };
     marker_run.font.weight = editor.styles.editor.editor_list_marker_font_weight;
-    if let Ok(mut marker_wrapped_lines) = window.text_system().shape_text(
+    if let Ok(mut marker_wrapped_lines) = window.text_system().shape_wrapped(
         marker_text.into(),
         px(marker_font_size),
         &[marker_run],
@@ -3463,7 +2995,6 @@ fn build_precise_table_layout(
     body_space_width: f32,
     task_prefix_columns: usize,
     task_source_indent_step_chars: usize,
-    handle_size: f32,
     body_font: &Font,
     body_cjk_font: &Font,
     monospace_font: &Font,
@@ -3491,7 +3022,6 @@ fn build_precise_table_layout(
         cell_padding_y,
         base_char_width,
         line_height,
-        handle_size,
     );
     let cell_padding_x = layout.cell_padding_x;
     let prepare_cell = |content: &str,
@@ -3583,7 +3113,7 @@ fn build_precise_table_layout(
             );
             let (display, _, b2d, _, runs) =
                 prepare_cell(&content, &decoration, &[], layout.is_header[vi]);
-            if let Ok(mut lines) = window.text_system().shape_text(
+            if let Ok(mut lines) = window.text_system().shape_wrapped(
                 if display.is_empty() {
                     " ".into()
                 } else {
@@ -3713,13 +3243,6 @@ fn build_precise_table_layout(
     layout
 }
 
-impl IntoElement for EditorElement {
-    type Element = Self;
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 fn folded_heading_dot_bounds(
     origin: Point<Pixels>,
     row_height: f32,
@@ -3779,7 +3302,7 @@ fn compute_wrap_boundary_upstream_xs(
             segment_text.to_string().into()
         };
 
-        if let Ok(segment_lines) = window.text_system().shape_text(
+        if let Ok(segment_lines) = window.text_system().shape_wrapped(
             segment_shared,
             px(font_size),
             &segment_runs,
@@ -4201,13 +3724,6 @@ mod link_underline_tests {
         snapshot: Rc<RefCell<Snapshot>>,
     }
 
-    impl IntoElement for ProbeElement {
-        type Element = Self;
-        fn into_element(self) -> Self {
-            self
-        }
-    }
-
     impl Element for ProbeElement {
         type RequestLayoutState = ();
         type PrepaintState = EditorPrepaintState;
@@ -4262,7 +3778,7 @@ mod link_underline_tests {
                     .map(|text| {
                         (
                             text.text.to_string(),
-                            text.decoration_runs()
+                            text.decoration_runs
                                 .iter()
                                 .map(|run| (run.len, run.color))
                                 .collect(),
@@ -4311,7 +3827,8 @@ mod link_underline_tests {
         });
         window_cx.update(|window, cx| {
             window.activate_window();
-            window.focus(&editor.read(cx).focus_handle);
+            let focus_handle = editor.read(cx).focus_handle.clone();
+            window.focus(&focus_handle, cx);
         });
         window_cx.run_until_parked();
         window_cx.update(|window, cx| {
@@ -4336,7 +3853,7 @@ mod link_underline_tests {
         assert!(snapshot.borrow().underlines.is_empty());
         let expected = window_cx.update(|_, cx| {
             let theme = &editor.read(cx).theme;
-            gpui::interpolate_color(theme.link, theme.text_bright, 0.35)
+            crate::ui::motion::interpolate_color(theme.link, theme.text_bright, 0.35)
         });
         assert_eq!(text_color_at(&snapshot.borrow().text_runs, "one"), expected);
         window_cx.simulate_event(gpui::ModifiersChangedEvent {
@@ -4451,7 +3968,6 @@ mod link_underline_tests {
     fn modifier_underlines_only_links_on_hovered_line(cx: &mut gpui::TestAppContext) {
         for source in [
             "[a long link label that wraps onto several rows](https://example.com) and [another](https://example.org) reference[^note]\n\n[^note]: Definition\n",
-            "| Link | Reference |\n| --- | --- |\n| [one](https://example.com) | [^note] |\n\n[^note]: Definition\n",
         ] {
             for expanded in [false, true] {
                 let snapshot = Rc::new(RefCell::new(Snapshot::default()));
@@ -4476,7 +3992,8 @@ mod link_underline_tests {
                 });
                 window_cx.update(|window, cx| {
                     window.activate_window();
-                    window.focus(&editor.read(cx).focus_handle);
+                    let focus_handle = editor.read(cx).focus_handle.clone();
+                    window.focus(&focus_handle, cx);
                 });
                 window_cx.run_until_parked();
                 window_cx.simulate_event(gpui::ModifiersChangedEvent {
@@ -4492,22 +4009,11 @@ mod link_underline_tests {
                 assert!(snapshot.borrow().underlines.is_empty());
                 window_cx.update(|_, cx| {
                     editor.update(cx, |editor, cx| {
-                        editor.hovered_editor_position = Some(if source.starts_with('|') {
-                            let bounds = editor
-                                .table_click_areas
-                                .iter()
-                                .filter(|(_, _, _, col)| *col == 0)
-                                .max_by_key(|(_, _, row, _)| *row)
-                                .unwrap()
-                                .0;
-                            point(bounds.left() + px(10.0), bounds.top() + px(10.0))
-                        } else {
-                            point(
-                                px(editor.last_editor_left + editor.padding_left() + 10.0),
-                                editor.content_origin.y
-                                    + px(editor.line_y_offset(0) - editor.scroll_offset + 10.0),
-                            )
-                        });
+                        editor.hovered_editor_position = Some(point(
+                            px(editor.last_editor_left + editor.padding_left() + 10.0),
+                            editor.content_origin.y
+                                + px(editor.line_y_offset(0) - editor.scroll_offset + 10.0),
+                        ));
                         cx.notify();
                     });
                 });
@@ -4518,13 +4024,6 @@ mod link_underline_tests {
                     "{source}: {:?}",
                     painted.underlines
                 );
-                if source.starts_with('|') {
-                    let expected = window_cx.update(|_, cx| {
-                        let theme = &editor.read(cx).theme;
-                        gpui::interpolate_color(theme.link, theme.text_bright, 0.35)
-                    });
-                    assert_eq!(text_color_at(&painted.text_runs, "one"), expected);
-                }
                 assert_eq!(painted.overlays.len(), usize::from(!expanded), "{source}");
                 if !expanded {
                     let overlay = painted.overlays[0];
@@ -4562,7 +4061,7 @@ mod link_underline_tests {
                         let runs = inline_overlay_runs(text, &font, &font, color);
                         let shaped = window
                             .text_system()
-                            .shape_text(
+                            .shape_wrapped(
                                 text.to_owned().into(),
                                 px(16.0),
                                 &runs,
@@ -4602,7 +4101,7 @@ mod link_underline_tests {
                         let runs = inline_overlay_runs(display, &font, &font, color);
                         let shaped = window
                             .text_system()
-                            .shape_text(display.to_owned().into(), px(16.0), &runs, None, None)
+                            .shape_wrapped(display.to_owned().into(), px(16.0), &runs, None, None)
                             .unwrap();
                         let bounds = push_inline_text_overlay(
                             &mut overlays,
@@ -5027,6 +4526,57 @@ mod link_underline_tests {
             })
         });
         window_cx.run_until_parked();
+        // A caret inside a painted table has no visual bounds; reveal the
+        // table source first, then walk the viewport to the caret line using
+        // painted geometry (height estimates drift after fold toggles).
+        window_cx.update(|_, cx| {
+            editor.update(cx, |editor, cx| {
+                let start = editor.decorations[editor.cursor_line()]
+                    .table_info
+                    .as_ref()
+                    .unwrap()
+                    .table_start_line;
+                editor.show_table_source(start, cx);
+                editor.fold_scroll_guard = None;
+                let from = editor.buffer.line_start(start);
+                let cell = editor.buffer.text()[from..].find("value").unwrap() + from;
+                editor.cursor.move_to(cell + 2, &editor.buffer);
+            })
+        });
+        window_cx.run_until_parked();
+        for _ in 0..16 {
+            window_cx.run_until_parked();
+            let done = window_cx.update(|_, cx| {
+                editor.update(cx, |editor, cx| {
+                    let line = editor.cursor_line();
+                    let geom = &editor.visible_line_geometry;
+                    if let Some((_, top, _)) = geom.iter().find(|(l, _, _)| *l == line) {
+                        let delta = *top - 100.0;
+                        if delta.abs() > 1.0 {
+                            editor.scroll_offset = (editor.scroll_offset + delta).max(0.0);
+                            cx.notify();
+                        }
+                        return true;
+                    }
+                    if let Some((near_line, top, _)) = geom
+                        .iter()
+                        .min_by_key(|(l, _, _)| (*l as isize - line as isize).abs())
+                    {
+                        let target_top = if *near_line < line { 100.0 } else { 400.0 };
+                        let delta = *top - target_top;
+                        if delta.abs() > 1.0 {
+                            editor.scroll_offset = (editor.scroll_offset + delta).max(0.0);
+                            cx.notify();
+                        }
+                    }
+                    false
+                })
+            });
+            if done {
+                break;
+            }
+        }
+        window_cx.run_until_parked();
         for text in ["x", "中", " more", " ", "tail"] {
             let before = window_cx.update(|window, cx| {
                 editor.update(cx, |editor, cx| {
@@ -5044,14 +4594,22 @@ mod link_underline_tests {
                 )
             });
         }
+        window_cx.run_until_parked();
         let before = window_cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
                 let before = (editor.scroll_offset, editor.line_y_offset(heading));
-                let start = editor.decorations[editor.cursor_line()]
-                    .table_info
-                    .as_ref()
-                    .unwrap()
-                    .table_start_line;
+                // While table source is shown its lines are masked as code
+                // blocks; find the header by scanning the buffer text.
+                let mut start = editor.cursor_line();
+                while start > 0
+                    && editor
+                        .buffer
+                        .line_content(start - 1)
+                        .trim_start()
+                        .starts_with('|')
+                {
+                    start -= 1;
+                }
                 editor.show_table_source(start, cx);
                 before
             })
@@ -5510,19 +5068,9 @@ mod passive_preview_reflow_tests {
                     true,
                 ));
                 painted_match_top = viewport_top + table_top + 2_400.0 - scroll;
-                let geometry = TableCursorGeometry::from_paint(
-                    100,
-                    Bounds::new(
-                        point(px(20.0), px(painted_match_top)),
-                        size(px(2.0), px(row_height)),
-                    ),
-                    3,
-                    painted_match_top..painted_match_top + row_height,
-                    viewport_top,
-                    scroll,
-                );
+                let content_top = painted_match_top - viewport_top + scroll;
                 let painted_scroll = scroll;
-                let (top, bottom) = geometry.vertical_bounds();
+                let (top, bottom) = (content_top, content_top + row_height);
                 scroll = ((top + bottom - viewport_height) * 0.5).max(0.0);
                 if frame.should_retry(painted_scroll, scroll, false) {
                     return Err(());
@@ -5944,7 +5492,6 @@ impl EditorElement {
             if !editor.pending_scroll_to_cursor
                 || editor.pending_center_cursor_in_view
                 || editor.pending_preview_reveal.is_some()
-                || (editor.table_cursor_cell().is_some())
                 // A live typing guard means the end-of-prepaint restore will
                 // cancel this scroll when the cursor stays on its visual
                 // line; resolving it here first would snap the view to the
@@ -6021,12 +5568,9 @@ impl EditorElement {
         }
 
         let editor = self.editor.read(cx);
-        let front_matter_group_plans =
-            editor.front_matter_group_plan_for_width(f32::from(bounds.size.width));
         let collapsed_front_matter_range = editor.collapsed_front_matter_range();
         let front_matter_fold_control_line = super::fold::front_matter_fold_control_line(
             &editor.decorations,
-            &front_matter_group_plans,
             collapsed_front_matter_range.is_some(),
         );
         let front_matter_summary_row = editor.front_matter_summary_line();
@@ -6042,10 +5586,10 @@ impl EditorElement {
         let hovered_link_offset = hovered_editor_position
             .filter(|_| !editor.layout_dirty)
             .map(|position| editor.link_offset_at_position(position, window));
-        let link_hover_color = gpui::interpolate_color(theme.link, theme.text_bright, 0.35);
+        let link_hover_color =
+            crate::ui::motion::interpolate_color(theme.link, theme.text_bright, 0.35);
         let caret_cursor_offset = cursor.offset;
         let caret_affinity = editor.wrap_boundary_affinity;
-        let caret_table_boundary = editor.table_boundary_caret;
         let cursor_line = editor.cursor_line();
         let painted_horizontal_scroll = editor.horizontal_scroll_offset_for_line(cursor_line);
         let cursor_table_reveal_range = frame
@@ -6112,7 +5656,6 @@ impl EditorElement {
         let mut folded_heading_indicators: Vec<PaintQuad> = Vec::new();
         let mut cursor_paints: Vec<super::caret::CaretPaint> = Vec::new();
         let mut primary_ime_caret = None;
-        let mut table_cursor_paint_bounds = None;
         let mut marked_underlines = Vec::new();
         let mut link_underlines: Vec<PaintQuad> = Vec::new();
         let mut link_hitboxes: Vec<Hitbox> = Vec::new();
@@ -6210,7 +5753,7 @@ impl EditorElement {
                         }
 
                         if let Some(table_info) = decoration.table_info.as_ref()
-                            && (!table_info.is_front_matter || !front_matter_group_plans.is_empty())
+                            && !table_info.is_front_matter
                         {
                             if table_info.table_start_line < start {
                                 start = table_info.table_start_line;
@@ -6311,13 +5854,7 @@ impl EditorElement {
         let mut inline_svgs: Vec<(Bounds<Pixels>, &'static str, Hsla)> = Vec::new();
         let mut gutter_fold_icons: Vec<(Bounds<Pixels>, &'static str, Hsla)> = Vec::new();
         let mut format_icons: Vec<(Bounds<Pixels>, Hsla)> = Vec::new();
-        let mut front_matter_type_icons = Vec::new();
 
-        let mut front_matter_type_areas_local = Vec::new();
-        let mut front_matter_group_texts = Vec::new();
-        let mut front_matter_text_areas = Vec::new();
-        let mut front_matter_delete_areas = Vec::new();
-        let mut front_matter_list_scroll_areas = Vec::new();
         let mut checkbox_hit_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut image_hit_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut generated_preview_hit_areas: Vec<(Bounds<Pixels>, usize)> = Vec::new();
@@ -6341,17 +5878,13 @@ impl EditorElement {
         )> = Vec::new();
         let mut image_borders: Vec<PaintQuad> = Vec::new();
         let mut table_borders: Vec<PaintQuad> = Vec::new();
-        let mut table_border_paths: Vec<(Path<Pixels>, Hsla)> = Vec::new();
+        let table_border_paths: Vec<(Path, Hsla)> = Vec::new();
         let mut table_bgs: Vec<PaintQuad> = Vec::new();
         let table_icons: Vec<(Bounds<Pixels>, &'static str, Hsla)> = Vec::new();
         let mut inline_decoration_quads: Vec<PaintQuad> = Vec::new();
         let mut visible_line_geometry: Vec<(usize, f32, f32)> = Vec::new();
         let mut table_cell_texts: Vec<(WrappedLine, Point<Pixels>, Pixels)> = Vec::new();
-        let mut table_click_areas_local: Vec<(Bounds<Pixels>, usize, usize, usize)> = Vec::new();
-        let mut table_col_handle_areas_local: Vec<(Bounds<Pixels>, usize, usize)> = Vec::new();
-        let mut table_row_handle_areas_local: Vec<(Bounds<Pixels>, usize, usize)> = Vec::new();
-        let mut table_boundary_caret_areas_local: Vec<(Bounds<Pixels>, TableBoundaryCaret)> =
-            Vec::new();
+        let mut table_click_areas_local: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut table_layout_cache: HashMap<usize, helpers::TableLayout> = HashMap::new();
         let mut image_edit_icons: Vec<(Bounds<Pixels>, usize, f32)> = Vec::new();
         let mut image_edit_hit_areas_local: Vec<(Bounds<Pixels>, usize)> = Vec::new();
@@ -6385,6 +5918,8 @@ impl EditorElement {
         )> = Vec::new();
         let mut code_block_copy_buttons: Vec<CodeBlockCopyButtonPaint> = Vec::new();
         let mut line_diff_restore_labels = Vec::new();
+        #[cfg(all(test, feature = "gpui-test-support"))]
+        let mut line_diff_restore_label_colors = Vec::new();
         let mut image_zoom_button_targets: Vec<(Bounds<Pixels>, usize)> = Vec::new();
         let mut preview_zoom_buttons: Vec<CodeBlockCopyButtonPaint> = Vec::new();
         let mut preview_zoom_hitboxes = Vec::new();
@@ -6473,7 +6008,7 @@ impl EditorElement {
                 underline: None,
                 strikethrough: None,
             };
-            if let Ok(test_lines) = window.text_system().shape_text(
+            if let Ok(test_lines) = window.text_system().shape_wrapped(
                 "x".into(),
                 px(editor.base_font_size()),
                 &[test_run],
@@ -6524,7 +6059,7 @@ impl EditorElement {
                 underline: None,
                 strikethrough: None,
             };
-            if let Ok(test_lines) = window.text_system().shape_text(
+            if let Ok(test_lines) = window.text_system().shape_wrapped(
                 " ".into(),
                 px(editor.base_font_size()),
                 &[test_run],
@@ -6713,9 +6248,6 @@ impl EditorElement {
             if editor.front_matter_line_is_hidden(line_idx) {
                 continue;
             }
-            let group_plan = front_matter_group_plans
-                .iter()
-                .find(|plan| plan.group.source_lines.contains(&line_idx));
             let is_cursor_table_anchor = cursor_table_reveal_range
                 .as_ref()
                 .is_some_and(|table| table.start == line_idx);
@@ -6814,9 +6346,7 @@ impl EditorElement {
             let line_height = editor.line_height_for_block(block_type);
             let (block_padding_top, block_padding_bottom) = editor.block_padding_for_line(line_idx);
 
-            if hidden_lines.contains(&line_idx)
-                || group_plan.is_some_and(|plan| plan.hides_line(line_idx))
-            {
+            if hidden_lines.contains(&line_idx) {
                 let line_content = buffer.line_content(line_idx);
                 let blank_run = TextRun {
                     len: 1,
@@ -6828,7 +6358,7 @@ impl EditorElement {
                 };
                 let wrapped_line = window
                     .text_system()
-                    .shape_text(" ".into(), px(font_size), &[blank_run], None, None)
+                    .shape_wrapped(" ".into(), px(font_size), &[blank_run], None, None)
                     .ok()
                     .and_then(|ls| ls.into_iter().next());
                 display_info_updates.push((
@@ -7056,9 +6586,6 @@ impl EditorElement {
                 active_ranges.push(clamped..clamped);
             }
 
-            if group_plan.is_some_and(|plan| plan.active) {
-                active_ranges.push(0..line_content.len());
-            }
             editor.append_source_reveal_range(line_idx, &mut active_ranges);
             helpers::expand_source_syntax(
                 editor.source_mode,
@@ -7084,7 +6611,7 @@ impl EditorElement {
                 };
                 let wrapped_line = window
                     .text_system()
-                    .shape_text(" ".into(), px(font_size), &[blank_run], None, None)
+                    .shape_wrapped(" ".into(), px(font_size), &[blank_run], None, None)
                     .ok()
                     .and_then(|lines| lines.into_iter().next());
                 display_info_updates.push((
@@ -7456,8 +6983,7 @@ impl EditorElement {
                     window,
                 );
 
-                if editor.selected_handle.is_none()
-                    && is_cursor_line
+                if is_cursor_line
                     && !any_selection
                     && editor.extra_cursors.is_empty()
                     && !skip_block_line_highlight
@@ -7763,8 +7289,7 @@ impl EditorElement {
                     }
                 }
 
-                if editor.selected_handle.is_none()
-                    && window.is_window_active()
+                if window.is_window_active()
                     && editor.focus_handle.is_focused(window)
                     && editor.focused_sidebar_path.is_none()
                 {
@@ -7999,7 +7524,7 @@ impl EditorElement {
                 };
                 let wrapped_line = window
                     .text_system()
-                    .shape_text(" ".into(), px(font_size), &[blank_run], None, None)
+                    .shape_wrapped(" ".into(), px(font_size), &[blank_run], None, None)
                     .ok()
                     .and_then(|lines| lines.into_iter().next());
                 display_info_updates.push((
@@ -8045,24 +7570,10 @@ impl EditorElement {
                     render_decoration_override = Some(dynamic_decoration);
                 }
             }
-            if is_front_matter_line {
-                let dynamic_decoration =
-                    render_decoration_override.get_or_insert_with(|| decoration.clone());
-                super::front_matter::apply_date_time_format(
-                    dynamic_decoration,
-                    editor.app_settings.date_time_format(),
-                );
-                helpers::apply_front_matter_group_display(
-                    dynamic_decoration,
-                    line_idx,
-                    group_plan,
-                    line_content,
-                );
-            }
             let render_decoration = render_decoration_override.as_ref().unwrap_or(&decoration);
 
             let front_matter_summary = editor.front_matter_fold_summary(line_idx);
-            let (mut display_text, mut display_to_buffer, buffer_to_display, prefix_collapsed) =
+            let (mut display_text, display_to_buffer, buffer_to_display, prefix_collapsed) =
                 if let Some(summary) = front_matter_summary.as_deref() {
                     helpers::build_front_matter_fold_display(line_content, summary)
                 } else if collapsed_block_preview.is_some() {
@@ -8248,7 +7759,7 @@ impl EditorElement {
                 };
                 window
                     .text_system()
-                    .shape_text(prefix_shared, px(font_size), &prefix_runs, None, None)
+                    .shape_wrapped(prefix_shared, px(font_size), &prefix_runs, None, None)
                     .ok()
                     .and_then(|lines| lines.into_iter().next())
                     .map(|line| f32::from(line.width()))
@@ -8392,7 +7903,7 @@ impl EditorElement {
                 ))
             };
 
-            let Ok(mut wrapped_lines) = window.text_system().shape_text(
+            let Ok(mut wrapped_lines) = window.text_system().shape_wrapped(
                 display_shared,
                 px(font_size),
                 &runs,
@@ -8431,23 +7942,7 @@ impl EditorElement {
                     0,
                 );
             }
-            let metadata_indent = if is_front_matter_line {
-                editor.front_matter_columns.and_then(|columns| {
-                    wrapped_lines.first_mut().and_then(|wrapped| {
-                        super::front_matter_layout::align_and_wrap(
-                            wrapped,
-                            render_decoration,
-                            &buffer_to_display,
-                            helpers::front_matter_row_is_active(&active_ranges, line_content.len()),
-                            columns,
-                            wrap_width_param.map(|_| base_wrap_width),
-                            font_size * editor.styles.checkbox.checkbox_size_factor,
-                        )
-                    })
-                })
-            } else {
-                None
-            };
+            let metadata_indent: Option<f32> = None;
             let Some(wrapped) = wrapped_lines.first() else {
                 display_info_updates.push((line_idx, None));
                 y += estimated_total_line_height;
@@ -8471,28 +7966,13 @@ impl EditorElement {
                         .horizontal_offset
                 })
                 .unwrap_or(0.0);
-            if metadata_indent.is_some() {
-                super::front_matter_layout::align_stacked_padding_hits(
-                    wrapped,
-                    render_decoration,
-                    &buffer_to_display,
-                    &mut display_to_buffer,
-                );
-            }
             let indent_px = if let Some(indent) = metadata_indent {
                 indent
             } else if prefix_bytes > 0 && prefix_bytes <= display_text.len() {
-                if is_front_matter_line {
-                    super::front_matter::wrap_indent(
-                        f32::from(wrapped.unwrapped_layout.x_for_index(prefix_bytes)),
-                        wrap_width_param.map(|_| base_wrap_width),
-                    )
-                } else {
-                    wrapped
-                        .position_for_index(prefix_bytes, px(line_height))
-                        .map(|position| f32::from(position.x))
-                        .unwrap_or(0.0)
-                }
+                wrapped
+                    .position_for_index(prefix_bytes, px(line_height))
+                    .map(|position| f32::from(position.x))
+                    .unwrap_or(0.0)
             } else {
                 0.0
             };
@@ -8608,9 +8088,6 @@ impl EditorElement {
                                         checkbox_text_gap_px,
                                     ),
                                     task_source_indent_step_chars,
-                                    editor.scaled(
-                                        editor.styles.self_drawn.table_border_track_width_px,
-                                    ),
                                     &body_font,
                                     &body_cjk_font,
                                     &monospace_font,
@@ -8864,9 +8341,7 @@ impl EditorElement {
                     );
                 }
             }
-            let property_line = group_plan
-                .filter(|plan| plan.label_line() == line_idx)
-                .map_or(line_idx, |plan| plan.group.header_line);
+            let property_line = line_idx;
             if editor.active_tab_is_markdown() && !editor.active_tab_is_read_only() {
                 let viewport = bounds.intersect(&window.content_mask().bounds);
                 let icon_size = editor.scaled(editor.styles.self_drawn.format_trigger_size_px);
@@ -8983,19 +8458,15 @@ impl EditorElement {
                     gutter.gutter_line_number_active_text_color,
                 );
             }
-            let wrap_boundary_upstream_xs = if metadata_indent.is_some() {
-                super::front_matter_layout::wrap_boundary_upstream_xs(wrapped)
-            } else {
-                compute_wrap_boundary_upstream_xs(
-                    window,
-                    wrapped,
-                    &display_text,
-                    &runs,
-                    font_size,
-                    line_height,
-                    letter_spacing,
-                )
-            };
+            let wrap_boundary_upstream_xs = compute_wrap_boundary_upstream_xs(
+                window,
+                wrapped,
+                &display_text,
+                &runs,
+                font_size,
+                line_height,
+                letter_spacing,
+            );
 
             display_info_updates.push((
                 line_idx,
@@ -9044,78 +8515,6 @@ impl EditorElement {
                 continue;
             }
 
-            let front_matter_icon_type = if front_matter_summary.is_some() {
-                Some(super::front_matter::FrontMatterType::List)
-            } else if is_front_matter_line {
-                super::front_matter::property_type(buffer, &decorations, property_line)
-            } else {
-                None
-            };
-            if let Some(ty) = front_matter_icon_type {
-                let slot_size = editor.scaled(editor.styles.self_drawn.format_trigger_size_px);
-                let slot_bounds = Bounds::new(
-                    point(
-                        px(editor_left + editor.padding_left()),
-                        px(text_line_top + (line_height - slot_size) * 0.5),
-                    ),
-                    size(px(slot_size), px(slot_size)),
-                );
-                let viewport = bounds.intersect(&window.content_mask().bounds);
-                let hit_bounds = front_matter_type_hit_bounds(slot_bounds, viewport);
-                if hit_bounds.is_some() {
-                    let styles = &editor.styles.format_toolbar;
-                    // The collapsed summary is not a property, so its icon never takes hover accent.
-                    let color = if front_matter_summary.is_none()
-                        && hit_bounds
-                            .is_some_and(|bounds| bounds.contains(&window.mouse_position()))
-                    {
-                        editor.styles.self_drawn.colors.front_matter_type_hover
-                    } else {
-                        let mut color = editor.styles.self_drawn.colors.front_matter_type;
-                        color.a *= editor.styles.self_drawn.front_matter_type_opacity;
-                        color
-                    };
-                    let icon_size = editor
-                        .scaled(styles.format_toolbar_icon_size_px)
-                        .min(slot_size);
-                    let path = front_matter_type_icon(ty);
-                    let mut glyph_bounds =
-                        front_matter_type_glyph_bounds(slot_bounds, px(icon_size));
-                    // The slot has no padding: the remaining inset is inside the SVG view box.
-                    glyph_bounds.origin.x -= px(icon_size * front_matter_type_icon_inset(path, cx));
-                    front_matter_type_icons.push((glyph_bounds, path, color));
-                    if front_matter_summary.is_none()
-                        && let Some(hit_bounds) = hit_bounds
-                    {
-                        front_matter_type_areas_local.push((hit_bounds, property_line));
-                    }
-                }
-            }
-
-            if let Some(plan) = group_plan.filter(|plan| {
-                !plan.active && !plan.source_visible && plan.label_line() == line_idx
-            }) {
-                push_front_matter_group_paint(
-                    editor,
-                    plan,
-                    window,
-                    bounds,
-                    wrapped,
-                    prefix_bytes,
-                    content_x,
-                    text_line_top,
-                    line_height,
-                    font_size,
-                    front_matter_wrap_width,
-                    &monospace_font,
-                    &mut front_matter_group_texts,
-                    &mut front_matter_text_areas,
-                    &mut front_matter_delete_areas,
-                    &mut front_matter_list_scroll_areas,
-                    &mut clipped_table_selections,
-                );
-            }
-
             let reference_baseline = helpers::stable_text_baseline(
                 &helpers::line_baseline_font(
                     render_decoration,
@@ -9148,7 +8547,7 @@ impl EditorElement {
                     } else {
                         seg_text.to_string().into()
                     };
-                    if let Ok(seg_wrapped_lines) = window.text_system().shape_text(
+                    if let Ok(seg_wrapped_lines) = window.text_system().shape_wrapped(
                         seg_shared,
                         px(font_size),
                         &seg_runs,
@@ -9156,13 +8555,7 @@ impl EditorElement {
                         None,
                     ) {
                         if let Some(mut seg_wrapped) = seg_wrapped_lines.into_iter().next() {
-                            if metadata_indent.is_some() {
-                                super::front_matter_layout::copy_segment_geometry(
-                                    &mut seg_wrapped,
-                                    wrapped,
-                                    segment_range.clone(),
-                                );
-                            } else if letter_spacing != 0.0 {
+                            if letter_spacing != 0.0 {
                                 helpers::apply_letter_spacing(&mut seg_wrapped, letter_spacing);
                             }
                             helpers::keep_inline_math_placeholders_unwrapped(
@@ -9432,9 +8825,6 @@ impl EditorElement {
                                         checkbox_text_gap_px,
                                     ),
                                     task_source_indent_step_chars,
-                                    editor.scaled(
-                                        editor.styles.self_drawn.table_border_track_width_px,
-                                    ),
                                     &body_font,
                                     &body_cjk_font,
                                     &monospace_font,
@@ -9459,89 +8849,6 @@ impl EditorElement {
                         // Table block starts at text_line_top (header text is hidden)
                         let table_top = text_line_top;
                         let outer_radius = px(table_styles.table_outer_radius_px);
-                        let table_bottom = table_top + layout.total_height;
-                        let table_right = table_left + layout.total_width;
-
-                        if layout.visual_row_count > 0 {
-                            let first_row_height =
-                                layout.row_heights.first().copied().unwrap_or(line_height);
-                            let last_row_height =
-                                layout.row_heights.last().copied().unwrap_or(line_height);
-                            let cursor_height = line_height
-                                * editor.styles.cursor.cursor_height_factor.clamp(0.1, 1.0);
-                            let cursor_width = editor.styles.cursor.cursor_width_px;
-                            let boundary_gap = editor.scaled(4.0);
-                            let left_blank_right = table_left;
-                            let viewport_left = origin_x;
-                            let viewport_right = origin_x + viewport_width;
-                            let right_blank_right = viewport_right;
-                            if left_blank_right > viewport_left {
-                                table_boundary_caret_areas_local.push((
-                                    Bounds::new(
-                                        point(px(viewport_left), px(table_top)),
-                                        size(
-                                            px(left_blank_right - viewport_left),
-                                            px(layout.total_height),
-                                        ),
-                                    ),
-                                    TableBoundaryCaret {
-                                        table_start_line: ti.table_start_line,
-                                        side: TableBoundarySide::Above,
-                                    },
-                                ));
-                            }
-                            if right_blank_right > table_right {
-                                table_boundary_caret_areas_local.push((
-                                    Bounds::new(
-                                        point(px(table_right), px(table_top)),
-                                        size(
-                                            px(right_blank_right - table_right),
-                                            px(layout.total_height),
-                                        ),
-                                    ),
-                                    TableBoundaryCaret {
-                                        table_start_line: ti.table_start_line,
-                                        side: TableBoundarySide::Below,
-                                    },
-                                ));
-                            }
-
-                            if editor.table_boundary_caret.is_some_and(|boundary| {
-                                boundary.table_start_line == ti.table_start_line
-                            }) && window.is_window_active()
-                                && editor.focus_handle.is_focused(window)
-                                && editor.focused_sidebar_path.is_none()
-                            {
-                                let boundary = editor.table_boundary_caret.unwrap();
-                                let (cursor_x, row_top, row_height) = match boundary.side {
-                                    TableBoundarySide::Above => (
-                                        (table_left - boundary_gap - cursor_width)
-                                            .max(viewport_left + 1.0),
-                                        table_top,
-                                        first_row_height,
-                                    ),
-                                    TableBoundarySide::Below => (
-                                        (table_right + boundary_gap)
-                                            .min(viewport_right - cursor_width - 1.0),
-                                        table_bottom - last_row_height,
-                                        last_row_height,
-                                    ),
-                                };
-                                let bounds = Bounds::new(
-                                    point(
-                                        px(cursor_x),
-                                        px(row_top + (row_height - cursor_height) / 2.0),
-                                    ),
-                                    size(px(cursor_width), px(cursor_height)),
-                                );
-                                primary_ime_caret = Some(bounds);
-                                cursor_paints.push(super::caret::CaretPaint {
-                                    bounds,
-                                    color: theme.cursor,
-                                    force_visible: false,
-                                });
-                            }
-                        }
 
                         // Selection highlight: blue border when selection covers table
                         let table_block_start_offset = buffer.line_start(ti.table_start_line);
@@ -9552,17 +8859,7 @@ impl EditorElement {
                                 && sr.start < table_block_end_offset
                                 && sr.end > table_block_start_offset
                         });
-                        let show_table_border = super::table_handles::handles_visible(
-                            editor.active_tab_is_read_only(),
-                            editor.hovering_table_start == Some(ti.table_start_line),
-                            editor
-                                .table_handles
-                                .selection
-                                .as_ref()
-                                .is_some_and(|selection| {
-                                    selection.table_start_line == ti.table_start_line
-                                }),
-                        );
+                        let show_table_border = false;
                         let table_corners = if show_table_border {
                             Corners {
                                 top_left: px(0.0),
@@ -9654,11 +8951,6 @@ impl EditorElement {
                                 ));
                             }
 
-                            let border_selection =
-                                editor.table_handles.selection.as_ref().filter(|selection| {
-                                    selection.table_start_line == ti.table_start_line
-                                });
-
                             // Get the source line info for this visual row
                             let source_line = layout
                                 .visual_row_to_line
@@ -9674,37 +8966,6 @@ impl EditorElement {
                                     let decoration_start = inline_decoration_quads.len();
                                     let selection_start = selection_quads.len();
                                     let search_highlight_start = search_match_quads.len();
-                                    if border_selection.as_ref().is_some_and(|selection| {
-                                        (selection.is_column && selection.contains(cell_layout.col))
-                                            || (!selection.is_column && selection.contains(vi))
-                                    }) {
-                                        let selection_bg =
-                                            crate::theme::with_alpha(theme.cursor, 0.18);
-                                        table_bgs.push(fill(
-                                            Bounds::new(
-                                                point(px(table_left + cell_layout.x), px(row_y)),
-                                                size(px(cell_layout.width), px(row_h)),
-                                            ),
-                                            selection_bg,
-                                        ));
-                                    }
-                                    if editor.table_cell_selection.as_ref().is_some_and(
-                                        |selection| {
-                                            selection.contains(
-                                                ti.table_start_line,
-                                                vi,
-                                                cell_layout.col,
-                                            )
-                                        },
-                                    ) {
-                                        table_bgs.push(fill(
-                                            Bounds::new(
-                                                point(px(table_left + cell_layout.x), px(row_y)),
-                                                size(px(cell_layout.width), px(row_h)),
-                                            ),
-                                            crate::theme::with_alpha(theme.cursor, 0.12),
-                                        ));
-                                    }
                                     let (cell_content, _) = row_ti
                                         .map(|info| {
                                             super::table_cell_render::content_with_range(
@@ -9913,7 +9174,6 @@ impl EditorElement {
                                     ) {
                                         let cell_runs = prepared.display.4;
                                         let mut hard_line_y = cell_text_y;
-                                        let mut visual_row_start = 0;
                                         for (((shaped, hard_line_range), fragment_info), hanging) in
                                             prepared
                                                 .lines
@@ -9922,8 +9182,6 @@ impl EditorElement {
                                                 .zip(&cell_decoration.table_cell_fragments)
                                                 .zip(prepared.wraps)
                                         {
-                                            let visual_row_count =
-                                                shaped.wrap_boundaries().len() + 1;
                                             let indent_px = hanging.indent;
                                             let hard_display_text = cell_layout
                                                 .display_text
@@ -10021,7 +9279,7 @@ impl EditorElement {
                                                             strikethrough: None,
                                                         };
                                                         if let Ok(mut markers) =
-                                                            window.text_system().shape_text(
+                                                            window.text_system().shape_wrapped(
                                                                 marker_text.to_owned().into(),
                                                                 px(font_size),
                                                                 &[run],
@@ -10623,13 +9881,6 @@ impl EditorElement {
                                                 }
 
                                                 // Measure even while search owns keyboard focus.
-                                                if editor.selected_handle.is_none()
-                                                    && !editor.table_boundary_caret.is_some_and(
-                                                        |boundary| {
-                                                            boundary.table_start_line
-                                                                == ti.table_start_line
-                                                        },
-                                                    )
                                                 {
                                                     {
                                                         for &cur_off in &all_cursor_offsets {
@@ -10715,20 +9966,6 @@ impl EditorElement {
                                                                         ),
                                                                         size(cursor_width, px(cursor_height)),
                                                                     );
-                                                                    if cur_off
-                                                                        == editor.cursor.offset
-                                                                    {
-                                                                        let row_top = hard_line_y
-                                                                            + f32::from(pos.y);
-                                                                        table_cursor_paint_bounds = Some(TableCursorGeometry::from_paint(
-                                                                            cur_off,
-                                                                            cursor_bounds,
-                                                                            visual_row_start + shaped.row_for_y(pos.y, px(line_height)),
-                                                                            row_top..row_top + row_height,
-                                                                            origin_y,
-                                                                            scroll_offset,
-                                                                        ));
-                                                                    }
                                                                     if window.is_window_active()
                                                                         && editor
                                                                             .focus_handle
@@ -10892,7 +10129,6 @@ impl EditorElement {
                                                     px(line_height),
                                                 ));
                                             }
-                                            visual_row_start += visual_row_count;
                                             hard_line_y += hard_height;
                                         }
                                     }
@@ -10925,302 +10161,9 @@ impl EditorElement {
                                         point(px(table_left + cell_layout.x), px(row_y)),
                                         size(px(cell_layout.width), px(row_h)),
                                     );
-                                    table_click_areas_local.push((
-                                        click_bounds,
-                                        ti.table_start_line,
-                                        vi,
-                                        cell_layout.col,
-                                    ));
+                                    table_click_areas_local
+                                        .push((click_bounds, ti.table_start_line));
                                 }
-                            }
-
-                            let handle_w = layout.handle_size;
-                            let handle_bounds = TableHandleControl::segment(
-                                table_left, row_y, row_h, handle_w, false,
-                            );
-                            if !editor.active_tab_is_read_only() {
-                                table_row_handle_areas_local.push((
-                                    handle_bounds,
-                                    ti.table_start_line,
-                                    vi,
-                                ));
-                            }
-                        }
-
-                        {
-                            let handle_h = layout.handle_size;
-                            let mut hx = 0.0_f32;
-                            for ci in 0..layout.col_count {
-                                let cell_w = layout
-                                    .cells
-                                    .first()
-                                    .and_then(|row| row.get(ci))
-                                    .map(|c| c.width)
-                                    .unwrap_or(0.0);
-                                let handle_bounds = TableHandleControl::segment(
-                                    table_left + hx,
-                                    table_top,
-                                    cell_w,
-                                    handle_h,
-                                    true,
-                                );
-                                if !editor.active_tab_is_read_only() {
-                                    table_col_handle_areas_local.push((
-                                        handle_bounds,
-                                        ti.table_start_line,
-                                        ci,
-                                    ));
-                                }
-                                hx += cell_w;
-                            }
-                        }
-
-                        let hovering_table_border_segment = editor.hovering_handle;
-                        let border_selection =
-                            editor.table_handles.selection.as_ref().filter(|selection| {
-                                selection.table_start_line == ti.table_start_line
-                            });
-                        let border_width_px =
-                            editor.scaled(editor.styles.self_drawn.table_border_track_width_px);
-                        let outer_radius_px = table_styles.table_outer_radius_px;
-                        let track_opacity = if editor.active_tab_is_read_only() {
-                            0.0
-                        } else if border_selection.is_some() {
-                            1.0
-                        } else {
-                            window.hover_transition_progress(
-                                ("table-track", ti.table_start_line),
-                                show_table_border,
-                            )
-                        };
-                        if track_opacity > 0.0 {
-                            let mut neutral = editor.styles.self_drawn.colors.table_handle_neutral;
-                            neutral.a *= track_opacity;
-                            let active_color = editor.styles.self_drawn.colors.table_handle_active;
-                            if let Some(path) = TableHandleControl::track_path(
-                                table_left,
-                                table_top,
-                                table_left + table_width,
-                                table_top + layout.total_height,
-                                border_width_px,
-                                outer_radius_px,
-                            ) {
-                                table_border_paths.push((path, neutral));
-                            }
-                            let mut hx = 0.0_f32;
-                            for ci in 0..layout.col_count {
-                                let cell_w = layout
-                                    .cells
-                                    .first()
-                                    .and_then(|row| row.get(ci))
-                                    .map(|cell| cell.width)
-                                    .unwrap_or(0.0);
-                                let selected = border_selection.as_ref().is_some_and(|selection| {
-                                    selection.is_column && selection.contains(ci)
-                                });
-                                let segment = TableHandleControl::segment(
-                                    table_left + hx,
-                                    table_top,
-                                    cell_w,
-                                    border_width_px,
-                                    true,
-                                );
-                                let hover = crate::ui::motion::hover_progress(
-                                    "table-column",
-                                    segment,
-                                    hovering_table_border_segment
-                                        == Some((ti.table_start_line, true, ci)),
-                                    window,
-                                );
-                                let opacity = if selected { 1.0 } else { hover };
-                                if opacity > 0.0 {
-                                    let mut color = active_color;
-                                    color.a *= track_opacity * opacity;
-                                    table_borders.push(quad(
-                                        segment,
-                                        Corners::all(px(0.0)),
-                                        color,
-                                        px(0.0),
-                                        gpui::transparent_black(),
-                                        BorderStyle::default(),
-                                    ));
-                                }
-                                hx += cell_w;
-                            }
-                            let mut row_y = table_top;
-                            for vi in 0..layout.visual_row_count {
-                                let row_h =
-                                    layout.row_heights.get(vi).copied().unwrap_or(line_height);
-                                let selected = border_selection.as_ref().is_some_and(|selection| {
-                                    !selection.is_column && selection.contains(vi)
-                                });
-                                let segment = TableHandleControl::segment(
-                                    table_left,
-                                    row_y,
-                                    row_h,
-                                    border_width_px,
-                                    false,
-                                );
-                                let hover = crate::ui::motion::hover_progress(
-                                    "table-row",
-                                    segment,
-                                    hovering_table_border_segment
-                                        == Some((ti.table_start_line, false, vi)),
-                                    window,
-                                );
-                                let opacity = if selected { 1.0 } else { hover };
-                                if opacity > 0.0 {
-                                    let mut color = active_color;
-                                    color.a *= track_opacity * opacity;
-                                    table_borders.push(quad(
-                                        segment,
-                                        Corners::all(px(0.0)),
-                                        color,
-                                        px(0.0),
-                                        gpui::transparent_black(),
-                                        BorderStyle::default(),
-                                    ));
-                                }
-                                row_y += row_h;
-                            }
-                        }
-                        if let Some(selection) = editor.table_cell_selection.as_ref()
-                            && selection.table_start_line == ti.table_start_line
-                            && let (Some(first), Some(last)) = (
-                                layout
-                                    .cells
-                                    .first()
-                                    .and_then(|cells| cells.get(*selection.columns.start())),
-                                layout
-                                    .cells
-                                    .first()
-                                    .and_then(|cells| cells.get(*selection.columns.end())),
-                            )
-                            && *selection.rows.end() < layout.visual_row_count
-                        {
-                            let top = table_top
-                                + layout
-                                    .row_heights
-                                    .iter()
-                                    .take(*selection.rows.start())
-                                    .sum::<f32>();
-                            let bottom = table_top
-                                + layout
-                                    .row_heights
-                                    .iter()
-                                    .take(*selection.rows.end() + 1)
-                                    .sum::<f32>();
-                            table_borders.push(quad(
-                                Bounds::new(
-                                    point(px(table_left + first.x), px(top)),
-                                    size(px(last.x + last.width - first.x), px(bottom - top)),
-                                ),
-                                Corners::all(px(0.0)),
-                                gpui::transparent_black(),
-                                px(editor.scaled(
-                                    editor.styles.self_drawn.table_cell_selection_width_px,
-                                )),
-                                editor.styles.self_drawn.colors.table_handle_indicator,
-                                BorderStyle::default(),
-                            ));
-                        }
-                        if let Some(drag) = &editor.table_drag {
-                            let indicator_color =
-                                editor.styles.self_drawn.colors.table_handle_indicator;
-                            let indicator_width =
-                                editor.styles.self_drawn.table_drag_indicator_width_px;
-                            match drag {
-                                TableDragState::DraggingColumn {
-                                    source_indices,
-                                    table_start_line,
-                                    current_x,
-                                    ..
-                                } if *table_start_line == ti.table_start_line => {
-                                    let mut boundaries = Vec::with_capacity(layout.col_count + 1);
-                                    boundaries.push(table_left);
-                                    if let Some(first_row) = layout.cells.first() {
-                                        for cell in first_row {
-                                            boundaries.push(table_left + cell.x + cell.width);
-                                        }
-                                    }
-                                    if let Some(&indicator_x) = boundaries.iter().min_by(|a, b| {
-                                        (*a - *current_x)
-                                            .abs()
-                                            .partial_cmp(&(*b - *current_x).abs())
-                                            .unwrap_or(std::cmp::Ordering::Equal)
-                                    }) {
-                                        let insert_at = boundaries
-                                            .iter()
-                                            .position(|boundary| {
-                                                (*boundary - indicator_x).abs() < 0.5
-                                            })
-                                            .unwrap_or(0);
-                                        let source_start =
-                                            source_indices.iter().min().copied().unwrap_or(0);
-                                        let source_end =
-                                            source_indices.iter().max().copied().unwrap_or(0);
-                                        if insert_at < source_start || insert_at > source_end + 1 {
-                                            table_borders.push(fill(
-                                                Bounds::new(
-                                                    point(
-                                                        px(indicator_x - indicator_width / 2.0),
-                                                        px(table_top),
-                                                    ),
-                                                    size(
-                                                        px(indicator_width),
-                                                        px(layout.total_height),
-                                                    ),
-                                                ),
-                                                indicator_color,
-                                            ));
-                                        }
-                                    }
-                                }
-                                TableDragState::DraggingRow {
-                                    source_indices,
-                                    table_start_line,
-                                    current_y,
-                                    ..
-                                } if *table_start_line == ti.table_start_line => {
-                                    let mut boundaries =
-                                        Vec::with_capacity(layout.visual_row_count + 1);
-                                    boundaries.push(table_top);
-                                    let mut y_cursor = table_top;
-                                    for row_height in &layout.row_heights {
-                                        y_cursor += *row_height;
-                                        boundaries.push(y_cursor);
-                                    }
-                                    if let Some(&indicator_y) = boundaries.iter().min_by(|a, b| {
-                                        (*a - *current_y)
-                                            .abs()
-                                            .partial_cmp(&(*b - *current_y).abs())
-                                            .unwrap_or(std::cmp::Ordering::Equal)
-                                    }) {
-                                        let insert_at = boundaries
-                                            .iter()
-                                            .position(|boundary| {
-                                                (*boundary - indicator_y).abs() < 0.5
-                                            })
-                                            .unwrap_or(0);
-                                        let source_start =
-                                            source_indices.iter().min().copied().unwrap_or(0);
-                                        let source_end =
-                                            source_indices.iter().max().copied().unwrap_or(0);
-                                        if insert_at < source_start || insert_at > source_end + 1 {
-                                            table_borders.push(fill(
-                                                Bounds::new(
-                                                    point(
-                                                        px(table_left),
-                                                        px(indicator_y - indicator_width / 2.0),
-                                                    ),
-                                                    size(px(table_width), px(indicator_width)),
-                                                ),
-                                                indicator_color,
-                                            ));
-                                        }
-                                    }
-                                }
-                                _ => {}
                             }
                         }
                     }
@@ -11530,26 +10473,6 @@ impl EditorElement {
                 &mut checkbox_hit_areas,
             );
 
-            push_front_matter_boolean_paint(
-                editor,
-                render_decoration,
-                line_content,
-                &active_ranges,
-                &display_text,
-                &buffer_to_display,
-                wrapped,
-                font_size,
-                line_height,
-                content_x,
-                text_line_top,
-                indent_px,
-                line_idx,
-                window,
-                &mut gutter_quads,
-                &mut gutter_svgs,
-                &mut checkbox_hit_areas,
-            );
-
             // Gutter fold icon
             if !hidden_lines.contains(&line_idx) {
                 let fi_size = editor.scaled(editor.styles.self_drawn.gutter_fold_icon_size_px);
@@ -11806,9 +10729,16 @@ impl EditorElement {
                     text_line_top + f32::from(syntax_end.y),
                     row_height,
                 );
-                let hover = window.hover_transition_progress(
+                let hover = crate::ui::motion::hover_progress_id(
                     ("image-edit", line_idx),
                     editor.hovering_image_edit_line == Some(line_idx),
+                    editor
+                        .styles
+                        .ui
+                        .spec
+                        .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+                    editor.styles.ui.spec.easing,
+                    window,
                 );
                 let alpha = control.opacity
                     + (editor.styles.self_drawn.image_edit_icon_hover_opacity - control.opacity)
@@ -11959,8 +10889,7 @@ impl EditorElement {
                     inline_decoration_quads.split_off(inline_decoration_start),
                 ));
             }
-            if editor.selected_handle.is_none()
-                && is_cursor_line
+            if is_cursor_line
                 && !any_selection
                 && editor.extra_cursors.is_empty()
                 && !skip_block_line_highlight
@@ -12227,11 +11156,11 @@ impl EditorElement {
 
             // Cursor bars — paint for all cursors (primary + extra)
             // Skip for table lines — table cursor is rendered within the table block
-            if editor.selected_handle.is_none()
-                && (*block_type != BlockType::Table || is_front_matter_line)
-                && window.is_window_active()
-                && editor.focus_handle.is_focused(window)
-                && editor.focused_sidebar_path.is_none()
+            if *block_type != BlockType::Table
+                || is_front_matter_line
+                    && window.is_window_active()
+                    && editor.focus_handle.is_focused(window)
+                    && editor.focused_sidebar_path.is_none()
             {
                 for &cur_offset in &all_cursor_offsets {
                     if cur_offset < line_start_offset || cur_offset > line_end_offset {
@@ -13175,10 +12104,16 @@ impl EditorElement {
                         "preview-action",
                         button_bounds,
                         hovered,
+                        editor
+                            .styles
+                            .ui
+                            .spec
+                            .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+                        editor.styles.ui.spec.easing,
                         window,
                     );
                     if !copy_copied {
-                        button_bg = gpui::interpolate_color(
+                        button_bg = crate::ui::motion::interpolate_color(
                             button_bg,
                             editor
                                 .styles
@@ -13293,10 +12228,19 @@ impl EditorElement {
                     },
                 )
             };
-            let hover =
-                window.hover_transition_progress(("code-copy", *start_line), is_button_hovered);
+            let hover = crate::ui::motion::hover_progress_id(
+                ("code-copy", *start_line),
+                is_button_hovered,
+                editor
+                    .styles
+                    .ui
+                    .spec
+                    .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+                editor.styles.ui.spec.easing,
+                window,
+            );
             if !is_copied {
-                button_bg = gpui::interpolate_color(
+                button_bg = crate::ui::motion::interpolate_color(
                     button_bg,
                     editor
                         .styles
@@ -13357,9 +12301,18 @@ impl EditorElement {
             {
                 let is_zoom_hovered =
                     editor.hovering_generated_preview_zoom_line == Some(*start_line);
-                let hover = window
-                    .hover_transition_progress(("preview-zoom", *start_line), is_zoom_hovered);
-                let zoom_bg = gpui::interpolate_color(
+                let hover = crate::ui::motion::hover_progress_id(
+                    ("preview-zoom", *start_line),
+                    is_zoom_hovered,
+                    editor
+                        .styles
+                        .ui
+                        .spec
+                        .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+                    editor.styles.ui.spec.easing,
+                    window,
+                );
+                let zoom_bg = crate::ui::motion::interpolate_color(
                     editor.styles.self_drawn.colors.code_block_copy_button_bg,
                     editor
                         .styles
@@ -13515,9 +12468,15 @@ impl EditorElement {
                             "code-display",
                             action_bounds,
                             hovered,
+                            editor
+                                .styles
+                                .ui
+                                .spec
+                                .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+                            editor.styles.ui.spec.easing,
                             window,
                         );
-                        let background = gpui::interpolate_color(
+                        let background = crate::ui::motion::interpolate_color(
                             background,
                             editor
                                 .styles
@@ -13699,15 +12658,19 @@ impl EditorElement {
                 },
                 window,
             );
-            run.color = gpui::interpolate_color(
+            run.color = crate::ui::motion::interpolate_color(
                 editor.styles.line_diff.restore_text_color,
                 editor.styles.line_diff.restore_hover_text_color,
                 hover,
             );
+            #[cfg(all(test, feature = "gpui-test-support"))]
+            let label_color = run.color;
             let label = window
                 .text_system()
                 .shape_line(text, px(button_font_size), &[run], None);
             line_diff_restore_labels.push((label, origin, line_height));
+            #[cfg(all(test, feature = "gpui-test-support"))]
+            line_diff_restore_label_colors.push(label_color);
         }
 
         if !overlay_active {
@@ -13762,6 +12725,12 @@ impl EditorElement {
                         },
                         button_bounds,
                         hovered,
+                        editor
+                            .styles
+                            .ui
+                            .spec
+                            .motion_duration(editor.styles.ui.spec.hover_motion_duration),
+                        editor.styles.ui.spec.easing,
                         window,
                     );
                     let colors = &editor.styles.self_drawn.colors;
@@ -13769,7 +12738,7 @@ impl EditorElement {
                         quad: CodeBlockCopyButtonPaint::surface(
                             button_bounds,
                             Corners::all(preview_action_button_radius),
-                            gpui::interpolate_color(
+                            crate::ui::motion::interpolate_color(
                                 colors.code_block_copy_button_bg,
                                 colors.code_block_copy_button_hover_bg,
                                 if active { 1.0 } else { progress },
@@ -13833,33 +12802,11 @@ impl EditorElement {
                     |line| editor.visual_height_for_line(line),
                 );
             editor.apply_line_display_info_updates(line_count, display_info_updates);
-            if editor.front_matter_group_geometry_dirty
-                && editor
-                    .decorations
-                    .first()
-                    .and_then(|d| d.table_info.as_ref())
-                    .filter(|table| table.is_front_matter)
-                    .is_none_or(|table| {
-                        (table.table_start_line..table.table_end_line).all(|line| {
-                            editor.front_matter_line_is_hidden(line)
-                                || editor
-                                    .line_display_info
-                                    .get(line)
-                                    .is_some_and(|info| info.is_some())
-                        })
-                    })
-            {
-                editor.front_matter_group_geometry_dirty = false;
-            }
             editor.visible_line_geometry = visible_line_geometry.clone();
             editor.visible_geometry_viewport = Some((bounds.origin, scroll_offset));
             editor.last_viewport_height = viewport_height;
             editor.last_viewport_width = viewport_width;
             editor.checkbox_areas = checkbox_hit_areas.clone();
-            editor.front_matter_type_areas = front_matter_type_areas_local.clone();
-            editor.front_matter_text_areas = front_matter_text_areas;
-            editor.front_matter_delete_areas = front_matter_delete_areas.clone();
-            editor.front_matter_list_scroll_areas = front_matter_list_scroll_areas;
 
             editor.image_click_areas = image_hit_areas.clone();
             editor.image_preview_zoom_areas = image_preview_zoom_areas_local.clone();
@@ -13872,19 +12819,6 @@ impl EditorElement {
             editor.code_block_copy_areas = code_block_copy_areas_local.clone();
             editor.code_block_display_action_areas = code_block_display_action_areas_local.clone();
             editor.table_click_areas = table_click_areas_local.clone();
-            editor.table_cursor_paint_bounds = table_cursor_paint_bounds;
-            editor.table_border_segment_areas = table_col_handle_areas_local
-                .iter()
-                .map(|(bounds, table, col)| (*bounds, *table, true, *col))
-                .chain(
-                    table_row_handle_areas_local
-                        .iter()
-                        .map(|(bounds, table, row)| (*bounds, *table, false, *row)),
-                )
-                .collect();
-            editor.table_column_border_segments = table_col_handle_areas_local.clone();
-            editor.table_row_border_segments = table_row_handle_areas_local.clone();
-            editor.table_boundary_caret_areas = table_boundary_caret_areas_local.clone();
             editor.gutter_fold_areas = gutter_fold_hit_areas_local.clone();
             editor.code_block_fold_hover_areas = code_block_fold_hover_areas;
             editor.line_diff_areas = line_diff_areas_local.clone();
@@ -14003,7 +12937,6 @@ impl EditorElement {
                     {
                         editor.scroll_offset = target;
                         editor.clamp_scroll();
-                        editor.table_cursor_paint_bounds = None;
                     }
                 }
                 cx.notify();
@@ -14038,7 +12971,6 @@ impl EditorElement {
                 .filter(|_| {
                     editor.cursor.offset == caret_cursor_offset
                         && editor.wrap_boundary_affinity == caret_affinity
-                        && editor.table_boundary_caret == caret_table_boundary
                         && (editor.horizontal_scroll_offset_for_line(line)
                             - painted_horizontal_scroll)
                             .abs()
@@ -14053,7 +12985,6 @@ impl EditorElement {
                     scroll: scroll_offset,
                     horizontal_scroll: painted_horizontal_scroll,
                     affinity: caret_affinity,
-                    table_boundary: caret_table_boundary,
                 });
             if editor.painted_ime_caret != painted_ime_caret
                 && editor.current_pane_id() == editor.focused_pane_id
@@ -14079,7 +13010,6 @@ impl EditorElement {
                 editor.scroll_offset = scroll_offset;
             }
             editor.sync_slash_menu_anchor_after_layout(cx);
-            editor.sync_table_input_menu_after_layout(window, cx);
             // A preview refresh may install a new scroll guard for a later
             // frame; do not consume it as part of this frame's transaction.
             let focused_code_mode = editor.focused_code_mode_preview_key();
@@ -14143,18 +13073,6 @@ impl EditorElement {
             .map(|(bounds, line)| (window.insert_hitbox(*bounds, HitboxBehavior::Normal), *line))
             .collect::<Vec<_>>();
 
-        let front_matter_delete_hitboxes = front_matter_delete_areas
-            .iter()
-            .map(|(bounds, _, _)| window.insert_hitbox(*bounds, HitboxBehavior::Normal))
-            .collect();
-        let front_matter_type_hitboxes = front_matter_type_areas_local
-            .iter()
-            .map(|(bounds, line)| {
-                let hitbox = window.insert_hitbox(*bounds, HitboxBehavior::Normal);
-
-                (hitbox, *line)
-            })
-            .collect::<Vec<_>>();
         let diff_viewport = bounds.intersect(&window.content_mask().bounds);
         let line_diff_hitboxes = line_diff_selection_layouts
             .iter()
@@ -14232,10 +13150,7 @@ impl EditorElement {
             inline_svgs,
             gutter_fold_icons,
             format_icons,
-            front_matter_type_icons,
 
-            front_matter_group_texts,
-            front_matter_delete_hitboxes,
             hr_lines,
             image_previews,
             image_borders,
@@ -14247,7 +13162,6 @@ impl EditorElement {
             code_block_copy_buttons,
             code_block_copy_hitboxes,
             format_trigger_hitboxes,
-            front_matter_type_hitboxes,
             preview_zoom_buttons,
             preview_zoom_hitboxes,
             tooltips: generated_preview_tooltips,
@@ -14256,6 +13170,8 @@ impl EditorElement {
             inline_overlays,
             line_diff_previews,
             line_diff_restore_labels,
+            #[cfg(all(test, feature = "gpui-test-support"))]
+            line_diff_restore_label_colors,
         };
 
         self.editor.update(cx, |editor, _| {
@@ -14325,7 +13241,6 @@ impl EditorElement {
                 cursor_offset: caret_cursor_offset,
                 scroll_offset,
                 horizontal_offset: caret_horizontal_offset,
-                table_boundary_caret: self.editor.read(cx).table_boundary_caret,
                 line_diff_selection: self.editor.read(cx).line_diff_selection,
                 paints: cursor_paints,
             });
@@ -14377,7 +13292,7 @@ impl Element for EditorElement {
         let (caret_was_visible, reconcile_scroll) = self.editor.update(cx, |editor, cx| {
             editor.sync_line_diff_comparison_cursor(cx);
             if editor.update_line_diff_reveal(std::time::Instant::now()) {
-                window.request_presentation_frame();
+                window.request_animation_frame();
             }
             let caret_was_visible = editor.focused_pane_id == self.pane_id
                 && (editor.cursor_visible_in_viewport()
@@ -14386,7 +13301,6 @@ impl Element for EditorElement {
                 editor.begin_large_document_frame_work();
             }
             editor.schedule_large_markdown_outline_index(cx);
-            editor.refresh_front_matter_input_geometry(window, bounds);
             (
                 caret_was_visible,
                 editor.document_mode_scroll_anchor_is_current()
@@ -14437,11 +13351,7 @@ impl Element for EditorElement {
         }
         let editor = self.editor.read(cx);
         let focus_handle = editor.focus_handle.clone();
-        let table_handles_enabled = !editor.active_tab_is_read_only();
-        let hovering_handle = editor.hovering_handle.filter(|_| table_handles_enabled);
-        let cursor_style = match hovering_handle {
-            _ if table_handles_enabled && editor.table_drag.is_some() => CursorStyle::ClosedHand,
-            Some(_) => CursorStyle::OpenHand,
+        let cursor_style = match None::<()> {
             None if editor
                 .line_diff_areas
                 .iter()
@@ -14449,13 +13359,7 @@ impl Element for EditorElement {
             {
                 CursorStyle::Arrow
             }
-            None if editor
-                .front_matter_type_areas
-                .iter()
-                .any(|(bounds, _)| bounds.contains(&window.mouse_position())) =>
-            {
-                CursorStyle::Arrow
-            }
+            Some(_) => CursorStyle::Arrow,
             None if editor.hovering_checkbox_line.is_some() => CursorStyle::Arrow,
             None if editor.hovering_fold_line.is_some() => CursorStyle::Arrow,
             None if editor.hovering_image_edit_line.is_some() => CursorStyle::Arrow,
@@ -14494,7 +13398,6 @@ impl Element for EditorElement {
                     .iter()
                     .position(|hitbox| hitbox.bounds.contains(&window.mouse_position())),
             );
-            let view_id = window.current_view();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                 if phase != gpui::DispatchPhase::Capture {
                     return;
@@ -14503,7 +13406,7 @@ impl Element for EditorElement {
                     .iter()
                     .position(|hitbox| hitbox.bounds.contains(&event.position));
                 if hovered.replace(next) != next {
-                    window.refresh_view(view_id);
+                    window.refresh();
                 }
             });
         }
@@ -14526,7 +13429,7 @@ impl Element for EditorElement {
                         this.focus_pane(pane_id, cx);
                         this.focused_sidebar_path = None;
                         this.focused_workspace_root = None;
-                        window.focus(&this.focus_handle);
+                        window.focus(&this.focus_handle, cx);
                         this.handle_line_diff_mouse_down(event, window, cx);
                     });
                 }
@@ -14559,34 +13462,6 @@ impl Element for EditorElement {
         }
         for (hitbox, _) in &prepaint.format_trigger_hitboxes {
             window.set_cursor_style(CursorStyle::OpenHand, hitbox);
-        }
-        for (hitbox, _) in &prepaint.front_matter_type_hitboxes {
-            window.set_cursor_style(CursorStyle::Arrow, hitbox);
-        }
-        for hitbox in &prepaint.front_matter_delete_hitboxes {
-            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
-        }
-        if !prepaint.front_matter_delete_hitboxes.is_empty() {
-            let hitboxes = prepaint.front_matter_delete_hitboxes.clone();
-            let editor_entity = self.editor.clone();
-            let pane_id = self.pane_id;
-            window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Capture
-                    || event.button != gpui::MouseButton::Left
-                    || !hitboxes.iter().any(|hitbox| hitbox.is_hovered(window))
-                {
-                    return;
-                }
-                let handled = editor_entity.update(cx, |this, cx| {
-                    this.with_pane(pane_id, |this| {
-                        this.remove_front_matter_list_item_for_position(event.position, cx)
-                    })
-                });
-                if handled {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            });
         }
         for hitbox in &prepaint.preview_zoom_hitboxes {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
@@ -14629,55 +13504,11 @@ impl Element for EditorElement {
                 cx.stop_propagation();
                 editor_entity.update(cx, |this, cx| {
                     this.focus_pane(pane_id, cx);
-                    window.focus(&this.focus_handle);
+                    window.focus(&this.focus_handle, cx);
                     this.begin_line_drag(line, event.position, cx);
                 });
             }
         });
-        if !prepaint.front_matter_type_hitboxes.is_empty() {
-            let hover_hitboxes = prepaint.front_matter_type_hitboxes.clone();
-            let hovered = std::cell::Cell::new(
-                hover_hitboxes
-                    .iter()
-                    .position(|(hitbox, _)| hitbox.bounds.contains(&window.mouse_position())),
-            );
-            let hover_editor = self.editor.clone();
-            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Bubble {
-                    return;
-                }
-                let next = hover_hitboxes
-                    .iter()
-                    .position(|(hitbox, _)| hitbox.is_hovered(window));
-                if hovered.replace(next) != next {
-                    hover_editor.update(cx, |_, cx| cx.notify());
-                }
-            });
-            let front_matter_type_hitboxes = prepaint.front_matter_type_hitboxes.clone();
-            let editor_entity = self.editor.clone();
-            let pane_id = self.pane_id;
-
-            window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Capture || event.button != gpui::MouseButton::Left
-                {
-                    return;
-                }
-                if front_matter_type_hitboxes
-                    .iter()
-                    .any(|(hitbox, _)| hitbox.is_hovered(window))
-                {
-                    let handled = editor_entity.update(cx, |this, cx| {
-                        this.with_pane(pane_id, |this| {
-                            this.open_front_matter_type_menu_for_position(event.position, cx)
-                        })
-                    });
-                    if handled {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    }
-                }
-            });
-        }
         // IME/text input is routed to the focused pane only.
         if is_focused_pane {
             window.handle_input(
@@ -14836,11 +13667,14 @@ impl Element for EditorElement {
                 let c_max = x1 + bottom;
                 let mut c0 = (c_min / stripe_period).floor() * stripe_period;
                 while c0 < c_max {
-                    let mut path = Path::new(point(px(x0), px(c0 - x0)));
-                    path.line_to(point(px(x1), px(c0 - x1)));
-                    path.line_to(point(px(x1), px(c0 + stripe_thickness - x1)));
-                    path.line_to(point(px(x0), px(c0 + stripe_thickness - x0)));
-                    window.paint_path(path, color);
+                    let mut builder = gpui::PathBuilder::fill();
+                    builder.move_to(point(px(x0), px(c0 - x0)));
+                    builder.line_to(point(px(x1), px(c0 - x1)));
+                    builder.line_to(point(px(x1), px(c0 + stripe_thickness - x1)));
+                    builder.line_to(point(px(x0), px(c0 + stripe_thickness - x0)));
+                    if let Ok(path) = builder.build() {
+                        window.paint_path(path, color);
+                    }
                     c0 += stripe_period;
                 }
             });
@@ -14850,42 +13684,19 @@ impl Element for EditorElement {
                 .paint_svg(
                     *icon_bounds,
                     (*icon_path).into(),
+                    None,
                     TransformationMatrix::default(),
                     *color,
                     cx,
                 )
                 .ok();
         }
-        window.with_content_mask(
-            Some(ContentMask {
-                bounds: bounds.intersect(&window.content_mask().bounds),
-            }),
-            |window| {
-                for (icon_bounds, icon_path, color) in &prepaint.front_matter_type_icons {
-                    window
-                        .paint_svg(
-                            *icon_bounds,
-                            (*icon_path).into(),
-                            TransformationMatrix::default(),
-                            *color,
-                            cx,
-                        )
-                        .ok();
-                }
-            },
-        );
-        for (clip, shaped, origin, height) in &prepaint.front_matter_group_texts {
-            window.with_content_mask(Some(ContentMask { bounds: *clip }), |window| {
-                shaped
-                    .paint(*origin, *height, TextAlign::Left, None, window, cx)
-                    .ok();
-            });
-        }
         for (icon_bounds, icon_path, color) in &prepaint.inline_svgs {
             window
                 .paint_svg(
                     *icon_bounds,
                     (*icon_path).into(),
+                    None,
                     TransformationMatrix::default(),
                     *color,
                     cx,
@@ -14898,41 +13709,59 @@ impl Element for EditorElement {
             {
                 continue;
             }
-            shaped.paint(*origin, *line_height, window, cx).ok();
+            shaped
+                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
+                .ok();
         }
 
         for (shaped, origin, line_height) in &prepaint.inline_overlays {
-            shaped.paint(*origin, *line_height, window, cx).ok();
+            shaped
+                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
+                .ok();
         }
         for preview in &mut prepaint.line_diff_previews {
             let clip = prepaint
                 .horizontal_editor_clip_bounds
                 .map_or(preview.clip, |bounds| preview.clip.intersect(&bounds));
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                window.with_element_opacity(Some(preview.opacity), |window| {
-                    for quad in preview.quads.drain(..) {
-                        window.paint_quad(quad);
-                    }
-                    for (wrapped, origin, line_height) in &preview.texts {
-                        wrapped
-                            .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
-                            .ok();
-                    }
-                    for quad in preview.carets.drain(..) {
-                        window.paint_quad(quad);
-                    }
-                    for (bounds, path, color) in &preview.svgs {
-                        window
-                            .paint_svg(
-                                *bounds,
-                                (*path).into(),
-                                TransformationMatrix::default(),
-                                *color,
-                                cx,
-                            )
-                            .ok();
-                    }
-                });
+                // Upstream GPUI has no element-opacity scope; bake the alpha
+                // into each painted piece instead.
+                let opacity = preview.opacity;
+                for mut quad in preview.quads.drain(..) {
+                    quad.background = quad.background.opacity(opacity);
+                    window.paint_quad(quad);
+                }
+                for (wrapped, origin, line_height) in &preview.texts {
+                    wrapped
+                        .paint_with_opacity(
+                            *origin,
+                            *line_height,
+                            TextAlign::Left,
+                            None,
+                            opacity,
+                            window,
+                            cx,
+                        )
+                        .ok();
+                }
+                for mut quad in preview.carets.drain(..) {
+                    quad.background = quad.background.opacity(opacity);
+                    window.paint_quad(quad);
+                }
+                for (bounds, path, color) in &preview.svgs {
+                    let mut color = *color;
+                    color.a *= opacity;
+                    window
+                        .paint_svg(
+                            *bounds,
+                            (*path).into(),
+                            None,
+                            TransformationMatrix::default(),
+                            color,
+                            cx,
+                        )
+                        .ok();
+                }
             });
         }
 
@@ -14947,6 +13776,7 @@ impl Element for EditorElement {
                 .paint_svg(
                     *bounds,
                     (*path).into(),
+                    None,
                     TransformationMatrix::default(),
                     *color,
                     cx,
@@ -15079,7 +13909,9 @@ impl Element for EditorElement {
             paint_code_block_button(button, window, cx);
         }
         for (label, origin, line_height) in &prepaint.line_diff_restore_labels {
-            label.paint(*origin, *line_height, window, cx).ok();
+            label
+                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
+                .ok();
         }
 
         // Image previews
@@ -15093,6 +13925,7 @@ impl Element for EditorElement {
                         window
                             .paint_image(
                                 *img_bounds,
+                                *img_bounds,
                                 Corners::all(*corner_radius),
                                 img_data.clone(),
                                 0,
@@ -15104,6 +13937,7 @@ impl Element for EditorElement {
             } else {
                 window
                     .paint_image(
+                        *img_bounds,
                         *img_bounds,
                         Corners::all(*corner_radius),
                         img_data.clone(),
@@ -15136,6 +13970,7 @@ impl Element for EditorElement {
                 .paint_svg(
                     *icon_bounds,
                     OPEN_SVG_PATH.into(),
+                    None,
                     TransformationMatrix::default(),
                     color,
                     cx,
@@ -15148,6 +13983,7 @@ impl Element for EditorElement {
                 .paint_svg(
                     *icon_bounds,
                     (*icon_path).into(),
+                    None,
                     TransformationMatrix::default(),
                     *color,
                     cx,
@@ -15159,6 +13995,7 @@ impl Element for EditorElement {
                 .paint_svg(
                     *icon_bounds,
                     FMT_FORMAT_SVG.into(),
+                    None,
                     TransformationMatrix::default(),
                     *color,
                     cx,

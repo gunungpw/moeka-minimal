@@ -102,7 +102,6 @@ impl EditorView {
         if let Some(path) = self.focused_starred_path.clone()
             && self.focused_sidebar_path.as_ref() == Some(&path)
         {
-            self.activate_starred_workspace(&path, cx);
             self.open_sidebar_file(path, cx);
             return;
         }

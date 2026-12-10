@@ -239,26 +239,3 @@ pub(crate) fn outline_row(
         .when(active, |this| this.bg(style.active_background))
         .hover(move |s| s.bg(style.active_background))
 }
-
-pub(crate) fn selection_grid_cell(
-    style: crate::style::SelectionGridStyle,
-    current: bool,
-    hovered: bool,
-    scale: f32,
-) -> Div {
-    div()
-        .size(px(style.cell_size_px * scale))
-        .border(px(style.border_width_px * scale))
-        .border_color(if current || hovered {
-            style.active_border
-        } else {
-            style.border
-        })
-        .bg(match (current, hovered) {
-            (true, true) => style.overlap,
-            (true, false) => style.current,
-            (false, true) => style.hover,
-            (false, false) => gpui::transparent_black(),
-        })
-        .cursor(gpui::CursorStyle::Arrow)
-}

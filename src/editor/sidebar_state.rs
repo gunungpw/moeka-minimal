@@ -149,17 +149,14 @@ impl EditorView {
         let path = config_paths::settings_file_path();
         cx.spawn(async move |this, cx| {
             loop {
-                let settings = cx
-                    .update(|cx| {
-                        let writes = cx.global_mut::<SettingsWrites>();
-                        let pending = writes.pending.take();
-                        if pending.is_none() {
-                            writes.running = false;
-                        }
-                        pending
-                    })
-                    .ok()
-                    .flatten();
+                let settings = cx.update(|cx| {
+                    let writes = cx.global_mut::<SettingsWrites>();
+                    let pending = writes.pending.take();
+                    if pending.is_none() {
+                        writes.running = false;
+                    }
+                    pending
+                });
                 let Some((generation, settings)) = settings else {
                     break;
                 };
@@ -193,9 +190,7 @@ impl EditorView {
     }
 
     pub(super) fn visible_starred_sidebar_files(&self) -> Vec<PathBuf> {
-        let workspace = self.active_starred_workspace_key();
-        let stars = self.app_settings.stars_for(&workspace);
-        visible_starred_paths(stars.map_or(&[], |stars| &stars.files))
+        visible_starred_paths(&self.app_settings.starred_files)
             .into_iter()
             .filter(|path| self.sidebar_cached_path_is_dir(path) != Some(true))
             .filter(|path| {
@@ -442,7 +437,7 @@ impl EditorView {
 
                         let offset = editor.sidebar_scroll_handle.offset();
                         let max_offset = editor.sidebar_scroll_handle.max_offset();
-                        let next_y = (offset.y + adjustment).clamp(-max_offset.height, px(0.));
+                        let next_y = (offset.y + adjustment).clamp(-max_offset.y, px(0.));
                         if next_y == offset.y {
                             return None;
                         }
@@ -469,15 +464,8 @@ impl EditorView {
     }
 
     pub(crate) fn workspace_root_for_path(&self, path: &Path) -> Option<PathBuf> {
-        self.workspaces
-            .iter()
-            .filter(|root| path.starts_with(root))
-            .max_by_key(|root| root.components().count())
-            .cloned()
-            .or_else(|| {
-                path.starts_with(&self.sidebar_root)
-                    .then(|| self.sidebar_root.clone())
-            })
+        (!self.sidebar_root.as_os_str().is_empty() && path.starts_with(&self.sidebar_root))
+            .then(|| self.sidebar_root.clone())
     }
 
     pub(crate) fn relative_path_for_path(&self, path: &Path) -> Option<String> {
@@ -556,7 +544,6 @@ impl EditorView {
     }
 
     pub(crate) fn clear_sidebar_drag_state(&mut self, cx: &mut Context<Self>) {
-        self.workspace_drop_target = None;
         self.sidebar_drag_child_hover_position = None;
         self.sidebar_drag_scroll_task = None;
         self.clear_sidebar_drag_hover(cx);
@@ -587,7 +574,7 @@ impl EditorView {
         let preserve_hidden_sidebar = !show_sidebar && !self.sidebar_visible;
 
         if switched_workspace {
-            self.switch_workspace(root.clone(), cx);
+            self.set_notes_folder(root.clone(), cx);
             if preserve_hidden_sidebar {
                 self.sidebar_visible = false;
                 self.sidebar_resizing = false;

@@ -184,31 +184,6 @@ impl Cursor {
         let offset = next_word_boundary(buffer.text(), self.offset);
         self.select_to(offset, buffer);
     }
-
-    #[cfg(test)]
-    pub fn delete_word_left(&mut self, buffer: &mut Buffer) {
-        if self.has_selection() {
-            let range = self.selection_range();
-            buffer.delete(range.clone());
-            self.move_to(range.start, buffer);
-        } else {
-            let prev = prev_word_boundary(buffer.text(), self.offset);
-            buffer.delete(prev..self.offset);
-            self.move_to(prev, buffer);
-        }
-    }
-
-    #[cfg(test)]
-    pub fn delete_word_right(&mut self, buffer: &mut Buffer) {
-        if self.has_selection() {
-            let range = self.selection_range();
-            buffer.delete(range.clone());
-            self.move_to(range.start, buffer);
-        } else {
-            let next = next_word_boundary(buffer.text(), self.offset);
-            buffer.delete(self.offset..next);
-        }
-    }
 }
 
 pub(crate) fn word_range_at(text: &str, offset: usize) -> Range<usize> {

@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, ContentMask, Context, Corners, CursorStyle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollWheelEvent, Window, canvas, div, fill,
-    point, prelude::*, px, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use super::{EditorView, GeneratedPreviewAction, ImageDragState, helpers};
@@ -129,12 +129,13 @@ fn preview_overlay_dispatches_magnify_and_scroll(cx: &mut gpui::TestAppContext) 
     cx.draw(
         point(px(0.0), px(0.0)),
         size(px(400.0), px(300.0)),
-        |_, cx| cx.new(|_| Harness(editor.clone())),
+        |_, cx| cx.new(|_| Harness(editor.clone())).into_element(),
     );
-    cx.simulate_event(gpui::MagnifyEvent {
+    cx.simulate_event(gpui::PinchEvent {
         position: point(px(100.0), px(100.0)),
         delta: 0.2,
         modifiers: gpui::Modifiers::default(),
+        phase: gpui::TouchPhase::Moved,
     });
     let view = cx.update(|_, cx| editor.read(cx).preview_overlay.as_ref().unwrap().view);
     assert!(
@@ -152,7 +153,7 @@ fn preview_overlay_dispatches_magnify_and_scroll(cx: &mut gpui::TestAppContext) 
         "pan_y was {}",
         view.pan_y
     );
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: point(px(100.0), px(100.0)),
         delta: gpui::ScrollDelta::Pixels(point(px(10.0), px(-20.0))),
         ..Default::default()
@@ -168,7 +169,7 @@ fn preview_overlay_dispatches_magnify_and_scroll(cx: &mut gpui::TestAppContext) 
         "pan_y was {}",
         view.pan_y
     );
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: point(px(100.0), px(100.0)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-30.0))),
         modifiers: gpui::Modifiers {
@@ -186,7 +187,7 @@ fn preview_overlay_dispatches_magnify_and_scroll(cx: &mut gpui::TestAppContext) 
 }
 
 impl EditorView {
-    fn on_preview_overlay_scroll(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn on_preview_overlay_scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(40.0));
         let dx = f32::from(delta.x);
         let dy = f32::from(delta.y);
@@ -220,7 +221,7 @@ impl EditorView {
         {
             return;
         }
-        window.focus(&self.focus_handle);
+        window.focus(&self.focus_handle, cx);
         let action = self
             .preview_overlay_action_areas
             .iter()
@@ -363,7 +364,7 @@ impl EditorView {
                 this.on_preview_overlay_mouse_move(event, cx);
                 cx.stop_propagation();
             }))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 this.on_preview_overlay_scroll(event, cx);
                 cx.stop_propagation();
             }))
@@ -377,7 +378,7 @@ impl EditorView {
                     },
                     move |_, hitbox, window, _| {
                         window.on_mouse_event(
-                            move |event: &gpui::MagnifyEvent, phase, window, cx| {
+                            move |event: &gpui::PinchEvent, phase, window, cx| {
                                 if phase != gpui::DispatchPhase::Bubble
                                     || !hitbox.is_hovered(window)
                                     || !event.delta.is_finite()
@@ -531,6 +532,7 @@ impl EditorView {
                                 |window| {
                                     window
                                         .paint_image(
+                                            image_bounds,
                                             image_bounds,
                                             Corners::all(px(0.0)),
                                             image,

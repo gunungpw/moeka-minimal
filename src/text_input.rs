@@ -139,6 +139,7 @@ impl TextInput {
         cx.notify();
     }
 
+    #[cfg(all(test, feature = "gpui-test-support"))]
     pub(crate) fn set_completion(
         &mut self,
         expected: &str,
@@ -514,7 +515,7 @@ impl TextInput {
     ) {
         window.prevent_default();
         cx.stop_propagation();
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         context_menu::open(cx.entity().downgrade(), event.position, window, cx);
         cx.notify();
     }
@@ -550,7 +551,7 @@ impl TextInput {
                             cx.stop_propagation();
                             window.prevent_default();
                             context_menu::dismiss(window, cx);
-                            this.focus_handle.focus(window);
+                            this.focus_handle.focus(window, cx);
                             action(this, window, cx);
                         }),
                     )
@@ -1304,13 +1305,6 @@ struct TextElementPrepaintState {
     selections: Vec<PaintQuad>,
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[cfg(all(test, feature = "gpui-test-support"))]
 mod caret_tests {
     use super::*;
@@ -1868,7 +1862,8 @@ impl Element for TextElement {
             let line_height = px(self.input.read(cx).styles.text_input_height_px);
             for (row, (line, _, center_offset)) in prepaint.lines.iter().enumerate() {
                 let origin = bounds.origin + point(*center_offset, line_height * row as f32);
-                line.paint(origin, line_height, window, cx).ok();
+                line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx)
+                    .ok();
             }
             if focus_handle.is_focused(window)
                 && let Some(cursor) = prepaint.cursor.take()
@@ -1895,12 +1890,22 @@ impl Element for TextElement {
             return;
         };
         let text_origin = bounds.origin + point(center_offset, Pixels::ZERO);
-        line.paint(text_origin, bounds.size.height, window, cx).ok();
+        line.paint(
+            text_origin,
+            bounds.size.height,
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        )
+        .ok();
         if let Some((completion, x)) = prepaint.completion.take() {
             completion
                 .paint(
                     text_origin + point(x, Pixels::ZERO),
                     bounds.size.height,
+                    gpui::TextAlign::Left,
+                    None,
                     window,
                     cx,
                 )

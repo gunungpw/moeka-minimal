@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use gpui::{AnyElement, Context, Focusable, MouseButton, Window, div, prelude::*, px};
 
 use super::{
@@ -10,19 +8,6 @@ use crate::actions::ToggleCommandPalette;
 use crate::i18n::TextKey;
 
 impl EditorView {
-    pub(super) fn open_command_workspace_picker(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.command_palette_visible {
-            self.close_command_palette(window, cx);
-        }
-        self.toggle_command_palette(window, cx);
-        self.command_palette_workspace_mode = true;
-        cx.notify();
-    }
-
     pub(super) fn open_command_pane_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.command_palette_visible {
             self.close_command_palette(window, cx);
@@ -60,7 +45,6 @@ impl EditorView {
 
         self.capture_command_origin(window, cx);
         self.command_palette_pane_mode = false;
-        self.command_palette_workspace_mode = false;
         if self.quick_open_visible {
             self.close_quick_open(window, cx);
         }
@@ -113,7 +97,7 @@ impl EditorView {
                 input.styles = self.quick_open_text_input_styles();
                 input.set_text("", cx);
             });
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
     }
@@ -121,7 +105,6 @@ impl EditorView {
     /// Clears query and selection so the next open starts fresh.
     pub(crate) fn reset_command_palette_state(&mut self, cx: &mut Context<Self>) {
         self.command_palette_pane_mode = false;
-        self.command_palette_workspace_mode = false;
         self.command_palette_query.clear();
         self.command_palette_selected_index = 0;
         self.command_palette_scroll_handle.scroll_to_item(0);
@@ -169,7 +152,7 @@ impl EditorView {
     }
 
     fn visible_command_specs(&self) -> Vec<&'static CommandSpec> {
-        if self.command_palette_pane_mode || self.command_palette_workspace_mode {
+        if self.command_palette_pane_mode {
             return Vec::new();
         }
         let query = self.command_palette_query.trim().to_lowercase();
@@ -198,40 +181,8 @@ impl EditorView {
             .collect()
     }
 
-    /// Workspace roots offered as "switch workspace" rows below the commands.
-    fn visible_command_palette_workspaces(&self) -> Vec<PathBuf> {
-        if self.command_palette_pane_mode {
-            return Vec::new();
-        }
-        let query = self.command_palette_query.trim().to_lowercase();
-        let label = crate::i18n::command_label(self.ui_language, "switch_workspace").to_lowercase();
-        self.workspaces
-            .iter()
-            .filter(|root| root.as_path() != self.sidebar_root.as_path())
-            .filter(|root| {
-                if query.is_empty() {
-                    return true;
-                }
-                let name = Self::workspace_display_name(root).to_lowercase();
-                query.split_whitespace().all(|term| {
-                    name.contains(term) || label.contains(term) || "switch workspace".contains(term)
-                })
-            })
-            .cloned()
-            .collect()
-    }
-
-    fn workspace_display_name(root: &Path) -> String {
-        root.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| root.display().to_string())
-    }
-
     fn command_palette_item_count(&self) -> usize {
-        self.visible_command_specs().len()
-            + self.visible_command_palette_workspaces().len()
-            + self.command_panes().len()
+        self.visible_command_specs().len() + self.command_panes().len()
     }
 
     fn command_title(&self, spec: &CommandSpec) -> String {
@@ -281,18 +232,6 @@ impl EditorView {
             cx.notify();
             return;
         }
-        let workspace_index = self.command_palette_selected_index - specs.len();
-        if let Some(root) = self
-            .visible_command_palette_workspaces()
-            .get(workspace_index)
-            .cloned()
-        {
-            self.command_palette_visible = false;
-            self.reset_command_palette_state(cx);
-            self.switch_workspace(root, cx);
-            self.pending_command_focus_restore = true;
-            cx.notify();
-        }
     }
 
     pub(crate) fn render_command_palette_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -315,66 +254,9 @@ impl EditorView {
         };
         let specs = self.visible_command_specs();
         let shortcut_bg = styles.quick_open_result_shortcut_bg;
-        let command_count = specs.len();
-        let workspace_label = crate::i18n::command_label(self.ui_language, "switch_workspace");
-        let mut workspace_rows = self
-            .visible_command_palette_workspaces()
-            .into_iter()
-            .enumerate()
-            .map(|(offset, root)| {
-                let index = command_count + offset;
-                let selected = index == self.command_palette_selected_index;
-                let name = Self::workspace_display_name(&root);
-                let detail = root.display().to_string();
-                crate::ui::list::list_item(
-                    self.styles.command_item(),
-                    crate::style::ControlState {
-                        selected,
-                        ..Default::default()
-                    },
-                    self.ui_scale,
-                )
-                .id(("command-palette-workspace", offset))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(self.scaled(
-                            self.styles.ui.space(crate::style::SpaceStep::OneAndHalf),
-                        )))
-                        .child(
-                            div()
-                                .flex_none()
-                                .truncate()
-                                .text_size(px(title_size))
-                                .text_color(styles.quick_open_result_text_color)
-                                .child(format!("{workspace_label}: {name}")),
-                        )
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(description_size))
-                                .text_color(styles.quick_open_result_secondary_text_color)
-                                .child(detail),
-                        ),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, window, cx| {
-                        this.command_palette_visible = false;
-                        this.reset_command_palette_state(cx);
-                        this.restore_command_focus(window, cx);
-                        this.switch_workspace(root.clone(), cx);
-                        cx.notify();
-                    }),
-                )
-            })
-            .collect::<Vec<_>>();
+        let mut pane_rows = Vec::new();
         for (row, (index, pane)) in self.command_panes().into_iter().enumerate() {
-            workspace_rows.push(
+            pane_rows.push(
                 crate::ui::list::list_item(
                     self.styles.command_item(),
                     crate::style::ControlState {
@@ -548,7 +430,7 @@ impl EditorView {
                             .overflow_y_scroll()
                             .track_scroll(&self.command_palette_scroll_handle)
                             .children(rows)
-                            .children(workspace_rows),
+                            .children(pane_rows),
                     )
                     .child(self.render_search_shortcut_footer(
                         crate::i18n::search_menu_footer_label(self.ui_language, "execute"),

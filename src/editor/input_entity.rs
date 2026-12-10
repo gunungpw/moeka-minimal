@@ -2,10 +2,10 @@ use std::{collections::HashMap, ops::Range};
 
 use gpui::{
     App, Bounds, Context, EntityInputHandler, FocusHandle, Focusable, Pixels, Point,
-    UTF16Selection, Window, WrappedLine, point, px, size,
+    UTF16Selection, Window, point, px, size,
 };
 
-use crate::markdown::{BlockType, TableLineInfo};
+use crate::markdown::BlockType;
 
 use super::input::{InlineLineDisplayInfo, ime_debug_enabled, ime_debug_log};
 use super::*;
@@ -20,7 +20,6 @@ pub(crate) struct PaintedImeCaret {
     pub scroll: f32,
     pub horizontal_scroll: f32,
     pub affinity: Option<WrapBoundaryAffinity>,
-    pub table_boundary: Option<TableBoundaryCaret>,
 }
 
 impl PaintedImeCaret {
@@ -30,7 +29,6 @@ impl PaintedImeCaret {
         viewport: Bounds<Pixels>,
         scroll: (f32, f32),
         affinity: Option<WrapBoundaryAffinity>,
-        table_boundary: Option<TableBoundaryCaret>,
         layout_dirty: bool,
     ) -> bool {
         !layout_dirty
@@ -39,7 +37,6 @@ impl PaintedImeCaret {
             && (self.scroll - scroll.0).abs() < 0.01
             && (self.horizontal_scroll - scroll.1).abs() < 0.01
             && self.affinity == affinity
-            && self.table_boundary == table_boundary
     }
 }
 
@@ -56,18 +53,16 @@ fn ime_painted_caret_rejects_stale_geometry() {
         scroll: 50.0,
         horizontal_scroll: 4.0,
         affinity: None,
-        table_boundary: None,
     };
-    assert!(caret.matches(42, viewport, (50.0, 4.0), None, None, false));
-    assert!(!caret.matches(43, viewport, (50.0, 4.0), None, None, false));
-    assert!(!caret.matches(42, viewport, (51.0, 4.0), None, None, false));
-    assert!(!caret.matches(42, viewport, (50.0, 5.0), None, None, false));
-    assert!(!caret.matches(42, viewport, (50.0, 4.0), None, None, true));
+    assert!(caret.matches(42, viewport, (50.0, 4.0), None, false));
+    assert!(!caret.matches(43, viewport, (50.0, 4.0), None, false));
+    assert!(!caret.matches(42, viewport, (51.0, 4.0), None, false));
+    assert!(!caret.matches(42, viewport, (50.0, 5.0), None, false));
+    assert!(!caret.matches(42, viewport, (50.0, 4.0), None, true));
     assert!(!caret.matches(
         42,
         Bounds::new(viewport.origin, size(px(501.0), px(400.0))),
         (50.0, 4.0),
-        None,
         None,
         false
     ));
@@ -188,10 +183,6 @@ fn ime_bounds_use_actual_row_height_after_tall_wrapped_rows() {
     );
 }
 
-fn uses_table_ime_geometry(table_info: &TableLineInfo) -> bool {
-    !table_info.is_separator && !table_info.is_front_matter
-}
-
 #[cfg(test)]
 #[test]
 fn ime_fallback_and_painted_caret_share_the_same_bottom_edge() {
@@ -243,18 +234,6 @@ fn ime_body_bounds_follow_hidden_front_matter_geometry_exactly_once() {
             assert_eq!(input.top(), visible_top.unwrap() - px(24.0));
         }
     }
-}
-
-#[cfg(test)]
-#[test]
-fn front_matter_uses_inline_ime_geometry() {
-    let front_matter = crate::markdown::parse_decorations("---\ntitle: Moeka\n---");
-    let front_matter_info = front_matter[1].table_info.as_ref().unwrap();
-    let table = crate::markdown::parse_decorations("| Key | Value |\n| --- | --- |\n| A | B |");
-    let table_info = table[0].table_info.as_ref().unwrap();
-
-    assert!(!uses_table_ime_geometry(front_matter_info));
-    assert!(uses_table_ime_geometry(table_info));
 }
 
 #[cfg(test)]
@@ -579,39 +558,6 @@ mod fold_ime_tests {
 }
 
 impl EditorView {
-    fn materialize_native_table_boundary(
-        &mut self,
-        range_utf16: &mut Option<Range<usize>>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.source_mode {
-            return true;
-        }
-        let Some(boundary) = self.table_boundary_caret else {
-            return true;
-        };
-        // Native offsets describe the old buffer. Resolve them before inserting
-        // the outside line, including the ambiguous pipe-less final-cell end.
-        let range = range_utf16
-            .as_ref()
-            .map(|range| self.range_from_utf16(range));
-        let marked = self.marked_range.clone();
-        let insertion =
-            super::input_table::table_boundary_offsets(&self.buffer, &self.decorations, boundary);
-        if !self.insert_line_at_table_boundary(cx) {
-            return false;
-        }
-        *range_utf16 = range.map(|range| {
-            self.range_to_utf16(
-                &super::table_cell_edit::native_range_after_boundary_insertion(range, insertion),
-            )
-        });
-        self.marked_range = marked.map(|range| {
-            super::table_cell_edit::native_range_after_boundary_insertion(range, insertion)
-        });
-        true
-    }
-
     pub(super) fn schedule_fold_ime_cancellation(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
         {
@@ -763,11 +709,6 @@ impl EntityInputHandler for EditorView {
         }
         self.reconcile_folded_cursors();
         self.schedule_fold_ime_cancellation(cx);
-        self.sync_front_matter_group_focus();
-        if self.selected_handle.is_some() {
-            ime_debug_log("selected_text_range -> None (table handle selected)");
-            return None;
-        }
         let selection = UTF16Selection {
             range: self.range_to_utf16(&self.cursor.selection_range()),
             reversed: self.cursor.offset < self.cursor.anchor,
@@ -787,10 +728,6 @@ impl EntityInputHandler for EditorView {
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
         if !self.active_tab_supports_text_buffer() {
-            return None;
-        }
-        if self.selected_handle.is_some() {
-            ime_debug_log("marked_text_range -> None (table handle selected)");
             return None;
         }
         let marked = self
@@ -822,7 +759,7 @@ impl EntityInputHandler for EditorView {
 
     fn replace_text_in_range(
         &mut self,
-        mut range_utf16: Option<Range<usize>>,
+        range_utf16: Option<Range<usize>>,
         new_text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -848,9 +785,6 @@ impl EntityInputHandler for EditorView {
                 .is_some_and(|range| !range.is_empty());
         if !new_text.is_empty() || replaces_text {
             if !self.begin_content_edit(cx) {
-                return;
-            }
-            if !self.materialize_native_table_boundary(&mut range_utf16, cx) {
                 return;
             }
         } else if self.active_tab_is_read_only() {
@@ -925,18 +859,6 @@ impl EntityInputHandler for EditorView {
         if !had_ime_composition {
             self.checkpoint_for_typing(new_text);
         }
-        let native_range = range_utf16
-            .as_ref()
-            .map(|range| self.range_from_utf16(range));
-        if !self.source_mode
-            && self.replace_table_cell_native_newlines(native_range, new_text, None, false, cx)
-        {
-            if had_ime_composition {
-                self.finish_ime_composition();
-            }
-            return;
-        }
-
         if self.has_extra_cursors()
             && (had_ime_composition
                 || range_utf16.is_some()
@@ -1081,17 +1003,7 @@ impl EntityInputHandler for EditorView {
             }
         }
 
-        let key_colon_space = range.is_empty()
-            && new_text == ":"
-            && self.marked_range.is_none()
-            && range_utf16.is_none()
-            && self.active_tab_is_markdown()
-            && super::front_matter::key_colon_needs_space(
-                &self.buffer,
-                &self.decorations,
-                range.start,
-            );
-        let inserted = if key_colon_space { ": " } else { new_text };
+        let inserted = new_text;
         self.queue_non_markdown_line_display_transfer(&range, inserted);
         self.buffer.replace(range.clone(), inserted);
         let new_offset = range.start + inserted.len();
@@ -1146,7 +1058,7 @@ impl EntityInputHandler for EditorView {
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        mut range_utf16: Option<Range<usize>>,
+        range_utf16: Option<Range<usize>>,
         new_text: &str,
         new_selected_range_utf16: Option<Range<usize>>,
         window: &mut Window,
@@ -1170,9 +1082,6 @@ impl EntityInputHandler for EditorView {
             if !self.begin_content_edit(cx) {
                 return;
             }
-            if !self.materialize_native_table_boundary(&mut range_utf16, cx) {
-                return;
-            }
         } else if self.active_tab_is_read_only() {
             return;
         }
@@ -1191,21 +1100,6 @@ impl EntityInputHandler for EditorView {
             ));
         }
         self.begin_ime_composition();
-        let native_range = range_utf16
-            .as_ref()
-            .map(|range| self.range_from_utf16(range));
-        if !self.source_mode
-            && self.replace_table_cell_native_newlines(
-                native_range,
-                new_text,
-                new_selected_range_utf16.as_ref(),
-                true,
-                cx,
-            )
-        {
-            return;
-        }
-
         if self.has_extra_cursors() {
             let range_spans_multiple_lines = self.apply_multi_cursor_ime_replace(
                 range_utf16
@@ -1343,7 +1237,6 @@ impl EntityInputHandler for EditorView {
         } else {
             bounds
         };
-        self.refresh_front_matter_input_geometry(window, editor_bounds);
         let (line, col) = self.buffer.offset_to_line_col(anchor_offset);
         if self.front_matter_presentation_line_is_hidden(line) {
             return None;
@@ -1361,8 +1254,7 @@ impl EntityInputHandler for EditorView {
                         self.horizontal_scroll_offset_for_line(line),
                     ),
                     self.wrap_boundary_affinity,
-                    self.table_boundary_caret,
-                    self.layout_dirty || self.front_matter_group_geometry_dirty,
+                    self.layout_dirty,
                 ))
         {
             let bounds = caret.bounds;
@@ -1376,48 +1268,13 @@ impl EntityInputHandler for EditorView {
             self.visible_geometry_viewport,
             editor_bounds.origin,
             self.scroll_offset,
-            self.layout_dirty || self.front_matter_group_geometry_dirty,
+            self.layout_dirty,
             line,
             self.block_padding_for_line(line).0
                 + self.image_preview_extra_height_for_line(line)
                 + self.line_diff_preview_height_for_line(line, false),
         )
         .unwrap_or_else(|| origin_y + self.text_y_offset_for_line(line) - self.scroll_offset);
-
-        if let Some(table_info) = self
-            .decorations
-            .get(line)
-            .and_then(|decoration| decoration.table_info.as_ref())
-            && uses_table_ime_geometry(table_info)
-        {
-            let mut bounds = self.table_row_bounds_for_offset(
-                window,
-                anchor_offset,
-                self.wrap_boundary_affinity_for_offset(anchor_offset),
-            )?;
-            let (top, height) = super::caret::vertical_caret_geometry(
-                f32::from(bounds.origin.y),
-                f32::from(bounds.size.height),
-                self.styles.cursor.cursor_height_factor,
-            );
-            bounds.origin.y = px(top);
-            bounds.size.height = px(height);
-            if ime_debug_enabled() {
-                ime_debug_log(format!(
-                    "bounds_for_range table line={} col={} queried_utf8={:?} anchor_utf8={} -> x={} y={} h={}",
-                    line,
-                    col,
-                    queried_range,
-                    anchor_offset,
-                    f32::from(bounds.origin.x),
-                    f32::from(bounds.origin.y),
-                    f32::from(bounds.size.height)
-                ));
-            }
-            self.pending_input_bounds = None;
-            self.last_stable_input_bounds = Some(bounds);
-            return Some(bounds);
-        }
 
         let cached_line_bounds = |this: &Self| {
             this.line_display_info
@@ -1427,7 +1284,7 @@ impl EntityInputHandler for EditorView {
                     cached_input_geometry_is_visible(
                         info.visual_line_count,
                         info.line_height,
-                        this.front_matter_group_geometry_dirty,
+                        false,
                     )
                 })
                 .map(|info| {
@@ -1466,7 +1323,7 @@ impl EntityInputHandler for EditorView {
                     )
                 })
         };
-        let line_bounds = if self.layout_dirty || self.front_matter_group_geometry_dirty {
+        let line_bounds = if self.layout_dirty {
             inline_line_bounds(self, window).or_else(|| cached_line_bounds(self))
         } else {
             cached_line_bounds(self).or_else(|| inline_line_bounds(self, window))
@@ -1502,7 +1359,7 @@ impl EntityInputHandler for EditorView {
     fn character_index_for_point(
         &mut self,
         point: Point<Pixels>,
-        window: &mut Window,
+        _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         if let Some((target_point, target_offset)) = self.last_mouse_down_target.take() {
@@ -1525,16 +1382,8 @@ impl EntityInputHandler for EditorView {
             return Some(utf16_offset);
         }
 
-        self.refresh_front_matter_input_geometry(window, self.front_matter_input_viewport_bounds());
-        let table_offset = self
-            .table_click_areas
-            .iter()
-            .find(|(bounds, ..)| bounds.contains(&point))
-            .and_then(|(bounds, table, row, column)| {
-                self.table_cell_hit_for_position(window, *table, *row, *column, bounds, point)
-            })
-            .map(|(offset, _)| offset);
-        let utf8_offset = table_offset.unwrap_or_else(|| self.offset_for_position(point));
+        let utf8_offset = self.offset_for_position(point);
+
         let utf16_offset = self.offset_to_utf16(utf8_offset);
         if ime_debug_enabled() {
             ime_debug_log(format!(

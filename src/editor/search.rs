@@ -247,7 +247,6 @@ impl EditorView {
     pub(super) fn invalidate_search_presentation(&mut self) {
         self.clear_active_tab_layout_cache();
         self.visible_line_geometry.clear();
-        self.table_cursor_paint_bounds = None;
         self.last_stable_input_bounds = None;
         self.pending_input_bounds = None;
     }
@@ -263,12 +262,9 @@ impl EditorView {
         self.ensure_lazy_markdown_decorations(lines.clone());
         self.unfold_search_match(lines);
         self.close_preview_overlay();
-        self.reset_table_handles();
         self.is_selecting = false;
         self.selection_drag_has_moved = false;
         self.suppress_fold_for_empty_selection_drag = false;
-        self.table_boundary_caret = None;
-        self.table_boundary_drag_origin = None;
         self.pending_click_anchor = None;
         self.pending_typing_scroll_guard = None;
         self.pending_preview_reveal = None;
@@ -279,14 +275,14 @@ impl EditorView {
         self.active_tab_supports_text_search() && self.active_tab_can_start_content_edit()
     }
 
-    fn focus_search_input(&self, replacement: bool, window: &mut Window, cx: &gpui::App) {
+    fn focus_search_input(&self, replacement: bool, window: &mut Window, cx: &mut gpui::App) {
         let editor = if replacement {
             &self.search_replace_editor
         } else {
             &self.search_query_editor
         };
         if let Some(editor) = editor {
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -499,7 +495,7 @@ impl EditorView {
                 input.set_text(&query, cx);
                 input.select_all(cx);
             });
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
 
         let replace_styles = self.search_replace_text_input_styles();
@@ -588,7 +584,7 @@ impl EditorView {
         self.search_current_index = None;
         self.cancel_outline_navigation();
         self.invalidate_search_presentation();
-        window.focus(&self.focus_handle(cx));
+        window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -865,11 +861,9 @@ impl EditorView {
             .move_to(range.start + replacement.len(), &self.buffer);
         self.clear_extra_cursors();
         self.clear_marked_ranges();
-        self.selected_handle = None;
         self.reset_cursor_visual_targeting();
         self.reparse();
         self.run_search(cx);
-        self.sync_table_boundary_caret_after_reparse();
         if self.search_current_index.is_none() {
             self.scroll_to_cursor();
         }
@@ -908,7 +902,6 @@ impl EditorView {
         self.cursor.move_to(cursor_offset, &self.buffer);
         self.clear_extra_cursors();
         self.clear_marked_ranges();
-        self.selected_handle = None;
         self.reset_cursor_visual_targeting();
         self.reparse();
         self.run_search(cx);

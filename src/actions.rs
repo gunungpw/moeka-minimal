@@ -8,12 +8,6 @@ pub(crate) struct RunCommand {
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, gpui::Action)]
 #[action(no_json)]
-pub(crate) struct SwitchWorkspace {
-    pub path: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, gpui::Action)]
-#[action(no_json)]
 pub(crate) struct MoveActiveTabToPane {
     pub pane: u64,
 }

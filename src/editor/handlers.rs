@@ -3,8 +3,8 @@ use gpui::{Context, KeyDownEvent, Window};
 use crate::actions::*;
 use crate::markdown::{self, BlockType};
 
+use super::edit_plans::DeleteAction;
 use super::profiler::{RuntimeProfilePaths, RuntimeProfiler};
-use super::table_cell_list_edit::DeleteAction;
 use super::*;
 
 fn page_down_row_fits(remaining_height: f32, step_distance: f32, first_step: bool) -> bool {
@@ -250,7 +250,7 @@ fn multi_line_insertion_plans(
     buffer: &Buffer,
     cursors: &[(Cursor, bool)],
     action: MultiLineInsertion,
-) -> Vec<(table_cell_list_edit::Edit, bool)> {
+) -> Vec<(edit_plans::Edit, bool)> {
     cursors
         .iter()
         .map(|(cursor, primary)| {
@@ -266,14 +266,14 @@ fn multi_line_insertion_plans(
                     (end, text, caret)
                 }
             };
-            let mut edit = table_cell_list_edit::Edit::new(at..at, text);
+            let mut edit = edit_plans::Edit::new(at..at, text);
             edit.caret = caret;
             (edit, *primary)
         })
         .collect()
 }
 
-fn transpose_plan(buffer: &Buffer, cursor: Cursor) -> Option<table_cell_list_edit::Edit> {
+fn transpose_plan(buffer: &Buffer, cursor: Cursor) -> Option<edit_plans::Edit> {
     if cursor.has_selection() {
         return None;
     }
@@ -294,7 +294,7 @@ fn transpose_plan(buffer: &Buffer, cursor: Cursor) -> Option<table_cell_list_edi
     }
     let left = buffer.text_for_range(left_start..pivot);
     let right = buffer.text_for_range(pivot..right_end);
-    Some(table_cell_list_edit::Edit::new(
+    Some(edit_plans::Edit::new(
         left_start..right_end,
         format!("{right}{left}"),
     ))
@@ -326,7 +326,7 @@ fn multi_cursor_transpose_is_atomic_and_grapheme_aware() {
         .map(|(cursor, primary)| (transpose_plan(&buffer, *cursor).unwrap(), *primary))
         .collect();
     buffer.begin_edit_recording();
-    let resolved = table_cell_list_edit::apply(&mut buffer, &plans).unwrap();
+    let resolved = edit_plans::apply(&mut buffer, &plans).unwrap();
     assert_eq!(buffer.text(), "🙂ab\néxy");
     assert_eq!(resolved.len(), 2);
     let edits = buffer.finish_edit_recording();
@@ -357,7 +357,7 @@ fn multi_cursor_transpose_is_atomic_and_grapheme_aware() {
             false,
         ),
     ];
-    assert!(table_cell_list_edit::apply(&mut buffer, &overlapping).is_none());
+    assert!(edit_plans::apply(&mut buffer, &overlapping).is_none());
     assert_eq!(buffer.text(), source);
 }
 
@@ -445,7 +445,7 @@ fn multi_cursor_line_insertions_deduplicate_shared_lines_and_remap_carets() {
         ];
         let plans = multi_line_insertion_plans(&buffer, &cursors, action);
         buffer.begin_edit_recording();
-        let resolved = table_cell_list_edit::apply(&mut buffer, &plans).unwrap();
+        let resolved = edit_plans::apply(&mut buffer, &plans).unwrap();
         assert_eq!(buffer.text(), expected);
         assert!(resolved.iter().any(|(_, primary, _)| *primary));
         assert!(
@@ -919,8 +919,6 @@ impl EditorView {
     // ── Action handlers ─────────────────────────────────────────────
 
     fn finish_horizontal_cursor_move(&mut self, cx: &mut Context<Self>) {
-        self.table_handles.selection = None;
-        self.table_cell_selection = None;
         self.pending_scroll_to_cursor = false;
         self.pending_center_cursor_in_view = false;
         self.pause_blinking(cx);
@@ -1035,15 +1033,6 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if self.cancel_table_handle_press(cx) {
-            return;
-        }
-        let cleared_border = self.table_handles.selection.take().is_some();
-        let cleared_cells = self.table_cell_selection.take().is_some();
-        if cleared_border || cleared_cells {
-            cx.notify();
-            return;
-        }
         if self.cancel_line_drag(cx) {
             return;
         }
@@ -1090,15 +1079,6 @@ impl EditorView {
         }
         if self.slash_menu_start.is_some() {
             self.dismiss_slash_menu(cx);
-            return;
-        }
-        if self.table_boundary_caret.take().is_some() {
-            self.table_boundary_drag_origin = None;
-            cx.notify();
-            return;
-        }
-        if self.selected_handle.take().is_some() || self.table_drag.take().is_some() {
-            cx.notify();
             return;
         }
         if self.has_extra_cursors() {
@@ -1338,51 +1318,6 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.delete_table_cell_selection(cx) {
-            return;
-        }
-        if self.delete_table_border_selection(cx) {
-            return;
-        }
-        if let Some(boundary) = self.table_boundary_caret {
-            if boundary.side == TableBoundarySide::Below {
-                self.table_boundary_caret = None;
-                self.table_boundary_drag_origin = None;
-                self.table_delete_table(boundary.table_start_line, cx);
-                self.pause_blinking(cx);
-                return;
-            }
-            self.pause_blinking(cx);
-            cx.notify();
-            return;
-        }
-        if !self.has_extra_cursors() && self.backspace_blank_table_row() {
-            self.scroll_to_cursor();
-            self.pause_blinking(cx);
-            return;
-        }
-        if self.semantic_delete_touches_table(DeleteAction::Backward) {
-            self.capture_typing_scroll_guard();
-            self.checkpoint();
-            self.apply_semantic_delete(DeleteAction::Backward);
-            self.scroll_to_cursor();
-            self.pause_blinking(cx);
-            if let Some(start) = self.slash_menu_start {
-                if self.cursor.offset <= start {
-                    self.dismiss_slash_menu(cx);
-                } else {
-                    self.update_slash_filter(cx);
-                }
-            } else if self.wiki_link_start.is_some() {
-                self.sync_wiki_link_menu(cx);
-            } else {
-                self.maybe_open_wiki_link_menu_after_edit(cx);
-            }
-            return;
-        }
-        if self.backspace_empty_front_matter_row(cx) {
-            return;
-        }
         self.capture_typing_scroll_guard();
         self.checkpoint();
         let should_normalize_ordered_lists = self.active_tab_is_markdown();
@@ -1591,32 +1526,6 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.delete_table_cell_selection(cx) {
-            return;
-        }
-        if self.delete_table_border_selection(cx) {
-            return;
-        }
-        if let Some(boundary) = self.table_boundary_caret {
-            if boundary.side == TableBoundarySide::Below {
-                self.table_boundary_caret = None;
-                self.table_boundary_drag_origin = None;
-                self.table_delete_table(boundary.table_start_line, cx);
-                self.pause_blinking(cx);
-                return;
-            }
-            self.pause_blinking(cx);
-            cx.notify();
-            return;
-        }
-        if self.semantic_delete_touches_table(DeleteAction::Forward) {
-            self.capture_typing_scroll_guard();
-            self.checkpoint();
-            self.apply_semantic_delete(DeleteAction::Forward);
-            self.scroll_to_cursor();
-            self.pause_blinking(cx);
-            return;
-        }
         self.capture_typing_scroll_guard();
         self.checkpoint();
         let should_normalize_ordered_lists = self.active_tab_is_markdown();
@@ -1722,43 +1631,8 @@ impl EditorView {
             return;
         }
         let prev_offset = self.cursor.offset;
-        if !had_selection && self.move_table_cursor_horizontal(false) {
-            if self.table_boundary_caret.is_none() && self.cursor.offset != prev_offset {
-                self.maybe_auto_select_link_url(prev_offset, false, cx);
-            }
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
-        self.table_boundary_caret = None;
-        let (line, _col) = self.buffer.offset_to_line_col(self.cursor.offset);
-        let cell_ranges = self
-            .decorations
-            .get(line)
-            .and_then(|d| d.table_info.as_ref())
-            .filter(|ti| !ti.is_separator)
-            .map(|ti| ti.cell_ranges.clone());
         let previous = [self.cursor];
         self.cursor.move_left(&self.buffer);
-        if let Some(cell_ranges) = cell_ranges {
-            let (_, new_col) = self.buffer.offset_to_line_col(self.cursor.offset);
-            let mut jumped = false;
-            for i in 0..cell_ranges.len().saturating_sub(1) {
-                let gap_start = cell_ranges[i].end.saturating_add(1);
-                let gap_end = cell_ranges[i + 1].start;
-                if new_col >= gap_start && new_col < gap_end {
-                    let line_start = self.buffer.line_start(line);
-                    self.cursor
-                        .move_to(line_start + cell_ranges[i].end, &self.buffer);
-                    jumped = true;
-                    break;
-                }
-            }
-            if !jumped && !cell_ranges.is_empty() && new_col < cell_ranges[0].start {
-                let line_start = self.buffer.line_start(line);
-                self.cursor
-                    .move_to(line_start + cell_ranges[0].start, &self.buffer);
-            }
-        }
         self.skip_folded_caret_navigation(&previous);
         if !had_selection
             && self.cursor.offset != prev_offset
@@ -1784,7 +1658,6 @@ impl EditorView {
             self.sidebar_nav_right(cx);
             return;
         }
-        let had_selection = self.cursor.has_selection();
         self.reset_cursor_visual_targeting();
         if self.has_extra_cursors() {
             self.multi_cursor_move_right();
@@ -1792,36 +1665,8 @@ impl EditorView {
             return;
         }
         let prev_offset = self.cursor.offset;
-        if !had_selection && self.move_table_cursor_horizontal(true) {
-            if self.table_boundary_caret.is_none() && self.cursor.offset != prev_offset {
-                self.maybe_auto_select_link_url(prev_offset, false, cx);
-            }
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
-        self.table_boundary_caret = None;
-        let (line, _col) = self.buffer.offset_to_line_col(self.cursor.offset);
-        let cell_ranges = self
-            .decorations
-            .get(line)
-            .and_then(|d| d.table_info.as_ref())
-            .filter(|ti| !ti.is_separator)
-            .map(|ti| ti.cell_ranges.clone());
         let previous = [self.cursor];
         self.cursor.move_right(&self.buffer);
-        if let Some(cell_ranges) = cell_ranges {
-            let (_, new_col) = self.buffer.offset_to_line_col(self.cursor.offset);
-            for i in 0..cell_ranges.len().saturating_sub(1) {
-                let gap_start = cell_ranges[i].end.saturating_add(1);
-                let gap_end = cell_ranges[i + 1].start;
-                if new_col >= gap_start && new_col < gap_end {
-                    let line_start = self.buffer.line_start(line);
-                    self.cursor
-                        .move_to(line_start + cell_ranges[i + 1].start, &self.buffer);
-                    break;
-                }
-            }
-        }
         self.skip_folded_caret_navigation(&previous);
         self.maybe_auto_select_link_url(prev_offset, false, cx);
         self.finish_horizontal_cursor_move(cx);
@@ -1830,12 +1675,10 @@ impl EditorView {
         }
     }
 
-    pub(crate) fn on_up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_up(&mut self, _: &Up, _window: &mut Window, cx: &mut Context<Self>) {
         if self.move_line_diff_selection_vertical(false, false, cx) {
             return;
         }
-        self.table_handles.selection = None;
-        self.table_cell_selection = None;
         if self.sidebar_has_keyboard_focus() {
             self.sidebar_nav_up(cx);
             return;
@@ -1865,28 +1708,6 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.table_cursor_cell().is_some() {
-            if self.vertical_move_goal_x.is_none() {
-                self.vertical_move_goal_x =
-                    self.table_visual_x_for_offset(window, self.cursor.offset);
-            }
-            let goal_x = self.vertical_move_goal_x.unwrap_or_default();
-            if let Some(target) =
-                self.table_vertical_target(window, self.cursor.offset, false, goal_x)
-            {
-                let offset = self.apply_table_cursor_target(target);
-                self.cursor.move_to(offset, &self.buffer);
-                self.navigate_scroll_to_cursor();
-                self.pause_blinking(cx);
-                return;
-            }
-        }
-        if self.move_table_boundary_caret(false) {
-            self.navigate_scroll_to_cursor();
-            self.pause_blinking(cx);
-            cx.notify();
-            return;
-        }
         let previous = [self.cursor];
         let prev_offset = self.cursor.offset;
         if self.vertical_move_goal_x.is_none() {
@@ -1913,12 +1734,10 @@ impl EditorView {
         self.pause_blinking(cx);
     }
 
-    pub(crate) fn on_down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn on_down(&mut self, _: &Down, _window: &mut Window, cx: &mut Context<Self>) {
         if self.move_line_diff_selection_vertical(true, false, cx) {
             return;
         }
-        self.table_handles.selection = None;
-        self.table_cell_selection = None;
         if self.sidebar_has_keyboard_focus() {
             self.sidebar_nav_down(cx);
             return;
@@ -1948,28 +1767,6 @@ impl EditorView {
             self.multi_cursor_move_down();
             self.navigate_scroll_to_cursor();
             self.pause_blinking(cx);
-            return;
-        }
-        if self.table_cursor_cell().is_some() {
-            if self.vertical_move_goal_x.is_none() {
-                self.vertical_move_goal_x =
-                    self.table_visual_x_for_offset(window, self.cursor.offset);
-            }
-            let goal_x = self.vertical_move_goal_x.unwrap_or_default();
-            if let Some(target) =
-                self.table_vertical_target(window, self.cursor.offset, true, goal_x)
-            {
-                let offset = self.apply_table_cursor_target(target);
-                self.cursor.move_to(offset, &self.buffer);
-                self.navigate_scroll_to_cursor();
-                self.pause_blinking(cx);
-                return;
-            }
-        }
-        if self.move_table_boundary_caret(true) {
-            self.navigate_scroll_to_cursor();
-            self.pause_blinking(cx);
-            cx.notify();
             return;
         }
         let previous = [self.cursor];
@@ -2008,17 +1805,10 @@ impl EditorView {
             return;
         }
         let previous = [self.cursor];
-        self.table_boundary_caret = None;
         self.reset_cursor_visual_targeting();
-        let in_table = self.table_cell_for_offset(self.cursor.offset).is_some();
         if self.has_extra_cursors() {
             self.multi_cursor_select_left();
-        } else if let Some(target) = self.table_visible_horizontal_target(self.cursor.offset, false)
-        {
-            self.cursor.select_to(target, &self.buffer);
-        } else if let Some(target) = self.table_selection_exit_offset(false) {
-            self.cursor.select_to(target, &self.buffer);
-        } else if !in_table {
+        } else {
             self.cursor.select_left(&self.buffer);
         }
         self.skip_folded_selection_navigation(&previous);
@@ -2036,17 +1826,10 @@ impl EditorView {
             return;
         }
         let previous = [self.cursor];
-        self.table_boundary_caret = None;
         self.reset_cursor_visual_targeting();
-        let in_table = self.table_cell_for_offset(self.cursor.offset).is_some();
         if self.has_extra_cursors() {
             self.multi_cursor_select_right();
-        } else if let Some(target) = self.table_visible_horizontal_target(self.cursor.offset, true)
-        {
-            self.cursor.select_to(target, &self.buffer);
-        } else if let Some(target) = self.table_selection_exit_offset(true) {
-            self.cursor.select_to(target, &self.buffer);
-        } else if !in_table {
+        } else {
             self.cursor.select_right(&self.buffer);
         }
         self.skip_folded_selection_navigation(&previous);
@@ -2057,7 +1840,7 @@ impl EditorView {
     pub(crate) fn on_select_up(
         &mut self,
         _: &SelectUp,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.move_line_diff_selection_vertical(false, true, cx) {
@@ -2067,40 +1850,25 @@ impl EditorView {
         let previous_row = self
             .cursor_visual_position(self.cursor.offset)
             .map(|(row, _)| row);
-        self.table_boundary_caret = None;
         if self.has_extra_cursors() {
             self.reset_cursor_visual_targeting();
             self.multi_cursor_select_up();
         } else {
-            let in_table = self.table_cell_for_offset(self.cursor.offset).is_some();
             if self.vertical_move_goal_x.is_none() {
-                self.vertical_move_goal_x = self
-                    .table_visual_x_for_offset(window, self.cursor.offset)
-                    .or_else(|| self.cursor_visual_x(self.cursor.offset));
+                self.vertical_move_goal_x = self.cursor_visual_x(self.cursor.offset);
             }
             let goal_x = self.vertical_move_goal_x.unwrap_or_default();
-            if let Some(target) =
-                self.table_vertical_target(window, self.cursor.offset, false, goal_x)
-            {
-                let offset = self.apply_table_cursor_target(target);
+            if let Some(offset) = self.offset_for_visual_up(self.cursor.offset) {
                 self.cursor.select_to(offset, &self.buffer);
-            } else if !in_table && let Some(offset) = self.offset_for_visual_up(self.cursor.offset)
-            {
-                self.cursor.select_to(offset, &self.buffer);
-            } else if let Some(offset) = self.table_selection_exit_offset(false) {
-                self.cursor.select_to(offset, &self.buffer);
-                self.clear_wrap_boundary_affinity();
-            } else if !in_table {
+            } else {
                 self.cursor.select_up(&self.buffer);
             }
-            if !in_table {
-                self.update_wrap_boundary_affinity_for_vertical_move(
-                    previous[0].offset,
-                    previous_row,
-                    false,
-                    goal_x,
-                );
-            }
+            self.update_wrap_boundary_affinity_for_vertical_move(
+                previous[0].offset,
+                previous_row,
+                false,
+                goal_x,
+            );
         }
         self.skip_folded_selection_navigation(&previous);
         self.dedup_cursors();
@@ -2111,7 +1879,7 @@ impl EditorView {
     pub(crate) fn on_select_down(
         &mut self,
         _: &SelectDown,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.move_line_diff_selection_vertical(true, true, cx) {
@@ -2121,47 +1889,30 @@ impl EditorView {
         let previous_row = self
             .cursor_visual_position(self.cursor.offset)
             .map(|(row, _)| row);
-        self.table_boundary_caret = None;
         if self.has_extra_cursors() {
             self.reset_cursor_visual_targeting();
             self.multi_cursor_select_down();
         } else {
-            let in_table = self.table_cell_for_offset(self.cursor.offset).is_some();
             if self.vertical_move_goal_x.is_none() {
-                self.vertical_move_goal_x = self
-                    .table_visual_x_for_offset(window, self.cursor.offset)
-                    .or_else(|| self.cursor_visual_x(self.cursor.offset));
+                self.vertical_move_goal_x = self.cursor_visual_x(self.cursor.offset);
             }
             let goal_x = self.vertical_move_goal_x.unwrap_or_default();
-            if let Some(target) =
-                self.table_vertical_target(window, self.cursor.offset, true, goal_x)
-            {
-                let offset = self.apply_table_cursor_target(target);
-                self.cursor.select_to(offset, &self.buffer);
-            } else if !in_table
-                && self
-                    .collapsed_front_matter_range()
-                    .is_some_and(|hidden| hidden.end >= self.buffer.line_count())
+            if self
+                .collapsed_front_matter_range()
+                .is_some_and(|hidden| hidden.end >= self.buffer.line_count())
             {
                 self.cursor.select_to(self.buffer.len(), &self.buffer);
-            } else if !in_table
-                && let Some(offset) = self.offset_for_visual_down(self.cursor.offset)
-            {
+            } else if let Some(offset) = self.offset_for_visual_down(self.cursor.offset) {
                 self.cursor.select_to(offset, &self.buffer);
-            } else if let Some(offset) = self.table_selection_exit_offset(true) {
-                self.cursor.select_to(offset, &self.buffer);
-                self.clear_wrap_boundary_affinity();
-            } else if !in_table {
+            } else {
                 self.cursor.select_down(&self.buffer);
             }
-            if !in_table {
-                self.update_wrap_boundary_affinity_for_vertical_move(
-                    previous[0].offset,
-                    previous_row,
-                    true,
-                    goal_x,
-                );
-            }
+            self.update_wrap_boundary_affinity_for_vertical_move(
+                previous[0].offset,
+                previous_row,
+                true,
+                goal_x,
+            );
         }
         self.skip_folded_selection_navigation(&previous);
         self.dedup_cursors();
@@ -2175,7 +1926,6 @@ impl EditorView {
             self.move_line_diff_selection_document_edge(true, true, cx);
             return;
         }
-        self.table_boundary_caret = None;
         self.cursor.select_all(&self.buffer);
         self.unfold_cursor_regions();
         self.pause_blinking(cx);
@@ -2185,15 +1935,6 @@ impl EditorView {
         if self.move_line_diff_selection_line_edge(false, false, cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
-        if self.move_table_cursors_to_cell_edge(true, false) {
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
-        self.table_boundary_caret = None;
         self.reset_cursor_visual_targeting();
         if self.has_extra_cursors() {
             self.multi_cursor_move_to_line_start();
@@ -2207,15 +1948,6 @@ impl EditorView {
         if self.move_line_diff_selection_line_edge(true, false, cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
-        if self.move_table_cursors_to_cell_edge(false, false) {
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
-        self.table_boundary_caret = None;
         self.reset_cursor_visual_targeting();
         if self.has_extra_cursors() {
             self.multi_cursor_move_to_line_end();
@@ -2234,15 +1966,6 @@ impl EditorView {
         if self.move_line_diff_selection_line_edge(false, true, cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
-        if self.move_table_cursors_to_cell_edge(true, true) {
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
-        self.table_boundary_caret = None;
         if self.has_extra_cursors() {
             self.multi_cursor_select_to_line_start();
         } else {
@@ -2255,15 +1978,6 @@ impl EditorView {
         if self.move_line_diff_selection_line_edge(true, true, cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
-        if self.move_table_cursors_to_cell_edge(false, true) {
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
-        self.table_boundary_caret = None;
         if self.has_extra_cursors() {
             self.multi_cursor_select_to_line_end();
         } else {
@@ -2300,23 +2014,6 @@ impl EditorView {
         true
     }
 
-    fn insert_table_cell_break(&mut self, soft: bool, cx: &mut Context<Self>) -> bool {
-        if self.has_extra_cursors() {
-            return false;
-        }
-        let Some(plan) = self.table_cell_enter_plan(self.cursor, soft) else {
-            return false;
-        };
-
-        self.pending_code_fence = None;
-        self.checkpoint();
-        self.queue_non_markdown_line_display_transfer(&plan.range, &plan.text);
-        self.apply_table_aware_cursor_plans(vec![(plan, true)]);
-        self.scroll_to_cursor();
-        self.pause_blinking(cx);
-        true
-    }
-
     pub(crate) fn on_enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_has_keyboard_focus() {
             if self.sidebar_edit.is_some() {
@@ -2325,17 +2022,6 @@ impl EditorView {
                 self.sidebar_confirm_focused(cx);
             }
             return;
-        }
-        if !self.source_mode && self.table_boundary_caret.is_some() {
-            if !self.begin_content_edit(cx) {
-                return;
-            }
-            if self.insert_front_matter_break(cx) {
-                return;
-            }
-            if self.insert_line_at_table_boundary(cx) {
-                return;
-            }
         }
         if !self.begin_content_edit(cx) {
             return;
@@ -2400,10 +2086,7 @@ impl EditorView {
             self.commit_sidebar_edit(cx);
             return;
         }
-        if self.insert_front_matter_break(cx) {
-            return;
-        }
-        if self.insert_table_cell_break(false, cx) {
+        if self.insert_front_matter_plain_break(cx) {
             return;
         }
         let pending_fence = self
@@ -2666,14 +2349,7 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.insert_front_matter_break(cx) {
-            return;
-        }
-        if self.table_boundary_caret.is_some() {
-            let _ = self.insert_line_at_table_boundary(cx);
-            return;
-        }
-        if self.insert_table_cell_break(true, cx) {
+        if self.insert_front_matter_plain_break(cx) {
             return;
         }
         self.pending_code_fence = None;
@@ -2694,18 +2370,6 @@ impl EditorView {
         }
         if self.source_mode && self.offset_in_code_context(self.cursor.offset) {
             self.indent_code_selection(true, cx);
-            return;
-        }
-        if self.table_boundary_caret.is_some() {
-            let _ = self.move_table_cursor_horizontal(true);
-            self.pause_blinking(cx);
-            cx.notify();
-            return;
-        }
-        if self.indent_table_cell_lists(true, cx) {
-            return;
-        }
-        if self.table_move_to_adjacent_cell(true, cx) {
             return;
         }
         self.checkpoint();
@@ -2745,18 +2409,6 @@ impl EditorView {
             self.indent_code_selection(false, cx);
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            let _ = self.move_table_cursor_horizontal(false);
-            self.pause_blinking(cx);
-            cx.notify();
-            return;
-        }
-        if self.indent_table_cell_lists(false, cx) {
-            return;
-        }
-        if self.table_move_to_adjacent_cell(false, cx) {
-            return;
-        }
         self.checkpoint();
         let (line_indices, has_selection, has_list_line) =
             self.collect_line_indices_for_block_indent();
@@ -2790,46 +2442,11 @@ impl EditorView {
         if self.copy_line_diff_selection_to_clipboard(cx) {
             return;
         }
-        if let Some(text) = self.copy_table_cell_selection() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            return;
-        }
-        if let Some(text) = self.copy_table_border_selection() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            return;
-        }
-        if let Some(range) = self.table_boundary_block_range() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                self.buffer.text_for_range(range).to_string(),
-            ));
-            return;
-        }
         self.copy_selection_to_clipboard(cx);
     }
 
     pub(crate) fn on_cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         if self.line_diff_selection.is_some() {
-            return;
-        }
-        if self.table_cell_selection.is_some() {
-            self.cut_table_cell_selection(cx);
-            return;
-        }
-        if self.table_handles.selection.is_some() {
-            self.cut_table_border_selection(cx);
-            return;
-        }
-        if let Some(boundary) = self.table_boundary_caret
-            && let Some(range) = self.table_boundary_block_range()
-            && self.begin_content_edit(cx)
-        {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                self.buffer.text_for_range(range).to_string(),
-            ));
-            self.table_boundary_caret = None;
-            self.table_boundary_drag_origin = None;
-            self.table_delete_table(boundary.table_start_line, cx);
-            self.pause_blinking(cx);
             return;
         }
         self.cut_selection_to_clipboard(cx);
@@ -2849,17 +2466,6 @@ impl EditorView {
             return;
         }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            if self.table_cell_selection.is_some() {
-                self.paste_table_cell_selection(&text, true, cx);
-                return;
-            }
-            if self.table_handles.selection.is_some() {
-                self.paste_table_border_selection(&text, cx);
-                return;
-            }
-            if self.table_boundary_caret.is_some() && !self.insert_line_at_table_boundary(cx) {
-                return;
-            }
             self.insert_pasted_text(&text, cx);
         }
     }
@@ -2882,23 +2488,11 @@ impl EditorView {
         if self.move_line_diff_selection_word(false, false, cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            let _ = self.move_table_cursor_horizontal(false);
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
         if self.has_extra_cursors() {
             self.multi_cursor_move_word_left();
         } else {
             let previous = [self.cursor];
-            let current = self.cursor.offset;
-            let mut probe = self.cursor;
-            probe.move_word_left(&self.buffer);
-            if let Some(target) = self.table_visible_word_target(current, probe.offset, false) {
-                self.cursor.move_to(target, &self.buffer);
-            } else if self.table_cell_for_offset(current).is_none() {
-                self.cursor = probe;
-            }
+            self.cursor.move_word_left(&self.buffer);
             self.skip_folded_caret_navigation(&previous);
         }
         self.finish_horizontal_cursor_move(cx);
@@ -2913,23 +2507,11 @@ impl EditorView {
         if self.move_line_diff_selection_word(true, false, cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            let _ = self.move_table_cursor_horizontal(true);
-            self.finish_horizontal_cursor_move(cx);
-            return;
-        }
         if self.has_extra_cursors() {
             self.multi_cursor_move_word_right();
         } else {
             let previous = [self.cursor];
-            let current = self.cursor.offset;
-            let mut probe = self.cursor;
-            probe.move_word_right(&self.buffer);
-            if let Some(target) = self.table_visible_word_target(current, probe.offset, true) {
-                self.cursor.move_to(target, &self.buffer);
-            } else if self.table_cell_for_offset(current).is_none() {
-                self.cursor = probe;
-            }
+            self.cursor.move_word_right(&self.buffer);
             self.skip_folded_caret_navigation(&previous);
         }
         self.finish_horizontal_cursor_move(cx);
@@ -2945,16 +2527,8 @@ impl EditorView {
             return;
         }
         let previous = self.all_cursors_snapshot();
-        self.table_boundary_caret = None;
         self.reset_cursor_visual_targeting();
-        let current = self.cursor.offset;
-        let mut probe = self.cursor;
-        probe.select_word_left(&self.buffer);
-        if let Some(target) = self.table_visible_word_target(current, probe.offset, false) {
-            self.cursor.select_to(target, &self.buffer);
-        } else if self.table_cell_for_offset(current).is_none() {
-            self.cursor = probe;
-        }
+        self.cursor.select_word_left(&self.buffer);
         for cursor in &mut self.extra_cursors {
             cursor.select_word_left(&self.buffer);
         }
@@ -2973,16 +2547,8 @@ impl EditorView {
             return;
         }
         let previous = self.all_cursors_snapshot();
-        self.table_boundary_caret = None;
         self.reset_cursor_visual_targeting();
-        let current = self.cursor.offset;
-        let mut probe = self.cursor;
-        probe.select_word_right(&self.buffer);
-        if let Some(target) = self.table_visible_word_target(current, probe.offset, true) {
-            self.cursor.select_to(target, &self.buffer);
-        } else if self.table_cell_for_offset(current).is_none() {
-            self.cursor = probe;
-        }
+        self.cursor.select_word_right(&self.buffer);
         for cursor in &mut self.extra_cursors {
             cursor.select_word_right(&self.buffer);
         }
@@ -3001,7 +2567,6 @@ impl EditorView {
             return;
         }
         let previous = self.all_cursors_snapshot();
-        self.table_boundary_caret = None;
         self.cursor.move_to(0, &self.buffer);
         for cursor in &mut self.extra_cursors {
             cursor.move_to(0, &self.buffer);
@@ -3022,7 +2587,6 @@ impl EditorView {
             return;
         }
         let previous = self.all_cursors_snapshot();
-        self.table_boundary_caret = None;
         let end = self.buffer.len();
         self.cursor.move_to(end, &self.buffer);
         for cursor in &mut self.extra_cursors {
@@ -3044,7 +2608,6 @@ impl EditorView {
             return;
         }
         let previous = self.all_cursors_snapshot();
-        self.table_boundary_caret = None;
         self.cursor.select_to(0, &self.buffer);
         for cursor in &mut self.extra_cursors {
             cursor.select_to(0, &self.buffer);
@@ -3065,7 +2628,6 @@ impl EditorView {
             return;
         }
         let previous = self.all_cursors_snapshot();
-        self.table_boundary_caret = None;
         let end = self.buffer.len();
         self.cursor.select_to(end, &self.buffer);
         for cursor in &mut self.extra_cursors {
@@ -3086,10 +2648,6 @@ impl EditorView {
             return;
         }
         if self.handle_folded_boundary_delete(DeleteAction::LineBoundary { to_start, kill }) {
-            self.pause_blinking(cx);
-            return;
-        }
-        if self.table_boundary_caret.is_some() {
             self.pause_blinking(cx);
             return;
         }
@@ -3136,9 +2694,6 @@ impl EditorView {
         if text.is_empty() {
             return;
         }
-        if self.table_boundary_caret.is_some() && !self.insert_line_at_table_boundary(cx) {
-            return;
-        }
         self.insert_pasted_text(&text, cx);
     }
 
@@ -3148,10 +2703,6 @@ impl EditorView {
             return;
         }
         if self.has_extra_cursors() {
-            if self.table_boundary_caret.is_some() {
-                self.pause_blinking(cx);
-                return;
-            }
             self.unfold_cursor_regions();
             let plans: Option<Vec<_>> = self
                 .cursor_states_with_primary_flag()
@@ -3164,7 +2715,7 @@ impl EditorView {
             if let Some(plans) = plans {
                 self.checkpoint();
                 self.pending_line_display_transfer = None;
-                if self.apply_table_aware_cursor_plans(plans) {
+                if self.apply_cursor_plans(plans) {
                     self.mark_active_tab_dirty();
                     self.scroll_to_cursor();
                 }
@@ -3173,17 +2724,13 @@ impl EditorView {
             return;
         }
         self.skip_folded_anchor_for_line_break();
-        if self.table_boundary_caret.is_some() {
-            let _ = self.insert_line_at_table_boundary(cx);
-            return;
-        }
         let Some(plan) = self.semantic_open_line_plan() else {
             self.pause_blinking(cx);
             return;
         };
         self.checkpoint();
         self.queue_non_markdown_line_display_transfer(&plan.range, &plan.text);
-        self.apply_table_aware_cursor_plans(vec![(plan, true)]);
+        self.apply_cursor_plans(vec![(plan, true)]);
         self.scroll_to_cursor();
         self.pause_blinking(cx);
     }
@@ -3198,24 +2745,8 @@ impl EditorView {
         if !self.begin_content_edit(cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() || self.table_cursor_cell().is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
         if self.has_extra_cursors() {
             let cursors = self.cursor_states_with_primary_flag();
-            if self.active_tab_is_markdown()
-                && self.table_source.is_none()
-                && cursors.iter().any(|(cursor, _)| {
-                    let line = self.buffer.offset_to_line_col(cursor.offset).0;
-                    self.decorations
-                        .get(line)
-                        .is_some_and(|dec| dec.table_info.is_some())
-                })
-            {
-                self.pause_blinking(cx);
-                return;
-            }
             let plans: Option<Vec<_>> = cursors
                 .into_iter()
                 .map(|(cursor, primary)| transpose_plan(&self.buffer, cursor).map(|p| (p, primary)))
@@ -3223,7 +2754,7 @@ impl EditorView {
             if let Some(plans) = plans {
                 self.checkpoint();
                 self.pending_line_display_transfer = None;
-                if self.apply_table_aware_cursor_plans(plans) {
+                if self.apply_cursor_plans(plans) {
                     self.mark_active_tab_dirty();
                     self.scroll_to_cursor();
                 }
@@ -3310,7 +2841,6 @@ impl EditorView {
         }
         let goal_x = self
             .vertical_move_goal_x
-            .or_else(|| self.table_visual_x_for_offset(window, self.cursor.offset))
             .or_else(|| self.cursor_visual_x(self.cursor.offset))
             .unwrap_or_default();
         self.vertical_move_goal_x = Some(goal_x);
@@ -3320,16 +2850,12 @@ impl EditorView {
             let before_affinity = self.wrap_boundary_affinity_for_offset(before);
             let before_bounds =
                 self.document_row_bounds_for_offset(window, before, before_affinity);
-            let target = self
-                .table_vertical_target(window, before, true, goal_x)
-                .or_else(|| {
-                    self.offset_for_visual_down(before).map(|offset| {
-                        (
-                            offset,
-                            self.wrap_boundary_affinity_for_goal_x(offset, goal_x),
-                        )
-                    })
-                });
+            let target = self.offset_for_visual_down(before).map(|offset| {
+                (
+                    offset,
+                    self.wrap_boundary_affinity_for_goal_x(offset, goal_x),
+                )
+            });
             let fallback_height = before_bounds
                 .map(|(top, bottom)| bottom - top)
                 .unwrap_or(line_height)
@@ -3376,10 +2902,6 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
         self.checkpoint();
         let cursor_line_before = self.cursor_line();
         let cursor_had_inline_headroom = self.primary_cursor_has_inline_edit_headroom();
@@ -3404,10 +2926,6 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
         self.checkpoint();
         let cursor_line_before = self.cursor_line();
         let cursor_had_inline_headroom = self.primary_cursor_has_inline_edit_headroom();
@@ -3426,12 +2944,11 @@ impl EditorView {
             return false;
         }
         self.prepare_markdown_format_context();
-        self.table_boundary_caret.is_none() || self.insert_line_at_table_boundary(cx)
+        true
     }
 
     fn begin_markdown_block_format_edit(&mut self, cx: &mut Context<Self>) -> bool {
-        (self.table_boundary_caret.is_some() || self.table_block_format_allowed(false))
-            && self.begin_markdown_format_edit(cx)
+        self.begin_markdown_format_edit(cx)
     }
 
     pub(crate) fn on_toggle_bold(
@@ -3983,7 +3500,7 @@ impl EditorView {
             action,
         );
         self.checkpoint();
-        self.apply_table_aware_cursor_plans(plans);
+        self.apply_cursor_plans(plans);
         self.mark_active_tab_dirty();
         self.scroll_to_cursor();
         self.pause_blinking(cx);
@@ -4083,10 +3600,6 @@ impl EditorView {
         if !self.begin_content_edit(cx) {
             return;
         }
-        if self.table_boundary_caret.is_some() {
-            self.pause_blinking(cx);
-            return;
-        }
         self.checkpoint();
         if self.apply_semantic_delete(DeleteAction::Line) {
             self.mark_active_tab_dirty();
@@ -4157,7 +3670,6 @@ impl EditorView {
                 })
                 .collect(),
         );
-        self.table_boundary_caret = None;
         self.clear_marked_ranges();
         self.reset_cursor_visual_targeting();
         self.mark_active_tab_dirty();

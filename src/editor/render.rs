@@ -65,12 +65,15 @@ mod tests {
     fn global_sidebar_toggle_stays_visible_in_both_editor_modes(cx: &mut gpui::TestAppContext) {
         use super::*;
 
+        // Editor/search work completes on real fs threads and wakes this
+        // scheduler off-thread; upstream treats that as non-determinism
+        // unless parking is allowed.
+        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
         let (editor, cx) = cx.add_window_view(|_, cx| {
             let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
             editor.embedded_editor = false;
-            editor.workspaces = vec![root.clone()];
             editor.sidebar_root = root;
             editor.sidebar_visible = true;
             editor.styles.ui.spec.animations_enabled = false;
@@ -100,7 +103,6 @@ mod tests {
         }
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.workspaces.clear();
                 editor.sidebar_root = PathBuf::new();
                 editor.ui_language = UiLanguage::English;
                 cx.notify();
@@ -126,11 +128,20 @@ mod tests {
                 editor.update(cx, |editor, cx| editor.close_context_menu_immediately(cx))
             });
         }
+        // Drain background fs work so no completion wakes this test's
+        // scheduler after it has finished (upstream test scheduler
+        // treats that as non-determinism).
+        for _ in 0..20 {
+            crate::platform::fs_task::wait_for_idle();
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            cx.run_until_parked();
+        }
     }
 
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
-    fn sidebar_renders_with_root_but_no_registered_workspace(cx: &mut gpui::TestAppContext) {
+    fn sidebar_renders_with_root(cx: &mut gpui::TestAppContext) {
         use super::*;
 
         let directory = tempfile::tempdir().unwrap();
@@ -147,7 +158,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, cx| {
             let editor = editor.read(cx);
-            assert!(editor.workspaces.is_empty());
+            assert_eq!(editor.sidebar_root, root);
             assert!(editor.should_render_sidebar_panel());
         });
         assert!(cx.debug_bounds("sidebar-tree-region").is_some());
@@ -255,8 +266,7 @@ impl EditorView {
         let sidebar_background = self.sidebar_width()
             > self.window_controls_leading_inset() + self.tab_bar_height() * 0.5;
         let style = self.styles.sidebar_visibility_button(sidebar_background);
-        let has_workspace =
-            !self.workspaces.is_empty() || !self.sidebar_root.as_os_str().is_empty();
+        let has_workspace = !self.sidebar_root.as_os_str().is_empty();
         let title = if !has_workspace {
             self.t(crate::i18n::TextKey::OpenFolder)
         } else {
@@ -691,6 +701,7 @@ impl EditorView {
                                 gpui::size(px(icon_size), px(icon_size)),
                             ),
                             icon_path.into(),
+                            None,
                             gpui::TransformationMatrix::default(),
                             color,
                             cx,
@@ -749,22 +760,10 @@ impl Render for EditorView {
         self.sync_system_appearance(window, cx);
         self.sync_system_motion(window, cx);
         self.presentation_window = Some(window.window_handle());
-        if std::mem::take(&mut self.theme_color_transition_pending) || !self.animations_enabled() {
-            window.start_color_transition(
-                self.styles
-                    .ui
-                    .spec
-                    .motion_duration(self.styles.ui.spec.theme_motion_duration),
-                self.styles.ui.spec.easing,
-            );
-        }
-        window.set_hover_transition(
-            self.styles
-                .ui
-                .spec
-                .motion_duration(self.styles.ui.spec.hover_motion_duration),
-            self.styles.ui.spec.easing,
-        );
+        // Theme changes snap: upstream GPUI has no scene-wide color
+        // transition (the vendored fork added one). Hover transitions are
+        // driven per-control from motion::hover_progress instead.
+        let _ = std::mem::take(&mut self.theme_color_transition_pending);
         self.sync_workspace_search_width_animation(cx);
         #[cfg(not(target_os = "macos"))]
         {
@@ -794,11 +793,9 @@ impl Render for EditorView {
         self.sync_command_window(window, cx);
         if !window.is_window_active() {
             self.cancel_line_drag(cx);
-            self.cancel_table_handle_press(cx);
-            self.clear_table_handle_hover(cx);
         }
         if self.pending_editor_focus {
-            window.focus(&self.focus_handle(cx));
+            window.focus(&self.focus_handle(cx), cx);
             self.pending_editor_focus = false;
         }
         if self.focus_handle.is_focused(window) && self.active_tab_supports_text_buffer() {
@@ -833,32 +830,6 @@ impl Render for EditorView {
             canvas(
                 |_, _, _| (),
                 move |_, _, window, _cx| {
-                    window.on_mouse_event({
-                        let editor = editor.clone();
-                        move |event: &MouseMoveEvent, phase, _, cx| {
-                            if phase.capture()
-                                && editor.update(cx, |this, cx| {
-                                    this.update_table_handle_press(event, cx)
-                                })
-                            {
-                                cx.stop_propagation();
-                            }
-                        }
-                    });
-                    window.on_mouse_event({
-                        let editor = editor.clone();
-                        move |event: &MouseUpEvent, phase, window, cx| {
-                            if phase.capture()
-                                && event.button == MouseButton::Left
-                                && editor.update(cx, |this, cx| {
-                                    this.finish_table_handle_press(event, window, cx)
-                                })
-                            {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }
-                    });
                     window.on_mouse_event({
                         let editor = editor.clone();
                         move |event: &MouseMoveEvent, phase, _, cx| {
@@ -1228,7 +1199,6 @@ impl Render for EditorView {
                 ));
             this
         })
-        .on_action(cx.listener(Self::on_switch_workspace_command))
         .on_action(cx.listener(Self::on_move_tab_command))
         .on_action(cx.listener(|this, _: &crate::actions::PinTab, _, cx| {
             if let Some(tab) = this.active_tab_id.clone() {

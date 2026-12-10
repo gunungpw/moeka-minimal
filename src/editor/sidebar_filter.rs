@@ -27,22 +27,6 @@ pub(super) struct SidebarFilter {
     pub(super) items: Rc<Vec<SidebarItem>>,
 }
 
-impl SidebarFilter {
-    pub(super) fn finish_request(&mut self, request: &Arc<AtomicBool>) {
-        if Arc::ptr_eq(&self.cancel, request) {
-            self.running = false;
-        }
-    }
-
-    pub(super) fn suspend(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-        self.generation = self.generation.wrapping_add(1);
-        self.debounce = None;
-        self.requested_epoch = None;
-        self.index = None;
-    }
-}
-
 fn scan_filter_index(
     root: &std::path::Path,
     sort: SidebarSortMode,
@@ -213,7 +197,8 @@ impl EditorView {
         self.sync_sidebar_width_animation(cx);
         self.ensure_sidebar_filter_input(cx);
         if let Some(input) = &self.sidebar_filter.input {
-            input.read(cx).focus_handle.focus(window);
+            let handle = input.read(cx).focus_handle.clone();
+            handle.focus(window, cx);
         }
         cx.notify();
     }
@@ -365,9 +350,6 @@ impl EditorView {
             .await;
             this.update(cx, |this, cx| {
                 if !Arc::ptr_eq(&this.sidebar_filter.cancel, &request) {
-                    if let Some(state) = this.workspace_states.get_mut(&root) {
-                        state.tree.finish_filter_request(&request);
-                    }
                     return;
                 }
                 this.sidebar_filter.running = false;
@@ -429,7 +411,8 @@ impl EditorView {
     fn clear_sidebar_filter(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.clear_sidebar_filter_text(cx);
         if let Some(input) = &self.sidebar_filter.input {
-            input.read(cx).focus_handle.focus(window);
+            let handle = input.read(cx).focus_handle.clone();
+            handle.focus(window, cx);
         }
     }
 
@@ -507,73 +490,6 @@ impl EditorView {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(feature = "gpui-test-support")]
-    #[gpui::test]
-    fn workspace_filter_keeps_input_results_and_scroll_without_reusing_another_request(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use gpui::AppContext as _;
-        let directory = tempfile::tempdir().unwrap();
-        let roots = [directory.path().join("a"), directory.path().join("b")];
-        for root in &roots {
-            moeka_fs::local::native::create_dir(root).unwrap();
-        }
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
-        let (input, results, request) = editor.update(cx, |editor, cx| {
-            editor.workspaces = roots.to_vec();
-            editor.sidebar_root = roots[0].clone();
-            editor.ensure_sidebar_filter_input(cx);
-            let input = editor.sidebar_filter.input.clone().unwrap();
-            input.update(cx, |input, cx| input.set_text("note", cx));
-            editor.sidebar_filter.query = "note".into();
-            editor.sidebar_filter.items = Rc::new(vec![SidebarItem {
-                name: "note.md".into(),
-                path: roots[0].join("note.md"),
-                depth: 1,
-                is_dir: false,
-                is_expanded: false,
-            }]);
-            editor.sidebar_filter.running = true;
-            let request = editor.sidebar_filter.cancel.clone();
-            let results = editor.sidebar_filter.items.clone();
-            editor.pending_sidebar_scroll_top.set(None);
-            editor
-                .sidebar_scroll_handle
-                .set_offset(gpui::point(px(0.0), px(-50.0)));
-            editor.switch_workspace(roots[1].clone(), cx);
-            editor.ensure_sidebar_filter_input(cx);
-            editor.sidebar_filter.running = true;
-            assert_ne!(editor.sidebar_filter.input.as_ref(), Some(&input));
-            editor
-                .workspace_states
-                .get_mut(&roots[0])
-                .unwrap()
-                .tree
-                .finish_filter_request(&request);
-            assert!(
-                editor.sidebar_filter.running,
-                "a hidden request must not release the current worker"
-            );
-            (input, results, request)
-        });
-        input.update(cx, |_, cx| {
-            cx.emit(crate::text_input::TextInputEvent::Changed)
-        });
-        cx.run_until_parked();
-        editor.update(cx, |editor, cx| {
-            assert!(!editor.sidebar_filter_active());
-            editor.switch_workspace(roots[0].clone(), cx);
-            assert_eq!(editor.sidebar_filter.input.as_ref(), Some(&input));
-            assert_eq!(input.read(cx).text(), "note");
-            assert_eq!(editor.sidebar_filter.query, "note");
-            assert!(Rc::ptr_eq(&editor.sidebar_filter.items, &results));
-            assert!(!editor.sidebar_filter.running);
-            assert!(request.load(Ordering::Relaxed));
-            assert_eq!(editor.sidebar_scroll_handle.offset().y, px(-50.0));
-        });
-    }
 
     #[test]
     fn filter_highlights_preserve_original_unicode_byte_ranges() {
@@ -776,8 +692,7 @@ mod tests {
         .collect();
         let input = editor.update(cx, |editor, cx| {
             editor.sidebar_root = "workspace".into();
-            let workspace = editor.active_starred_workspace_key();
-            editor.app_settings.stars_for_mut(&workspace).files = stars.clone();
+            editor.app_settings.starred_files = stars.clone();
             editor.sidebar_items_dirty = false;
             editor.sidebar_items_cache = Rc::new(vec![entries()[7].item.clone()]);
             editor.ensure_sidebar_filter_input(cx);
@@ -828,14 +743,7 @@ mod tests {
                     editor.sidebar_visible_starred_count(),
                     editor.visible_starred_sidebar_files().len()
                 );
-                assert_eq!(
-                    editor
-                        .app_settings
-                        .stars_for(&editor.active_starred_workspace_key())
-                        .unwrap()
-                        .files,
-                    stars
-                );
+                assert_eq!(editor.app_settings.starred_files, stars);
                 if query == " DESPUÉS " {
                     assert_eq!(editor.sidebar_filter_match_ranges("DESPUÉS.md"), vec![0..8]);
                 }
@@ -883,14 +791,14 @@ mod tests {
             window_cx.update(|window, cx| {
                 window.activate_window();
                 input.update(cx, |input, cx| {
-                    input.focus_handle.focus(window);
+                    input.focus_handle.focus(window, cx);
                     input.set_text("note", cx);
                     cx.emit(crate::text_input::TextInputEvent::Changed);
                 });
             });
             window_cx.run_until_parked();
             if blur {
-                window_cx.update(|window, _| window.blur());
+                window_cx.update(|window, cx| window.blur(cx));
             } else {
                 window_cx.simulate_keystrokes("escape");
             }
@@ -917,7 +825,7 @@ mod tests {
                 editor.workspace_search_query = "note".into();
                 editor.workspace_search_include = "*.md".into();
                 editor.workspace_search_exclude = "temp".into();
-                window.focus(&editor.focus_handle);
+                window.focus(&editor.focus_handle, cx);
             });
         });
         window_cx.simulate_keystrokes("escape");

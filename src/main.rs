@@ -23,6 +23,7 @@ mod table_ops;
 mod text_input;
 mod theme;
 mod ui;
+mod wrapped_line;
 
 use crate::i18n::system_application_display_name;
 use moeka_fs::local::native as local_fs;
@@ -222,10 +223,7 @@ fn open_launch_paths_with_policy(
             }
             this.update(cx, |editor, cx| {
                 for dir in dirs {
-                    if !editor.workspaces.contains(&dir) {
-                        editor.workspaces.push(dir.clone());
-                    }
-                    editor.switch_workspace(dir, cx);
+                    editor.set_notes_folder(dir, cx);
                 }
                 let file_count = files.len();
                 for (index, path) in files.into_iter().enumerate() {
@@ -379,25 +377,28 @@ fn configure_editor_window(window: &mut Window, _remember_main_window_frame: boo
     }
 }
 
-fn open_editor_window(
-    cx: &mut App,
+async fn open_editor_window(
+    cx: &mut AsyncApp,
+    options: WindowOptions,
     restore_session: bool,
 ) -> anyhow::Result<WindowHandle<EditorView>> {
-    let options = editor_window_options(cx);
-    let handle = cx.open_window(options, |window, cx| {
-        configure_editor_window(window, true);
-        let view = cx.new(|cx| {
-            if restore_session {
-                EditorView::new(cx)
-            } else {
-                EditorView::new_without_session(cx)
-            }
-        });
-        window.focus(&view.focus_handle(cx));
-        window.activate_window();
-        view
-    })?;
-    cx.activate(true);
+    let task = cx.update(|cx| {
+        cx.open_window(options, move |window, cx| {
+            configure_editor_window(window, true);
+            let view = cx.new(move |cx| {
+                if restore_session {
+                    EditorView::new(cx)
+                } else {
+                    EditorView::new_without_session(cx)
+                }
+            });
+            window.focus(&view.focus_handle(cx), cx);
+            window.activate_window();
+            view
+        })
+    });
+    let handle = task.await?;
+    let _ = cx.update(|cx| cx.activate(true));
     Ok(handle)
 }
 
@@ -442,14 +443,31 @@ fn open_external_paths(
     markdown_only: bool,
     cx: &mut App,
 ) -> anyhow::Result<()> {
-    let (handle, fresh_window) = match existing_editor_window(cx) {
-        Some(handle) => (handle, false),
-        None => (open_editor_window(cx, false)?, true),
-    };
-    let editor = handle.entity(cx)?;
-    open_launch_paths_with_policy(&editor, paths, markdown_only, fresh_window, cx);
-    restore_window(handle.into(), cx);
-    cx.activate(true);
+    if let Some(handle) = existing_editor_window(cx) {
+        let editor = handle.entity(cx)?;
+        open_launch_paths_with_policy(&editor, paths, markdown_only, false, cx);
+        restore_window(handle.into(), cx);
+        cx.activate(true);
+        return Ok(());
+    }
+    let options = editor_window_options(cx);
+    cx.spawn(
+        async move |cx| match open_editor_window(cx, options, false).await {
+            Ok(handle) => {
+                let _ = handle.update(cx, |editor, _window, cx| {
+                    let entity = cx.entity();
+                    let _ = editor;
+                    open_launch_paths_with_policy(&entity, paths, markdown_only, true, cx);
+                });
+                let _ = cx.update(|cx| {
+                    restore_window(handle.into(), cx);
+                    cx.activate(true);
+                });
+            }
+            Err(error) => log_error!("failed to open window for external files: {error:#}"),
+        },
+    )
+    .detach();
     Ok(())
 }
 
@@ -485,14 +503,35 @@ fn dispatch_menu_without_window(action: &dyn Action, cx: &mut App) {
         return;
     }
     let action = action.boxed_clone();
-    match open_editor_window(cx, false) {
-        Ok(handle) => {
-            let _ = handle.update(cx, |_, window, _| {
-                window.on_next_frame(move |window, cx| window.dispatch_action(action, cx));
-            });
-        }
-        Err(error) => log_error!("failed to create a window for menu command: {error:#}"),
-    }
+    let options = editor_window_options(cx);
+    cx.spawn(
+        async move |cx| match open_editor_window(cx, options, false).await {
+            Ok(handle) => {
+                let _ = handle.update(cx, |_, window, _| {
+                    window.on_next_frame(move |window, cx| window.dispatch_action(action, cx));
+                });
+            }
+            Err(error) => log_error!("failed to create a window for menu command: {error:#}"),
+        },
+    )
+    .detach();
+}
+
+/// Load a keybinding, resolving the secondary- alias for the host OS
+/// (upstream's static KeyBinding::new no longer resolves secondary-).
+fn binding(
+    keystrokes: &str,
+    action: Box<dyn gpui::Action>,
+    context: Option<&str>,
+    cx: &gpui::App,
+) -> gpui::KeyBinding {
+    let predicate = context.map(|context| {
+        gpui::KeyBindingContextPredicate::parse(context)
+            .unwrap()
+            .into()
+    });
+    gpui::KeyBinding::load(keystrokes, action, predicate, false, None, cx)
+        .expect("valid built-in keybinding")
 }
 
 fn main() {
@@ -519,7 +558,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let async_app_for_open_urls = Rc::new(RefCell::new(None::<AsyncApp>));
 
-    let application = Application::new().with_assets(FsAssets);
+    let application = gpui_platform::application().with_assets(FsAssets);
     #[cfg(target_os = "macos")]
     {
         let pending_open_paths = pending_open_paths.clone();
@@ -555,9 +594,13 @@ fn main() {
             if let Some(window) = existing_editor_window(cx) {
                 restore_window(window.into(), cx);
             } else {
-                if let Err(error) = open_editor_window(cx, false) {
-                    log_error!("failed to reopen main window: {error:#}");
-                }
+                let options = editor_window_options(cx);
+                cx.spawn(async move |cx| {
+                    if let Err(error) = open_editor_window(cx, options, false).await {
+                        log_error!("failed to reopen main window: {error:#}");
+                    }
+                })
+                .detach();
             }
             cx.activate(true);
         });
@@ -569,8 +612,13 @@ fn main() {
             *async_app_for_open_urls.borrow_mut() = Some(cx.to_async());
         }
         cx.bind_keys([
-            KeyBinding::new("secondary-z", Undo, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-z", Redo, Some("MarkdownEditor")),
+            binding("secondary-z", Box::new(Undo), Some("MarkdownEditor"), cx),
+            binding(
+                "secondary-shift-z",
+                Box::new(Redo),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new("backspace", Backspace, Some("MarkdownEditor")),
             KeyBinding::new("delete", Delete, Some("MarkdownEditor")),
             KeyBinding::new("left", Left, Some("MarkdownEditor")),
@@ -581,7 +629,12 @@ fn main() {
             KeyBinding::new("shift-right", SelectRight, Some("MarkdownEditor")),
             KeyBinding::new("shift-up", SelectUp, Some("MarkdownEditor")),
             KeyBinding::new("shift-down", SelectDown, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-a", SelectAll, Some("MarkdownEditor")),
+            binding(
+                "secondary-a",
+                Box::new(SelectAll),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(keys::LINE_HOME, Home, Some("MarkdownEditor")),
             KeyBinding::new(keys::LINE_END, End, Some("MarkdownEditor")),
             KeyBinding::new(keys::SELECT_LINE_HOME, SelectHome, Some("MarkdownEditor")),
@@ -609,10 +662,15 @@ fn main() {
             KeyBinding::new("enter", Enter, Some("MarkdownEditor")),
             KeyBinding::new("shift-enter", InsertSoftBreak, Some("MarkdownEditor")),
             KeyBinding::new("tab", Tab, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-c", Copy, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-x", Cut, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-v", Paste, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-v", PastePlainText, Some("MarkdownEditor")),
+            binding("secondary-c", Box::new(Copy), Some("MarkdownEditor"), cx),
+            binding("secondary-x", Box::new(Cut), Some("MarkdownEditor"), cx),
+            binding("secondary-v", Box::new(Paste), Some("MarkdownEditor"), cx),
+            binding(
+                "secondary-shift-v",
+                Box::new(PastePlainText),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 keys::CHARACTER_PALETTE,
                 ShowCharacterPalette,
@@ -650,50 +708,180 @@ fn main() {
                 DeleteToLineEnd,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-/", ToggleLineComment, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-[", Fold, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-]", Unfold, Some("MarkdownEditor")),
+            binding(
+                "secondary-/",
+                Box::new(ToggleLineComment),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-[",
+                Box::new(Fold),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-]",
+                Box::new(Unfold),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new("ctrl-j", JoinLines, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-b", ToggleBold, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-i", ToggleItalic, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-u", ToggleUnderline, Some("MarkdownEditor")),
+            binding(
+                "secondary-b",
+                Box::new(ToggleBold),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-i",
+                Box::new(ToggleItalic),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-u",
+                Box::new(ToggleUnderline),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-shift-x",
                 ToggleStrikethrough,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-e", ToggleInlineCode, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-k", ToggleLink, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-q", ToggleQuote, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-enter", ToggleTodo, Some("MarkdownEditor")),
+            binding(
+                "secondary-e",
+                Box::new(ToggleInlineCode),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-k",
+                Box::new(ToggleLink),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-q",
+                Box::new(ToggleQuote),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-enter",
+                Box::new(ToggleTodo),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-alt-u",
                 ToggleUnorderedList,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-alt-o", ToggleOrderedList, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-t", InsertTable, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-c", InsertCodeBlock, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-1", InsertHeading1, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-2", InsertHeading2, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-3", InsertHeading3, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-4", InsertHeading4, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-5", InsertHeading5, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-6", InsertHeading6, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-0", SetParagraph, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-=", ZoomIn, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-=", ZoomIn, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-minus", ZoomOut, Some("MarkdownEditor")),
-            KeyBinding::new("secondary--", ZoomOut, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-0", ZoomReset, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-s", ToggleSidebar, Some("MarkdownEditor")),
+            binding(
+                "secondary-alt-o",
+                Box::new(ToggleOrderedList),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-t",
+                Box::new(InsertTable),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-c",
+                Box::new(InsertCodeBlock),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-1",
+                Box::new(InsertHeading1),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-2",
+                Box::new(InsertHeading2),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-3",
+                Box::new(InsertHeading3),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-4",
+                Box::new(InsertHeading4),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-5",
+                Box::new(InsertHeading5),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-6",
+                Box::new(InsertHeading6),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-0",
+                Box::new(SetParagraph),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding("secondary-=", Box::new(ZoomIn), Some("MarkdownEditor"), cx),
+            binding(
+                "secondary-shift-=",
+                Box::new(ZoomIn),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-minus",
+                Box::new(ZoomOut),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding("secondary--", Box::new(ZoomOut), Some("MarkdownEditor"), cx),
+            binding(
+                "secondary-alt-0",
+                Box::new(ZoomReset),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-shift-s",
+                Box::new(ToggleSidebar),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-alt-l",
                 ToggleEditorLeftAlign,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-l", SelectLine, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-enter", InsertLineBelow, Some("MarkdownEditor")),
+            binding(
+                "secondary-l",
+                Box::new(SelectLine),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-enter",
+                Box::new(InsertLineBelow),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-shift-enter",
                 InsertLineAbove,
@@ -704,21 +892,36 @@ fn main() {
                 DuplicateLine,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-shift-d", OpenDailyNote, Some("MarkdownEditor")),
+            binding(
+                "secondary-shift-d",
+                Box::new(OpenDailyNote),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new("shift-alt-up", CopyLineUp, Some("MarkdownEditor")),
             KeyBinding::new("shift-alt-down", CopyLineDown, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-k", DeleteLine, Some("MarkdownEditor")),
+            binding(
+                "secondary-shift-k",
+                Box::new(DeleteLine),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new("shift-tab", BackTab, Some("MarkdownEditor")),
             KeyBinding::new("alt-up", MoveLineUp, Some("MarkdownEditor")),
             KeyBinding::new("alt-down", MoveLineDown, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-s", Save, Some("MarkdownEditor")),
+            binding("secondary-s", Box::new(Save), Some("MarkdownEditor"), cx),
             KeyBinding::new(
                 "secondary-n",
                 NewDocument,
                 Some("MarkdownEditor && !Sidebar"),
             ),
-            KeyBinding::new("secondary-t", NewTab, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-,", OpenSettings, Some("MarkdownEditor")),
+            binding("secondary-t", Box::new(NewTab), Some("MarkdownEditor"), cx),
+            binding(
+                "secondary-,",
+                Box::new(OpenSettings),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-shift-p",
                 ToggleCommandPalette,
@@ -726,40 +929,105 @@ fn main() {
             ),
             #[cfg(target_os = "linux")]
             KeyBinding::new("f10", ToggleApplicationMenu, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-q", Quit, Some("MarkdownEditor")),
+            binding("secondary-q", Box::new(Quit), Some("MarkdownEditor"), cx),
             KeyBinding::new("escape", Escape, Some("MarkdownEditor")),
             #[cfg(not(target_os = "macos"))]
             KeyBinding::new("f11", ToggleFullscreen, Some("MarkdownEditor")),
             KeyBinding::new(keys::TOGGLE_OUTLINE, ToggleOutline, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-i", ToggleInfoPanel, Some("MarkdownEditor")),
+            binding(
+                "secondary-alt-i",
+                Box::new(ToggleInfoPanel),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new("alt-secondary-up", AddCursorAbove, Some("MarkdownEditor")),
             KeyBinding::new("alt-secondary-down", AddCursorBelow, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-d", SelectNextOccurrence, Some("MarkdownEditor")),
+            binding(
+                "secondary-d",
+                Box::new(SelectNextOccurrence),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-shift-l",
                 SelectAllOccurrences,
                 Some("MarkdownEditor"),
             ),
             // Tab management
-            KeyBinding::new("secondary-w", CloseActiveTab, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-t", ReopenClosedTab, Some("MarkdownEditor")),
+            binding(
+                "secondary-w",
+                Box::new(CloseActiveTab),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-shift-t",
+                Box::new(ReopenClosedTab),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             KeyBinding::new(
                 "secondary-shift-[",
                 ActivatePreviousTab,
                 Some("MarkdownEditor"),
             ),
-            KeyBinding::new("secondary-shift-]", ActivateNextTab, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-\\", SplitPaneRight, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-\\", SplitPaneDown, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-\\", FocusNextPane, Some("MarkdownEditor")),
+            binding(
+                "secondary-shift-]",
+                Box::new(ActivateNextTab),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-\\",
+                Box::new(SplitPaneRight),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-shift-\\",
+                Box::new(SplitPaneDown),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-\\",
+                Box::new(FocusNextPane),
+                Some("MarkdownEditor"),
+                cx,
+            ),
             // Search
-            KeyBinding::new("secondary-f", Find, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-g", FindNext, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-g", FindPrevious, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-alt-f", ToggleReplace, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-shift-f", FindInFiles, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-p", QuickOpen, Some("MarkdownEditor")),
-            KeyBinding::new("secondary-o", OpenFileDialog, None),
+            binding("secondary-f", Box::new(Find), Some("MarkdownEditor"), cx),
+            binding(
+                "secondary-g",
+                Box::new(FindNext),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-shift-g",
+                Box::new(FindPrevious),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-f",
+                Box::new(ToggleReplace),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-shift-f",
+                Box::new(FindInFiles),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
+                "secondary-p",
+                Box::new(QuickOpen),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding("secondary-o", Box::new(OpenFileDialog), None, cx),
             KeyBinding::new("alt-z", ToggleWordWrap, Some("MarkdownEditor")),
             KeyBinding::new(
                 "secondary-alt-ctrl-p",
@@ -799,8 +1067,18 @@ fn main() {
                 ToggleSearchCaseSensitive,
                 Some("SearchBar"),
             ),
-            KeyBinding::new("secondary-alt-w", ToggleSearchWholeWord, Some("SearchBar")),
-            KeyBinding::new("secondary-alt-r", ToggleSearchRegex, Some("SearchBar")),
+            binding(
+                "secondary-alt-w",
+                Box::new(ToggleSearchWholeWord),
+                Some("SearchBar"),
+                cx,
+            ),
+            binding(
+                "secondary-alt-r",
+                Box::new(ToggleSearchRegex),
+                Some("SearchBar"),
+                cx,
+            ),
         ]);
 
         cx.bind_keys([
@@ -868,9 +1146,24 @@ fn main() {
                 text_input::TextInputDeleteWordLeft,
                 Some("TextInput"),
             ),
-            KeyBinding::new("secondary-c", text_input::TextInputCopy, Some("TextInput")),
-            KeyBinding::new("secondary-x", text_input::TextInputCut, Some("TextInput")),
-            KeyBinding::new("secondary-v", text_input::TextInputPaste, Some("TextInput")),
+            binding(
+                "secondary-c",
+                Box::new(text_input::TextInputCopy),
+                Some("TextInput"),
+                cx,
+            ),
+            binding(
+                "secondary-x",
+                Box::new(text_input::TextInputCut),
+                Some("TextInput"),
+                cx,
+            ),
+            binding(
+                "secondary-v",
+                Box::new(text_input::TextInputPaste),
+                Some("TextInput"),
+                cx,
+            ),
             KeyBinding::new(
                 keys::WORD_LEFT,
                 text_input::TextInputMoveWordLeft,
@@ -906,7 +1199,12 @@ fn main() {
                 text_input::TextInputDeleteToEnd,
                 Some("TextInput"),
             ),
-            KeyBinding::new("secondary-z", text_input::TextInputUndo, Some("TextInput")),
+            binding(
+                "secondary-z",
+                Box::new(text_input::TextInputUndo),
+                Some("TextInput"),
+                cx,
+            ),
             KeyBinding::new("up", text_input::TextInputPickerUp, Some("TextInput")),
             KeyBinding::new("down", text_input::TextInputPickerDown, Some("TextInput")),
             KeyBinding::new("enter", text_input::TextInputSubmit, Some("TextInput")),
@@ -952,46 +1250,54 @@ fn main() {
         #[cfg(target_os = "macos")]
         let pending_paths_for_window = pending_open_paths.clone();
         // Preserve crash recovery on cold start; forwarded requests never restore a second session.
-        let window = open_editor_window(cx, true).expect("failed to open main window");
-        let view = window.entity(cx).expect("main editor window must be alive");
-        if !launch_paths.is_empty() {
-            open_launch_paths(&view, launch_paths, cx);
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let pending_paths = std::mem::take(&mut *pending_paths_for_window.borrow_mut());
-            if !pending_paths.is_empty() {
-                open_launch_paths_with_policy(&view, pending_paths, true, true, cx);
+        let options = editor_window_options(cx);
+        cx.spawn(async move |cx| {
+            let window = open_editor_window(cx, options, true)
+                .await
+                .expect("failed to open main window");
+            let view = window.entity(cx).expect("main editor window must be alive");
+            if !launch_paths.is_empty() {
+                let _ = cx.update(|cx| open_launch_paths(&view, launch_paths, cx));
             }
-        }
-        #[cfg(windows)]
-        {
-            let receiver = forwarded_open_paths;
-            cx.spawn(async move |cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(50))
-                        .await;
-                    for _ in 0..32 {
-                        match receiver.try_recv() {
-                            Ok(paths) => {
-                                let _ = cx.update(|cx| {
-                                    if let Err(error) = open_external_paths(paths, false, cx) {
-                                        log_error!("failed to open forwarded files: {error:#}");
-                                    }
-                                });
-                            }
-                            Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                                log_error!("external file-open listener disconnected");
-                                return;
+            #[cfg(target_os = "macos")]
+            {
+                let pending_paths = std::mem::take(&mut *pending_paths_for_window.borrow_mut());
+                if !pending_paths.is_empty() {
+                    let _ = cx.update(|cx| {
+                        open_launch_paths_with_policy(&view, pending_paths, true, true, cx)
+                    });
+                }
+            }
+            #[cfg(windows)]
+            {
+                let receiver = forwarded_open_paths;
+                cx.spawn(async move |cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(50))
+                            .await;
+                        for _ in 0..32 {
+                            match receiver.try_recv() {
+                                Ok(paths) => {
+                                    let _ = cx.update(|cx| {
+                                        if let Err(error) = open_external_paths(paths, false, cx) {
+                                            log_error!("failed to open forwarded files: {error:#}");
+                                        }
+                                    });
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                    log_error!("external file-open listener disconnected");
+                                    return;
+                                }
                             }
                         }
                     }
-                }
-            })
-            .detach();
-        }
+                })
+                .detach();
+            }
+        })
+        .detach();
     });
 }
 

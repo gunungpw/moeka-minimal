@@ -698,19 +698,15 @@ impl EditorView {
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
                         let mods = event.modifiers();
-                        let secondary = mods.secondary();
+                        let secondary = mods.secondary(cx);
                         let has_modifier = secondary || mods.shift;
                         if let Ok(click_path) = click_path.local_path() {
-                            if !has_modifier {
-                                this.activate_starred_workspace(&click_path, cx);
-                            }
                             this.select_starred_sidebar_item(&click_path, mods.shift, secondary);
                             if !has_modifier {
                                 this.set_file_list_dir_for_entry(&click_path, false, cx);
                                 this.suppress_next_sidebar_sync_path = Some(click_path.clone());
                                 if event.click_count() >= 2 {
                                     this.focused_sidebar_path = None;
-                                    this.focused_workspace_root = None;
                                     this.open_path_in_permanent_tab(click_path.clone(), true, cx);
                                     this.move_cursor_to_first_line_end();
                                     this.request_editor_focus(cx);
@@ -1207,10 +1203,7 @@ impl EditorView {
     }
 
     pub(crate) fn render_sidebar(&mut self, refresh: bool, cx: &mut Context<Self>) -> AnyElement {
-        if !cx.has_active_drag() {
-            self.workspace_drop_target = None;
-            self.workspace_drag_scroll = None;
-        }
+        if !cx.has_active_drag() {}
         let has_root = !self.sidebar_root.as_os_str().is_empty();
         if has_root {
             self.ensure_sidebar_filter_input(cx);
@@ -1519,7 +1512,7 @@ impl EditorView {
                             .min_h(px(0.0))
                             .overflow_y_scroll()
                             .track_scroll(&self.sidebar_scroll_handle)
-                            .on_scroll_wheel(cx.listener(|this, _, _, cx| {
+                            .on_scroll(cx.listener(|this, _, _, cx| {
                                 if this.sidebar_starred_motion.take().is_some() {
                                     cx.notify();
                                 }

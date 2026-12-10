@@ -120,7 +120,7 @@ impl EditorView {
                 input.set_text(&self.indentation_picker_query, cx);
                 input.select_all(cx);
             });
-            editor.focus_handle(cx).focus(window);
+            editor.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
     }
@@ -128,7 +128,7 @@ impl EditorView {
     pub(crate) fn close_indentation_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.indentation_picker_visible = false;
         self.indentation_picker_anchor = None;
-        window.focus(&self.focus_handle(cx));
+        window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
 

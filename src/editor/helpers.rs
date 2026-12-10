@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
     Bounds, Font, FontStyle, FontWeight, Hsla, LineLayout, PaintQuad, Pixels, ShapedGlyph,
-    ShapedRun, SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window, WrappedLine,
+    ShapedRun, SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
     WrappedLineLayout, fill, point, px,
 };
 
@@ -13,7 +13,7 @@ use image::{Frame, RgbaImage};
 use mathjax_svg_rs::{HorizontalAlign, MathJax, Options as MathJaxOptions};
 use resvg::tiny_skia::{Pixmap, Transform};
 
-use crate::front_matter::{self, FrontMatterValue};
+use crate::front_matter::FrontMatterValue;
 use crate::markdown::{
     self, BlockPreview, BlockPreviewKind, BlockType, DisplayReplacement, InlineKind,
     LineDecoration, TableLineInfo,
@@ -343,16 +343,6 @@ pub(crate) fn front_matter_row_is_active(active_ranges: &[Range<usize>], line_le
 }
 
 /// Delimiters share block focus; individual property syntax remains row-local.
-#[cfg(test)]
-pub(crate) fn front_matter_block_is_active(
-    buffer: &Buffer,
-    decorations: &[LineDecoration],
-    ranges: &[Range<usize>],
-    expansion_allowed: bool,
-) -> bool {
-    front_matter_block_is_active_with_search(buffer, decorations, ranges, expansion_allowed, None)
-}
-
 pub(crate) fn front_matter_block_is_active_with_search(
     buffer: &Buffer,
     decorations: &[LineDecoration],
@@ -412,39 +402,6 @@ fn front_matter_source_rows_are_active(
     })
 }
 
-pub(crate) struct FrontMatterGroupPlan {
-    pub group: super::front_matter_groups::ValueGroup,
-    pub active: bool,
-    pub collapse_header: bool,
-    pub source_visible: bool,
-    body_indent_columns: usize,
-}
-
-impl FrontMatterGroupPlan {
-    pub fn hides_line(&self, line: usize) -> bool {
-        use super::front_matter_groups::GroupKind;
-        !self.active
-            && !self.source_visible
-            && self.group.source_lines.contains(&line)
-            && match self.group.kind {
-                GroupKind::Multiline => self.collapse_header && line == self.group.header_line,
-                GroupKind::List => line != self.group.header_line,
-            }
-    }
-
-    pub fn label_line(&self) -> usize {
-        use super::front_matter_groups::GroupKind;
-        match self.group.kind {
-            GroupKind::Multiline
-                if !self.active && !self.source_visible && self.collapse_header =>
-            {
-                self.group.header_line + 1
-            }
-            _ => self.group.header_line,
-        }
-    }
-}
-
 impl EditorView {
     pub(super) fn front_matter_delimiters_are_visible(&self) -> bool {
         let ranges: Vec<_> = self
@@ -464,22 +421,12 @@ impl EditorView {
 
     pub(super) fn front_matter_presentation_line_is_hidden(&self, line: usize) -> bool {
         self.front_matter_line_is_hidden(line)
-            || (self.front_matter_summary_line() != Some(line)
-                && self
-                    .decorations
-                    .get(line)
-                    .and_then(|d| d.table_info.as_ref())
-                    .is_some_and(|table| table.is_front_matter)
-                && self
-                    .front_matter_group_plan()
-                    .iter()
-                    .any(|plan| plan.hides_line(line)))
     }
 
     /// Caret movement skips interior rows and unfocused delimiters. The summary
     /// is excluded so the empty-metadata fallback on the opener stays a stop.
     pub(super) fn front_matter_navigation_skips_line(&self, line: usize) -> bool {
-        self.front_matter_presentation_line_is_hidden(line)
+        self.front_matter_line_is_hidden(line)
             || (self.front_matter_summary_line() != Some(line)
                 && !self.front_matter_delimiters_are_visible()
                 && self
@@ -487,421 +434,6 @@ impl EditorView {
                     .get(line)
                     .and_then(|d| d.table_info.as_ref())
                     .is_some_and(|table| table.is_front_matter && table.is_separator))
-    }
-
-    pub(super) fn front_matter_group_plan(&self) -> Vec<FrontMatterGroupPlan> {
-        self.front_matter_group_plan_for_width(self.last_viewport_width)
-    }
-
-    pub(super) fn front_matter_group_plan_for_width(
-        &self,
-        viewport_width: f32,
-    ) -> Vec<FrontMatterGroupPlan> {
-        if self.collapsed_front_matter_range().is_some() {
-            return Vec::new();
-        }
-        let mut ranges: Vec<_> = self
-            .all_cursor_ranges()
-            .into_iter()
-            .map(|(head, anchor)| head.min(anchor)..head.max(anchor))
-            .collect();
-        ranges.extend(self.marked_ranges().cloned());
-        let mut plans = front_matter_group_plan_with_search(
-            &self.buffer,
-            &self.decorations,
-            &ranges,
-            self.markdown_syntax_expansion_allowed(),
-            self.current_reveal_source_range().as_ref(),
-        );
-        let editor_width = if self.editor_uses_expanded_layout() {
-            viewport_width
-        } else {
-            viewport_width.min(self.max_editor_width())
-        };
-        let text_width =
-            (editor_width - self.padding_left() - self.padding_right()).max(self.scaled(120.0));
-        let (_, available_width) = super::element::front_matter_content_geometry(
-            true,
-            0.0,
-            text_width,
-            crate::ui::self_drawn::FrontMatterControl::column_width(
-                &self.styles.self_drawn,
-                self.scaled(1.0),
-            ),
-        );
-        if self.front_matter_columns.is_some() {
-            super::front_matter_layout::constrain_groups(
-                &mut plans,
-                self.front_matter_columns,
-                available_width,
-                &self.decorations,
-            );
-            return plans;
-        }
-        // Before the first font measurement, use a conservative column budget.
-        let column_width = self.font_size_for_block(&BlockType::Table)
-            + self.styles.editor.editor_letter_spacing_px.max(0.0);
-        apply_front_matter_group_width_limit(
-            &mut plans,
-            &self.decorations,
-            (available_width - self.scaled(64.0)).max(0.0) / column_width.max(1.0),
-        );
-        plans
-    }
-
-    pub(super) fn sync_front_matter_group_focus(&mut self) -> bool {
-        self.sync_front_matter_group_focus_for_width(self.last_viewport_width)
-    }
-
-    pub(super) fn sync_front_matter_group_focus_for_width(&mut self, width: f32) -> bool {
-        let mut signature: Vec<_> = self
-            .front_matter_group_plan_for_width(width)
-            .iter()
-            .map(|plan| {
-                (
-                    plan.group.source_lines.clone(),
-                    plan.active,
-                    plan.source_visible,
-                )
-            })
-            .collect();
-        if let Some(table) = self
-            .decorations
-            .first()
-            .and_then(|d| d.table_info.as_ref())
-            .filter(|table| table.is_front_matter)
-        {
-            // The existing pane-local signature also owns block delimiter geometry.
-            signature.insert(
-                0,
-                (
-                    table.table_start_line..table.table_end_line,
-                    self.front_matter_delimiters_are_visible(),
-                    self.collapsed_front_matter_range().is_some(),
-                ),
-            );
-            // Scalar-row focus also changes source mapping before prepaint,
-            // even when block delimiter visibility itself does not change.
-            let ranges: Vec<_> = self
-                .all_cursor_ranges()
-                .into_iter()
-                .map(|(head, anchor)| head.min(anchor)..head.max(anchor))
-                .chain(self.marked_ranges().cloned())
-                .collect();
-            let search_reveal_range = self.current_reveal_source_range();
-            for line in table.table_start_line + 1..table.table_end_line - 1 {
-                signature.push((
-                    line..line + 1,
-                    front_matter_source_rows_are_revealed(
-                        &self.buffer,
-                        line..line + 1,
-                        &ranges,
-                        self.markdown_syntax_expansion_allowed(),
-                        search_reveal_range.as_ref(),
-                    ),
-                    false,
-                ));
-            }
-        }
-        if signature == self.front_matter_group_focus {
-            return false;
-        }
-        self.front_matter_group_focus = signature;
-        self.front_matter_group_geometry_dirty = true;
-        self.last_stable_input_bounds = None;
-        self.pending_input_bounds = None;
-        // Row visibility changes block height, including offscreen members.
-        if let Some(table) = self
-            .decorations
-            .first()
-            .and_then(|d| d.table_info.as_ref())
-            .filter(|t| t.is_front_matter)
-        {
-            for line in
-                table.table_start_line..table.table_end_line.min(self.line_display_info.len())
-            {
-                self.line_display_info[line] = None;
-            }
-            self.clear_sparse_line_geometry_range(table.table_start_line..table.table_end_line);
-        }
-        self.invalidate_line_geometry_cache();
-        self.visible_line_geometry.clear();
-        self.front_matter_type_areas.clear();
-        self.gutter_fold_areas.clear();
-        self.front_matter_text_areas.clear();
-        self.front_matter_delete_areas.clear();
-        self.front_matter_list_scroll_areas.clear();
-        true
-    }
-}
-
-pub(crate) fn apply_front_matter_group_width_limit(
-    plans: &mut [FrontMatterGroupPlan],
-    decorations: &[LineDecoration],
-    available_columns: f32,
-) {
-    for plan in plans {
-        if matches!(plan.group.kind, super::front_matter_groups::GroupKind::List) {
-            let columns = decorations
-                .get(plan.group.header_line)
-                .and_then(|d| d.table_info.as_ref())
-                .and_then(|t| t.column_widths.first())
-                .copied()
-                .unwrap_or(3)
-                + plan.body_indent_columns
-                + 2;
-            plan.source_visible |= columns as f32 > available_columns;
-        }
-    }
-}
-
-fn front_matter_list_has_comments(
-    buffer: &Buffer,
-    decorations: &[LineDecoration],
-    group: &super::front_matter_groups::ValueGroup,
-) -> bool {
-    let header = group.header_line;
-    let header_comment = decorations
-        .get(header)
-        .and_then(|d| d.front_matter.as_ref())
-        .and_then(|info| buffer.line_content(header).get(info.value_range.end..))
-        .is_some_and(|suffix| suffix.trim_start().starts_with('#'));
-    header_comment
-        || group
-            .source_lines
-            .clone()
-            .any(|line| buffer.line_content(line).trim_start().starts_with('#'))
-        || group.items.iter().any(|item| {
-            buffer
-                .line_content(item.source_line)
-                .get(item.source_range.end - buffer.line_start(item.source_line)..)
-                .is_some_and(|suffix| suffix.trim_start().starts_with('#'))
-        })
-}
-
-#[cfg(test)]
-pub(crate) fn front_matter_group_plan(
-    buffer: &Buffer,
-    decorations: &[LineDecoration],
-    ranges: &[Range<usize>],
-    expansion_allowed: bool,
-) -> Vec<FrontMatterGroupPlan> {
-    front_matter_group_plan_with_search(buffer, decorations, ranges, expansion_allowed, None)
-}
-
-pub(crate) fn front_matter_group_plan_with_search(
-    buffer: &Buffer,
-    decorations: &[LineDecoration],
-    ranges: &[Range<usize>],
-    expansion_allowed: bool,
-    search_reveal_range: Option<&Range<usize>>,
-) -> Vec<FrontMatterGroupPlan> {
-    super::front_matter_groups::groups(buffer, decorations)
-        .into_iter()
-        .map(|group| {
-            let active = front_matter_source_rows_are_revealed(
-                buffer,
-                group.source_lines.clone(),
-                ranges,
-                expansion_allowed,
-                search_reveal_range,
-            );
-            let collapse_header = group.source_lines.end > group.header_line + 1
-                && decorations
-                    .get(group.header_line)
-                    .and_then(|d| d.front_matter.as_ref())
-                    .is_some_and(|info| matches!(info.value, FrontMatterValue::BlockHeader));
-            let body_indent_columns = decorations
-                .get(group.header_line)
-                .and_then(|d| d.front_matter.as_ref())
-                .map_or(0, |info| info.indent_columns);
-            let source_visible = matches!(group.kind, super::front_matter_groups::GroupKind::List)
-                && front_matter_list_has_comments(buffer, decorations, &group);
-            FrontMatterGroupPlan {
-                group,
-                active,
-                collapse_header,
-                body_indent_columns,
-                source_visible,
-            }
-        })
-        .collect()
-}
-
-/// Collapsed list syntax is painted as separate, unwrapped item layouts. The
-/// key retains its ordinary source mapping in both prepaint and instant shape.
-pub(crate) fn apply_front_matter_group_display(
-    decoration: &mut LineDecoration,
-    line: usize,
-    plan: Option<&FrontMatterGroupPlan>,
-    source: &str,
-) {
-    if plan.is_some_and(|plan| plan.source_visible) {
-        if let Some(info) = decoration.front_matter.as_mut() {
-            info.key_range = None;
-            info.value_range = 0..source.len();
-            info.value = FrontMatterValue::Raw;
-        }
-        return;
-    }
-    if let Some(plan) = plan
-        && line != plan.group.header_line
-        && matches!(
-            plan.group.kind,
-            super::front_matter_groups::GroupKind::Multiline
-        )
-        && source.trim().is_empty()
-        && let Some(info) = decoration.front_matter.as_mut()
-    {
-        info.value_range = source.len()..source.len();
-        info.indent_columns = plan.body_indent_columns;
-        info.value = FrontMatterValue::Text(String::new());
-    }
-    if let Some(plan) = plan
-        && !plan.active
-        && line == plan.group.header_line
-        && matches!(plan.group.kind, super::front_matter_groups::GroupKind::List)
-        && let Some(info) = decoration.front_matter.as_mut()
-    {
-        info.value_range.end = source.len();
-        info.value = FrontMatterValue::Text(String::new());
-    }
-}
-
-/// Byte maps use decoded character source spans, never proportional byte ratios.
-pub(crate) fn front_matter_item_source_map(
-    source: &str,
-    display: &str,
-    start: usize,
-) -> Vec<usize> {
-    let ranges = front_matter::decoded_char_ranges(source, display).or_else(|| {
-        if !source.starts_with(['\'', '"']) {
-            return None;
-        }
-        let decoded = serde_yaml::from_str::<String>(source).ok()?;
-        let ranges = front_matter::decoded_char_ranges(source, &decoded)?;
-        let mut chars = decoded.chars().zip(ranges).peekable();
-        let mut normalized = String::new();
-        let mut spans = Vec::new();
-        while let Some((ch, mut span)) = chars.next() {
-            if ch == '\r' && chars.peek().is_some_and(|(next, _)| *next == '\n') {
-                span.end = chars.next()?.1.end;
-            }
-            normalized.push(
-                if matches!(ch, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}') {
-                    ' '
-                } else {
-                    ch
-                },
-            );
-            spans.push(span);
-        }
-        (normalized == display).then_some(spans)
-    });
-    let mut map = Vec::with_capacity(display.len() + 1);
-    if let Some(ranges) = ranges {
-        for (ch, range) in display.chars().zip(ranges) {
-            map.extend(std::iter::repeat_n(start + range.start, ch.len_utf8()));
-        }
-    } else {
-        map.resize(display.len(), start);
-    }
-    map.push(start + source.len());
-    map
-}
-
-pub(crate) fn front_matter_display_selection_ranges(
-    display: &str,
-    source_map: &[usize],
-    selections: &[Range<usize>],
-) -> Vec<Range<usize>> {
-    let mut spans: Vec<Range<usize>> = Vec::new();
-    for (index, ch) in display.char_indices() {
-        let end = index + ch.len_utf8();
-        let (Some(&source_start), Some(&source_end)) = (source_map.get(index), source_map.get(end))
-        else {
-            continue;
-        };
-        if selections.iter().any(|selection| {
-            !selection.is_empty() && selection.start < source_end && selection.end > source_start
-        }) {
-            if let Some(last) = spans.last_mut()
-                && last.end == index
-            {
-                last.end = end;
-            } else {
-                spans.push(index..end);
-            }
-        }
-    }
-    spans
-}
-
-struct FrontMatterDisplayMapping<'a> {
-    source: &'a str,
-    text: String,
-    display_to_buffer: Vec<usize>,
-    buffer_to_display: Vec<usize>,
-}
-
-impl<'a> FrontMatterDisplayMapping<'a> {
-    fn new(source: &'a str) -> Self {
-        Self {
-            source,
-            text: String::new(),
-            display_to_buffer: Vec::new(),
-            buffer_to_display: vec![0; source.len() + 1],
-        }
-    }
-
-    fn copy(&mut self, range: Range<usize>) {
-        for (offset, ch) in self.source[range.clone()].char_indices() {
-            let source_start = range.start + offset;
-            let display_start = self.text.len();
-            self.text.push(ch);
-            // Interior UTF-8 bytes point to their character's start, never to
-            // an invalid boundary. Unchanged characters retain exact identity.
-            self.display_to_buffer
-                .extend(std::iter::repeat_n(source_start, ch.len_utf8()));
-            self.buffer_to_display[source_start..source_start + ch.len_utf8()].fill(display_start);
-        }
-        self.buffer_to_display[range.end] = self.text.len();
-    }
-
-    fn replace(&mut self, range: Range<usize>, replacement: &str) {
-        let display_start = self.text.len();
-        self.buffer_to_display[range.clone()].fill(display_start);
-        let token = &self.source[range.clone()];
-        if let Some(char_ranges) = front_matter::decoded_char_ranges(token, replacement) {
-            let mut source_cursor = range.start;
-            for (ch, char_range) in replacement.chars().zip(char_ranges) {
-                let char_start = range.start + char_range.start;
-                let char_end = range.start + char_range.end;
-                self.buffer_to_display[source_cursor..char_end].fill(self.text.len());
-                self.display_to_buffer
-                    .extend(std::iter::repeat_n(char_start, ch.len_utf8()));
-                self.text.push(ch);
-                source_cursor = char_end;
-            }
-            self.buffer_to_display[source_cursor..range.end].fill(self.text.len());
-        } else {
-            // Synthetic padding, checkboxes and formatted dates have no
-            // per-character source identity. Anchor them at the token start.
-            self.display_to_buffer
-                .extend(std::iter::repeat_n(range.start, replacement.len()));
-            self.text.push_str(replacement);
-        }
-        self.buffer_to_display[range.end] = self.text.len();
-    }
-
-    fn finish(mut self, prefix_collapsed: bool) -> (String, Vec<usize>, Vec<usize>, bool) {
-        self.buffer_to_display[self.source.len()] = self.text.len();
-        (
-            self.text,
-            self.display_to_buffer,
-            self.buffer_to_display,
-            prefix_collapsed,
-        )
     }
 }
 
@@ -911,121 +443,18 @@ pub(crate) fn build_front_matter_fold_display(
     source: &str,
     summary: &str,
 ) -> (String, Vec<usize>, Vec<usize>, bool) {
-    let mut mapping = FrontMatterDisplayMapping::new(source);
-    mapping.replace(0..source.len(), summary);
-    let (text, mut display_to_buffer, buffer_to_display, collapsed) = mapping.finish(false);
+    let mut display_to_buffer = vec![0; summary.len()];
     display_to_buffer.push(source.len());
-    (text, display_to_buffer, buffer_to_display, collapsed)
-}
-
-fn build_front_matter_display_text(
-    source: &str,
-    decoration: &LineDecoration,
-    active_ranges: &[Range<usize>],
-    key_padding: usize,
-    boolean_columns: usize,
-) -> (String, Vec<usize>, Vec<usize>, bool) {
-    let mut mapping = FrontMatterDisplayMapping::new(source);
-    let Some(info) = decoration.front_matter.as_ref() else {
-        mapping.copy(0..source.len());
-        return mapping.finish(false);
-    };
-    let active = front_matter_row_is_active(active_ranges, source.len());
-    let value_range = info.value_range.clone();
-    let valid_ranges = value_range.start <= value_range.end
-        && source.get(value_range.clone()).is_some()
-        && info.key_range.as_ref().is_none_or(|key| {
-            key.start <= key.end
-                && key.end <= value_range.start
-                && source.get(key.clone()).is_some()
-        });
-    // A truly empty key-less row has its key slot at column zero, where typed
-    // text is inserted. Padding it would move only the caret to the value column.
-    if !valid_ranges
-        || (info.key_range.is_none()
-            && (matches!(info.value, FrontMatterValue::Raw) || source.is_empty()))
-    {
-        mapping.copy(0..source.len());
-        return mapping.finish(false);
+    let mut buffer_to_display = vec![0; source.len() + 1];
+    if let Some(last) = buffer_to_display.last_mut() {
+        *last = summary.len();
     }
-    let max_key_width = decoration
-        .table_info
-        .as_ref()
-        .and_then(|table| table.column_widths.first())
-        .copied()
-        .unwrap_or(3);
-    let key_padding = key_padding.max(1);
-    if let Some(key) = info.key_range.as_ref() {
-        let Some(colon_offset) = source[key.end..value_range.start].find(':') else {
-            mapping.copy(0..source.len());
-            return mapping.finish(false);
-        };
-        let colon_end = key.end + colon_offset + 1;
-        if !active
-            && !info.display_prefix.is_empty()
-            && let Some(marker) = source[..key.start].find('-')
-        {
-            mapping.copy(0..marker);
-            mapping.replace(marker..key.start, &info.display_prefix);
-            mapping.copy(key.start..colon_end);
-        } else {
-            mapping.copy(0..colon_end);
-        }
-        let padding =
-            max_key_width.saturating_sub(display_width(&source[key.clone()])) + key_padding;
-        mapping.replace(colon_end..value_range.start, &" ".repeat(padding));
-    } else {
-        let padding = max_key_width + 1 + key_padding + info.indent_columns;
-        let marker = source[..value_range.start].find('-');
-        if active && let Some(marker) = marker {
-            let prefix = &source[marker..value_range.start];
-            if prefix[1..].chars().all(char::is_whitespace) {
-                mapping.replace(0..marker, &" ".repeat(padding.saturating_sub(2)));
-                mapping.copy(marker..marker + 1);
-                mapping.replace(marker + 1..value_range.start, " ");
-            } else {
-                let marker_width = display_width(prefix);
-                mapping.replace(0..marker, &" ".repeat(padding.saturating_sub(marker_width)));
-                mapping.copy(marker..value_range.start);
-            }
-        } else {
-            mapping.replace(
-                0..value_range.start,
-                &" ".repeat(padding.saturating_sub(display_width(&info.display_prefix))),
-            );
-            if !info.display_prefix.is_empty() {
-                // Keep the bullet mapped to the sequence marker, not its scalar.
-                mapping.text.push_str(&info.display_prefix);
-                mapping.display_to_buffer.extend(std::iter::repeat_n(
-                    marker.unwrap_or(0),
-                    info.display_prefix.len(),
-                ));
-            }
-        }
-    }
-    if active {
-        mapping.copy(value_range.clone());
-    } else {
-        match &info.value {
-            FrontMatterValue::Text(text)
-                if !text.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']) =>
-            {
-                mapping.replace(value_range.clone(), text);
-            }
-            FrontMatterValue::Boolean(_) => {
-                mapping.replace(
-                    value_range.clone(),
-                    &"\u{a0}".repeat(boolean_columns.max(3)),
-                );
-            }
-            FrontMatterValue::BlockHeader => mapping.replace(value_range.clone(), ""),
-            // Date formatting belongs to the editor settings helper. Until it
-            // supplies Text(formatted), leave the exact ISO source token alone.
-            _ => mapping.copy(value_range.clone()),
-        }
-    }
-    mapping.copy(value_range.end..source.len());
-    mapping.finish(!active && !info.display_prefix.is_empty())
+    (
+        summary.to_string(),
+        display_to_buffer,
+        buffer_to_display,
+        false,
+    )
 }
 
 // Retain math-preview provenance after removing rich metadata. A canonical fence
@@ -1229,12 +658,15 @@ pub(crate) fn build_display_text(
         .as_ref()
         .is_some_and(|table| table.is_front_matter)
     {
-        return build_front_matter_display_text(
-            line_content,
-            decoration,
-            active_ranges,
-            front_matter_key_padding_chars,
-            collapsed_task_prefix_chars,
+        // Front matter is plain source text: no properties display transforms.
+        let display_to_buffer: Vec<usize> = (0..len).collect();
+        let mut buffer_to_display: Vec<usize> = (0..len).collect();
+        buffer_to_display.push(len);
+        return (
+            line_content.to_string(),
+            display_to_buffer,
+            buffer_to_display,
+            false,
         );
     }
 
@@ -2206,8 +1638,6 @@ pub(crate) struct TableLayout {
     pub visual_row_count: usize,
     /// Number of columns.
     pub col_count: usize,
-    /// The handle area size in pixels.
-    pub handle_size: f32,
     /// Cell padding in pixels (horizontal, each side).
     pub cell_padding_x: f32,
     /// Cell padding in pixels (vertical, each side).
@@ -2227,7 +1657,6 @@ pub(crate) struct TableLayout {
 /// - `cell_padding_x`, `cell_padding_y`: pixel padding per cell side
 /// - `base_char_width`: width of a monospace character in pixels
 /// - `line_height`: text line height in pixels
-/// - `handle_size`: drag-handle area size in pixels
 pub(crate) fn compute_table_layout(
     buffer: &Buffer,
     decorations: &[LineDecoration],
@@ -2238,7 +1667,6 @@ pub(crate) fn compute_table_layout(
     cell_padding_y: f32,
     base_char_width: f32,
     line_height: f32,
-    handle_size: f32,
 ) -> TableLayout {
     // Collect non-separator rows with their line indices
     let mut visual_rows: Vec<(usize, &TableLineInfo)> = Vec::new();
@@ -2485,7 +1913,6 @@ pub(crate) fn compute_table_layout(
         cells: all_cells,
         visual_row_count: visual_rows.len(),
         col_count,
-        handle_size,
         cell_padding_x,
         cell_padding_y,
         visual_row_to_line,
@@ -2547,7 +1974,7 @@ pub(crate) fn build_highlight_bounds(
                 } else {
                     segment_text.to_string().into()
                 };
-                if let Ok(mut shaped) = window.text_system().shape_text(
+                if let Ok(mut shaped) = window.text_system().shape_wrapped(
                     shared,
                     px(font_size),
                     &segment_runs,
@@ -3568,21 +2995,19 @@ mod tests {
 
     use gpui::{
         Bounds, FontId, FontStyle, FontWeight, GlyphId, LineLayout, RenderImage, ShapedGlyph,
-        ShapedRun, TextRun, WrapBoundary, WrappedLine, WrappedLineLayout, font, point, px, size,
+        ShapedRun, TextRun, WrapBoundary, WrappedLineLayout, font, point, px, size,
     };
 
     use crate::buffer::Buffer;
-    use crate::front_matter::FrontMatterValue;
     use crate::markdown::{self, LineDecoration};
     use crate::theme::{EditorThemeMode, Theme, ThemeKind, apply_editor_theme_mode};
 
     use super::{
         AnchoredPopupVertical, GeneratedPreviewFontFamilies, anchored_popup_placement,
-        apply_front_matter_group_display, apply_search_match_text_styles, build_display_text,
-        build_generated_block_preview_svg, build_table_display_text, build_text_runs_for_display,
-        compute_display_prefix_bytes, compute_image_preview_size, compute_table_layout,
-        display_width, fit_generated_preview_size, front_matter_group_plan,
-        front_matter_item_source_map, load_generated_preview_image_from_svg,
+        apply_search_match_text_styles, build_display_text, build_generated_block_preview_svg,
+        build_table_display_text, build_text_runs_for_display, compute_display_prefix_bytes,
+        compute_image_preview_size, compute_table_layout, display_width,
+        fit_generated_preview_size, load_generated_preview_image_from_svg,
         load_generated_preview_image_from_svg_for_editor, prefix_is_folded,
         table_cell_content_offset, table_cell_decoration, task_prefix_is_folded,
         wrap_segment_byte_ranges,
@@ -3913,109 +3338,6 @@ mod tests {
         }
 
         #[test]
-        fn search_source_reveal_front_matter_readonly_groups_and_lifecycle() {
-            let source = "---\ntitle: 'scalar'\nbody: |-\n  中文🌸\n  second\ntags:\n  - 'one'\n  - \"二\\u263a\"\nother: true\n---\nBody";
-            let buffer = Buffer::from_text(source);
-            let decorations = markdown::parse_decorations(source);
-            let selections = [0..buffer.len()];
-            let signature = |search: Option<&Range<usize>>| {
-                let plans = helpers::front_matter_group_plan_with_search(
-                    &buffer,
-                    &decorations,
-                    &selections,
-                    false,
-                    search,
-                );
-                let delimiter = helpers::front_matter_block_is_active_with_search(
-                    &buffer,
-                    &decorations,
-                    &selections,
-                    false,
-                    search,
-                );
-                let scalar_rows: Vec<_> = (1..9)
-                    .map(|line| {
-                        helpers::front_matter_source_rows_are_revealed(
-                            &buffer,
-                            line..line + 1,
-                            &selections,
-                            false,
-                            search,
-                        )
-                    })
-                    .collect();
-                (plans, delimiter, scalar_rows)
-            };
-            let (plans, delimiter, rows) = signature(None);
-            assert!(!delimiter);
-            assert!(rows.iter().all(|active| !active));
-            assert!(plans.iter().all(|plan| !plan.active));
-            assert!(plans[0].hides_line(2));
-            assert!(plans[1].hides_line(7));
-            for (line, keyword, group) in [
-                (3, "中文🌸", Some(0)),
-                (7, "\\u263a", Some(1)),
-                (1, "scalar", None),
-                (8, "true", None),
-            ] {
-                let local = buffer.line_content(line).find(keyword).unwrap();
-                let base = buffer.line_start(line);
-                let search = base + local..base + local + keyword.len();
-                let (plans, delimiter, rows) = signature(Some(&search));
-                assert!(delimiter);
-                assert_eq!(rows.iter().filter(|active| **active).count(), 1);
-                assert!(rows[line - 1]);
-                for (index, plan) in plans.iter().enumerate() {
-                    assert_eq!(plan.active, group == Some(index));
-                    if plan.active {
-                        assert!(
-                            plan.group
-                                .source_lines
-                                .clone()
-                                .all(|member| !plan.hides_line(member))
-                        );
-                    }
-                }
-                let mut decoration = decorations[line].clone();
-                let plan = plans
-                    .iter()
-                    .find(|plan| plan.group.source_lines.contains(&line));
-                helpers::apply_front_matter_group_display(
-                    &mut decoration,
-                    line,
-                    plan,
-                    buffer.line_content(line),
-                );
-                let active = if plan.is_some_and(|plan| plan.active) {
-                    0..buffer.line_content(line).len()
-                } else {
-                    local..local + keyword.len()
-                };
-                let mut mapped = display(buffer.line_content(line), &decoration, &[active], false);
-                assert_keyword_mapping_and_highlight(
-                    buffer.line_content(line),
-                    &mut mapped,
-                    base,
-                    local..local + keyword.len(),
-                );
-            }
-            let (dismissed, delimiter, rows) = signature(None);
-            assert!(!delimiter);
-            assert!(rows.iter().all(|active| !active));
-            assert_eq!(
-                dismissed
-                    .iter()
-                    .map(|plan| (plan.active, plan.source_visible))
-                    .collect::<Vec<_>>(),
-                plans
-                    .iter()
-                    .map(|plan| (plan.active, plan.source_visible))
-                    .collect::<Vec<_>>()
-            );
-            assert_eq!(buffer.text(), source);
-        }
-
-        #[test]
         fn search_source_reveal_front_matter_delimiters_and_half_open_boundaries() {
             let source = "---\ntitle: '中'\n---\nBody";
             let buffer = Buffer::from_text(source);
@@ -4060,13 +3382,11 @@ mod tests {
             let decorations = markdown::parse_decorations(source);
             for (line, keyword) in [(1, "\\u263a"), (2, "true"), (3, "2026-10-16")] {
                 let text = buffer.line_content(line);
-                let mut decoration = decorations[line].clone();
-                if line == 3 {
-                    decoration.front_matter.as_mut().unwrap().value =
-                        FrontMatterValue::Text("16 October 2026".into());
-                }
+                let decoration = decorations[line].clone();
+                // Front matter renders as plain source: no decoded or
+                // reformatted display text, and mappings stay exact.
                 let folded = display(text, &decoration, &[], false);
-                assert!(!folded.0.contains(keyword));
+                assert_eq!(folded.0, text);
                 let start = text.find(keyword).unwrap();
                 let mut mapped = display(text, &decoration, &[start..start + keyword.len()], false);
                 assert_keyword_mapping_and_highlight(
@@ -4100,7 +3420,10 @@ mod tests {
             .collect()
     }
 
-    fn inline_math_test_wrapped_line(display: &str, boundaries: &[usize]) -> WrappedLine {
+    fn inline_math_test_wrapped_line(
+        display: &str,
+        boundaries: &[usize],
+    ) -> crate::wrapped_line::WrappedLine {
         // GlyphId is a repr(C) u32 without a public constructor; these glyphs are never painted.
         let glyph_id = unsafe { std::mem::zeroed::<GlyphId>() };
         let glyphs = display
@@ -4123,10 +3446,9 @@ mod tests {
                     .unwrap(),
             })
             .collect();
-        let mut wrapped = WrappedLine::default();
+        let mut wrapped = crate::wrapped_line::WrappedLine::default();
         wrapped.text = display.to_string().into();
-        let layout: &mut Arc<WrappedLineLayout> = &mut wrapped;
-        *layout = Arc::new(WrappedLineLayout {
+        wrapped.replace_layout(Arc::new(WrappedLineLayout {
             unwrapped_layout: Arc::new(LineLayout {
                 font_size: px(16.0),
                 width: px(glyphs.len() as f32 * 6.0),
@@ -4134,14 +3456,13 @@ mod tests {
                 descent: px(4.0),
                 runs: vec![ShapedRun {
                     font_id: FontId(0),
-                    glyphs,
+                    glyphs: gpui::ShapedGlyphs::from_vec(glyphs),
                 }],
                 len: display.len(),
             }),
             wrap_boundaries,
             wrap_width: None,
-            row_heights: Vec::new(),
-        });
+        }));
         wrapped
     }
 
@@ -4150,7 +3471,11 @@ mod tests {
         active_ranges: &[Range<usize>],
         cache: &HashMap<String, Option<Arc<RenderImage>>>,
         boundaries: &[usize],
-    ) -> (markdown::LineDecoration, Vec<usize>, WrappedLine) {
+    ) -> (
+        markdown::LineDecoration,
+        Vec<usize>,
+        crate::wrapped_line::WrappedLine,
+    ) {
         let mut decoration = markdown::parse_decorations(source).remove(0);
         super::add_inline_math_display_replacements(&mut decoration, source, cache, 6.0);
         let (display, _, buffer_to_display, _) = build_display_text(
@@ -4199,7 +3524,7 @@ mod tests {
             24.0,
             0,
         );
-        assert_eq!(wrapped.row_heights, vec![px(40.0)]);
+        assert_eq!(wrapped.row_heights(), vec![px(40.0)]);
     }
 
     #[test]
@@ -4303,7 +3628,7 @@ mod tests {
             assert_eq!(wrapped.row_height(0, px(base_height)), px(expected_height));
             assert_eq!(wrapped.size(px(base_height)).height, px(expected_height));
             if expected_height == base_height {
-                assert!(wrapped.row_heights.is_empty());
+                assert!(wrapped.row_heights().is_empty());
             }
         }
     }
@@ -4327,7 +3652,7 @@ mod tests {
                 24.0,
                 0,
             );
-            assert_eq!(wrapped.row_heights, expected.map(px).to_vec());
+            assert_eq!(wrapped.row_heights(), expected.map(px).to_vec());
             assert_eq!(wrapped.size(px(24.0)).height, px(108.0));
             assert_eq!(wrapped.row_top(2, px(24.0)), px(84.0));
         }
@@ -4350,7 +3675,7 @@ mod tests {
             24.0,
             0,
         );
-        assert!(wrapped.row_heights.is_empty());
+        assert!(wrapped.row_heights().is_empty());
         assert_eq!(wrapped.size(px(24.0)).height, px(72.0));
     }
 
@@ -4377,7 +3702,7 @@ mod tests {
             24.0,
             range.start,
         );
-        assert_eq!(segment.row_heights, vec![px(60.0)]);
+        assert_eq!(segment.row_heights(), vec![px(60.0)]);
         // Include "and " before the formula so global byte offsets would assign it to the wrong row.
         let display_offset = range.start - 4;
         let formula_end = range.end - display_offset;
@@ -4393,7 +3718,7 @@ mod tests {
             24.0,
             display_offset,
         );
-        assert_eq!(segment.row_heights, vec![px(24.0), px(60.0), px(24.0)]);
+        assert_eq!(segment.row_heights(), vec![px(24.0), px(60.0), px(24.0)]);
         assert_eq!(segment.row_top(1, px(24.0)), px(24.0));
         assert_eq!(segment.row_top(2, px(24.0)), px(84.0));
         let mut segment = inline_math_test_wrapped_line(&wrapped.text[..range.start], &[]);
@@ -4407,7 +3732,7 @@ mod tests {
             24.0,
             0,
         );
-        assert_eq!(segment.row_heights, vec![px(40.0)]);
+        assert_eq!(segment.row_heights(), vec![px(40.0)]);
     }
 
     #[test]
@@ -4435,7 +3760,7 @@ mod tests {
             24.0,
             0,
         );
-        assert!(wrapped.row_heights.is_empty());
+        assert!(wrapped.row_heights().is_empty());
         assert_eq!(wrapped.size(px(24.0)).height, px(24.0));
         let cache = inline_math_image_cache(&[("x", 30, 120)]);
         assert!(!super::add_inline_math_display_replacements(
@@ -4493,7 +3818,6 @@ mod tests {
                 4.0,
                 8.0,
                 20.0,
-                16.0,
             );
             assert!(layout.total_width <= available_width + 0.01);
             assert!(layout.cells.iter().flatten().all(|cell| cell.width > 0.0));
@@ -4512,7 +3836,6 @@ mod tests {
             4.0 * scale,
             8.0 * scale,
             20.0 * scale,
-            16.0 * scale,
         )
     }
 
@@ -7634,278 +6957,6 @@ mod tests {
     }
 
     #[test]
-    fn front_matter_block_focus_includes_every_row_eol_selection_and_ime_not_body() {
-        for source in [
-            "---\ntitle: '中'\nbody: |\n  first\n\n  last\ntags:\n  - one\n  - two\n---\nBody",
-            "---\r\ntitle: 中\r\n...\r\nBody",
-        ] {
-            let buffer = Buffer::from_text(source);
-            let decorations = markdown::parse_decorations(source);
-            let end = decorations[0].table_info.as_ref().unwrap().table_end_line;
-            assert!(!super::front_matter_block_is_active(
-                &buffer,
-                &decorations,
-                &[],
-                true
-            ));
-            for line in 0..end {
-                for offset in [buffer.line_start(line), buffer.line_end(line)] {
-                    assert!(
-                        super::front_matter_block_is_active(
-                            &buffer,
-                            &decorations,
-                            &[offset..offset],
-                            true
-                        ),
-                        "line {line}"
-                    );
-                    assert!(!super::front_matter_block_is_active(
-                        &buffer,
-                        &decorations,
-                        &[offset..offset],
-                        false
-                    ));
-                }
-            }
-            let marked = buffer.line_start(1)..buffer.line_end(1);
-            assert!(super::front_matter_block_is_active(
-                &buffer,
-                &decorations,
-                &[marked],
-                true
-            ));
-            let body = buffer.line_start(end);
-            assert!(!super::front_matter_block_is_active(
-                &buffer,
-                &decorations,
-                &[body..body, body..buffer.len()],
-                true
-            ));
-            assert!(super::front_matter_block_is_active(
-                &buffer,
-                &decorations,
-                &[buffer.line_start(1)..buffer.len()],
-                true
-            ));
-        }
-        let buffer = Buffer::from_text("---\ntitle: value\n---");
-        let decorations = markdown::parse_decorations(buffer.text());
-        let eof = buffer.len();
-        assert!(super::front_matter_block_is_active(
-            &buffer,
-            &decorations,
-            &[eof..eof],
-            true
-        ));
-    }
-
-    #[test]
-    fn front_matter_scalar_focus_signature_changes_inside_an_already_active_block() {
-        let buffer = Buffer::from_text("---\ntitle: 'one'\nflag: true\n---\nBody");
-        for line in [1, 2] {
-            let offset = buffer.line_end(line);
-            let ranges = [offset..offset];
-            assert!(super::front_matter_source_rows_are_active(
-                &buffer,
-                0..4,
-                &ranges
-            ));
-            assert!(super::front_matter_source_rows_are_active(
-                &buffer,
-                line..line + 1,
-                &ranges
-            ));
-            let other = 3 - line;
-            assert!(!super::front_matter_source_rows_are_active(
-                &buffer,
-                other..other + 1,
-                &ranges
-            ));
-        }
-    }
-
-    fn front_matter_test_display(
-        source: &str,
-        decoration: &LineDecoration,
-        active_ranges: &[Range<usize>],
-        group_active: bool,
-    ) -> (String, Vec<usize>, Vec<usize>, bool) {
-        build_display_text(
-            source,
-            decoration,
-            active_ranges,
-            group_active,
-            None,
-            0,
-            3,
-            0,
-            0,
-            1,
-            1.0,
-            1.0,
-            1.0,
-        )
-    }
-
-    fn front_matter_test_runs(
-        source: &str,
-        decoration: &LineDecoration,
-        active_ranges: &[Range<usize>],
-        group_active: bool,
-        theme: &Theme,
-    ) -> (String, Vec<TextRun>) {
-        let (display, d2b, _, collapsed) =
-            front_matter_test_display(source, decoration, active_ranges, group_active);
-        let runs = build_text_runs_for_display(
-            &display,
-            source,
-            &d2b,
-            decoration,
-            active_ranges,
-            group_active,
-            collapsed,
-            &font(".SystemUIFont"),
-            &font(".SystemUIFont"),
-            &font("Menlo"),
-            &font(".SystemUIFont"),
-            &font(".SystemUIFont"),
-            &font(".SystemUIFont"),
-            &font("Kaiti SC"),
-            3,
-            16.0,
-            theme,
-            theme.link,
-            FontWeight::NORMAL,
-            theme.list_marker,
-            FontWeight::BOLD,
-            theme.syntax_marker,
-            Some(theme.text_bright),
-            false,
-        );
-        (display, runs)
-    }
-
-    #[test]
-    fn front_matter_mapper_preserves_scalar_source_and_continuation_padding() {
-        let source = concat!(
-            "---\n",
-            "title: \"Moeka: 编辑器\" # title\n",
-            "quoted_bool: 'true'\n",
-            "enabled: true # switch\n",
-            "disabled: false\n",
-            "nothing: null\n",
-            "number: 1.20e+3\n",
-            "date: 2026-10-12T14:30:00Z\n",
-            "tags:\n",
-            "  - \"first: item\"\n",
-            "  - 'true'\n",
-            "nested:\n",
-            "  key: \"中文\\u263a\"\n",
-            "description: |-\n",
-            "  1. literal **text**\n",
-            "  true\n",
-            "  2026-10-12\n",
-            "  key: not a mapping\n",
-            "folded: >+\n",
-            "  false\n",
-            "  another line\n",
-            "---",
-        );
-        let decorations = markdown::parse_decorations(source);
-        let lines: Vec<_> = source.lines().collect();
-        let expected = [
-            (1, "Moeka: 编辑器 # title"),
-            (2, "true"),
-            (3, "\u{a0}\u{a0}\u{a0} # switch"),
-            (4, "\u{a0}\u{a0}\u{a0}"),
-            (5, "null"),
-            (6, "1.20e+3"),
-            (7, "2026-10-12T14:30:00Z"),
-            (8, ""),
-            (9, "• first: item"),
-            (10, "• true"),
-            (11, ""),
-            (12, "中文☺"),
-            (13, ""),
-            (14, "1. literal **text**"),
-            (15, "true"),
-            (16, "2026-10-12"),
-            (17, "key: not a mapping"),
-            (18, ""),
-            (19, "false"),
-            (20, "another line"),
-        ];
-        for (index, value) in expected {
-            let decoration = &decorations[index];
-            let info = decoration
-                .front_matter
-                .as_ref()
-                .expect("front matter metadata");
-            let (display, _, b2d, _) =
-                front_matter_test_display(lines[index], decoration, &[], true);
-            let display_start = if info.key_range.is_some() {
-                b2d[info.value_range.start]
-            } else {
-                display.len() - display.trim_start_matches(' ').len()
-            };
-            assert_eq!(&display[display_start..], value, "collapsed row {index}");
-            assert!(!display.contains(['\n', '\r']));
-            // The mapper accepts row-local activity; the shared group plan
-            // supplies it to every member of an active multiline/list value.
-            for position in lines[index]
-                .char_indices()
-                .map(|(i, _)| i)
-                .chain([lines[index].len()])
-            {
-                let (expanded, _, b2d, _) = front_matter_test_display(
-                    lines[index],
-                    decoration,
-                    &[position..position],
-                    false,
-                );
-                if info.key_range.is_some() {
-                    assert_eq!(
-                        &expanded[b2d[info.value_range.start]..],
-                        &lines[index][info.value_range.start..]
-                    );
-                } else {
-                    let value_display = b2d[info.value_range.start];
-                    assert_eq!(
-                        &expanded[value_display..],
-                        &lines[index][info.value_range.start..]
-                    );
-                    let collapsed = front_matter_test_display(lines[index], decoration, &[], false);
-                    assert_eq!(
-                        display_width(&expanded[..value_display]),
-                        display_width(&collapsed.0[..collapsed.2[info.value_range.start]])
-                    );
-                }
-            }
-            let selected = [0..lines[index].len()];
-            let expanded = front_matter_test_display(lines[index], decoration, &selected, false).0;
-            assert!(expanded.contains(&lines[index][info.value_range.clone()]));
-            assert_eq!(
-                front_matter_test_display(lines[index], decoration, &[], false).0,
-                display
-            );
-        }
-        let width = decorations[1].table_info.as_ref().unwrap().column_widths[0];
-        assert_eq!(width, "quoted_bool".len());
-        for index in [9, 10, 14, 15, 16, 17, 19, 20] {
-            assert!(
-                decorations[index]
-                    .front_matter
-                    .as_ref()
-                    .unwrap()
-                    .key_range
-                    .is_none()
-            );
-            assert!(decorations[index].table_info.as_ref().unwrap().cells[0].is_empty());
-        }
-        assert_eq!(source.lines().collect::<Vec<_>>(), lines);
-    }
-
-    #[test]
     fn front_matter_fold_summary_maps_synthetic_utf8_only_to_delimiter_boundaries() {
         for source in ["---", "\u{feff}---", "---\r"] {
             for count in [0, 1, 20, 1000] {
@@ -7925,686 +6976,6 @@ mod tests {
                 assert_eq!(b2d[source.len()], display.len());
                 assert!(d2b.iter().all(|offset| source.is_char_boundary(*offset)));
                 assert!(b2d.iter().all(|offset| display.is_char_boundary(*offset)));
-            }
-        }
-    }
-
-    #[test]
-    fn front_matter_active_block_indicator_alone_uses_faded_syntax_color() {
-        let theme = crate::theme::Theme::one_dark();
-        for token in ["|", "|-", "|+", ">", ">-", ">+", "|2-", ">+2"] {
-            let source = format!("---\nbody: {token} # keep\n  中文🌸\n---");
-            let decorations = markdown::parse_decorations(&source);
-            let text = source.lines().nth(1).unwrap();
-            let info = decorations[1].front_matter.as_ref().unwrap();
-            let (display, runs) = front_matter_test_runs(
-                text,
-                &decorations[1],
-                &[info.value_range.start..info.value_range.start],
-                true,
-                &theme,
-            );
-            let (_, _, b2d, _) = front_matter_test_display(
-                text,
-                &decorations[1],
-                &[info.value_range.start..info.value_range.start],
-                true,
-            );
-            let colors: Vec<_> = runs
-                .iter()
-                .flat_map(|run| std::iter::repeat_n(run.color, run.len))
-                .collect();
-            assert_eq!(
-                &display[b2d[info.value_range.start]..b2d[info.value_range.end]],
-                token
-            );
-            assert!(
-                colors[b2d[info.value_range.start]..b2d[info.value_range.end]]
-                    .iter()
-                    .all(|color| *color == theme.syntax_marker)
-            );
-            assert_eq!(colors[0], theme.text_bright);
-            assert_eq!(colors[display.find('#').unwrap()], theme.text_primary);
-            let body = source.lines().nth(2).unwrap();
-            let (body_display, body_runs) =
-                front_matter_test_runs(body, &decorations[2], &[0..body.len()], true, &theme);
-            assert!(body_display.contains("中文🌸"));
-            assert!(body_runs.iter().all(|run| run.color == theme.text_primary));
-        }
-    }
-
-    #[test]
-    fn front_matter_group_focus_reveals_only_own_members_and_keeps_scalar_rows_local() {
-        let source = "---\ntitle: 'scalar'\nbody: |-\n  中文🌸\n  second\ntags:\n  - 'one'\n  - \"二\\u263a\"\nother: true\n---";
-        let buffer = Buffer::from_text(source);
-        let decorations = markdown::parse_decorations(source);
-        let collapsed = front_matter_group_plan(&buffer, &decorations, &[], true);
-        assert_eq!(collapsed.len(), 2);
-        assert!(collapsed[0].hides_line(2));
-        assert_eq!(collapsed[0].label_line(), 3);
-        assert!(!collapsed[0].hides_line(3));
-        assert!(!collapsed[1].hides_line(5));
-        assert!(collapsed[1].hides_line(6));
-        assert!(collapsed[1].hides_line(7));
-        for caret_line in 2..=7 {
-            let caret = buffer.line_end(caret_line);
-            let plans = front_matter_group_plan(&buffer, &decorations, &[caret..caret], true);
-            let active_index = usize::from(caret_line >= 5);
-            assert!(plans[active_index].active);
-            assert!(!plans[1 - active_index].active);
-            assert!(
-                plans[active_index]
-                    .group
-                    .source_lines
-                    .clone()
-                    .all(|line| !plans[active_index].hides_line(line))
-            );
-        }
-        let ranges = [
-            buffer.line_end(3)..buffer.line_end(3),
-            buffer.line_start(7)..buffer.line_end(7),
-        ];
-        assert!(
-            front_matter_group_plan(&buffer, &decorations, &ranges, true)
-                .iter()
-                .all(|plan| plan.active)
-        );
-        // The same absolute ranges cover extra carets, selections and IME.
-        assert!(
-            front_matter_group_plan(&buffer, &decorations, &ranges, false)
-                .iter()
-                .all(|plan| !plan.active)
-        );
-        for line in [0, 1, 8, 9] {
-            let caret = buffer.line_end(line);
-            assert!(
-                front_matter_group_plan(&buffer, &decorations, &[caret..caret], true)
-                    .iter()
-                    .all(|plan| !plan.active)
-            );
-        }
-        assert_eq!(buffer.text(), source);
-    }
-
-    #[test]
-    fn front_matter_long_key_list_uses_identical_source_visible_width_fallback_in_both_focus_states()
-     {
-        let key = "long_key_".repeat(20);
-        for source in [
-            format!("---\n{key}: [one, '二']\n---"),
-            format!("---\n{key}:\n  - one\n  - '二'\n---"),
-        ] {
-            let buffer = Buffer::from_text(&source);
-            let decorations = markdown::parse_decorations(&source);
-            for ranges in [vec![], vec![buffer.line_end(1)..buffer.line_end(1)]] {
-                let mut plans = front_matter_group_plan(&buffer, &decorations, &ranges, true);
-                super::apply_front_matter_group_width_limit(&mut plans, &decorations, 12.0);
-                assert!(plans[0].source_visible);
-                for line in plans[0].group.source_lines.clone() {
-                    assert!(!plans[0].hides_line(line));
-                    let text = buffer.line_content(line);
-                    let mut decoration = decorations[line].clone();
-                    apply_front_matter_group_display(&mut decoration, line, Some(&plans[0]), text);
-                    let (display, d2b, b2d, _) =
-                        front_matter_test_display(text, &decoration, &[], false);
-                    assert_eq!(display, text);
-                    for (index, _) in text.char_indices() {
-                        assert_eq!(b2d[index], index);
-                        assert_eq!(d2b[index], index);
-                    }
-                }
-            }
-            assert_eq!(buffer.text(), source);
-        }
-        let source = "---\ntags: [one, two]\n---";
-        let buffer = Buffer::from_text(source);
-        let decorations = markdown::parse_decorations(source);
-        let mut plans = front_matter_group_plan(&buffer, &decorations, &[], true);
-        super::apply_front_matter_group_width_limit(&mut plans, &decorations, 20.0);
-        assert!(!plans[0].source_visible);
-    }
-
-    #[test]
-    fn front_matter_commented_lists_remain_readable_without_expanding_or_mutating_source() {
-        for source in [
-            "---\ntags: [one, 'two#literal'] # header\n---",
-            "---\ntags:\n  - 'one#literal' # item\n  # between\n  - two\n---",
-        ] {
-            let buffer = Buffer::from_text(source);
-            let decorations = markdown::parse_decorations(source);
-            let plans = front_matter_group_plan(&buffer, &decorations, &[], false);
-            assert!(plans[0].source_visible);
-            for line in plans[0].group.source_lines.clone() {
-                assert!(!plans[0].hides_line(line));
-                let text = buffer.line_content(line);
-                let mut decoration = decorations[line].clone();
-                apply_front_matter_group_display(&mut decoration, line, Some(&plans[0]), text);
-                assert_eq!(
-                    front_matter_test_display(text, &decoration, &[], false).0,
-                    text
-                );
-            }
-            assert_eq!(buffer.text(), source);
-        }
-        let source = "---\ntags: ['one#literal']\n---";
-        let buffer = Buffer::from_text(source);
-        let decorations = markdown::parse_decorations(source);
-        assert!(!front_matter_group_plan(&buffer, &decorations, &[], false)[0].source_visible);
-    }
-
-    #[test]
-    fn front_matter_wide_dash_spacing_keeps_all_item_value_columns_and_exact_scalar_hits() {
-        let source = "---\ntags:\n  -        one\n  - 二🌸\n---";
-        let buffer = Buffer::from_text(source);
-        let decorations = markdown::parse_decorations(source);
-        let mut column = None;
-        for line in [2, 3] {
-            let text = buffer.line_content(line);
-            let info = decorations[line].front_matter.as_ref().unwrap();
-            for ranges in [vec![], vec![0..text.len()]] {
-                let (display, d2b, b2d, _) =
-                    front_matter_test_display(text, &decorations[line], &ranges, false);
-                let value = b2d[info.value_range.start];
-                let value_column = display_width(&display[..value]);
-                assert_eq!(*column.get_or_insert(value_column), value_column);
-                for (index, _) in text[info.value_range.clone()].char_indices() {
-                    let source_index = info.value_range.start + index;
-                    assert_eq!(d2b[b2d[source_index]], source_index);
-                }
-                if !ranges.is_empty() {
-                    assert_eq!(&display[value..], &text[info.value_range.start..]);
-                }
-            }
-        }
-        assert_eq!(column, Some(6));
-        assert_eq!(buffer.text(), source);
-    }
-
-    #[test]
-    fn front_matter_normalized_newline_hits_keep_decoded_character_spans_and_crlf_selection() {
-        for (token, display) in [
-            ("\"a\\nb\"", "a b"),
-            ("\"中\\r\\n🌸\"", "中 🌸"),
-            ("\"a\\Nb\\Lc\\Pd\"", "a b c d"),
-        ] {
-            let start = 100;
-            let map = front_matter_item_source_map(token, display, start);
-            assert_eq!(map.len(), display.len() + 1);
-            let last_display = display.char_indices().next_back().unwrap().0;
-            let last_source = token[..token.len() - 1]
-                .char_indices()
-                .next_back()
-                .unwrap()
-                .0;
-            assert_eq!(map[last_display], start + last_source);
-            assert!(
-                map.iter()
-                    .all(|offset| token.is_char_boundary(offset - start))
-            );
-            if let Some(crlf) = token.find("\\r\\n") {
-                let space = display.find(' ').unwrap();
-                assert_eq!(map[space], start + crlf);
-                assert_eq!(
-                    super::front_matter_display_selection_ranges(
-                        display,
-                        &map,
-                        &[start + crlf + 2..start + crlf + 4]
-                    ),
-                    vec![space..space + 1]
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn front_matter_group_body_columns_are_focus_invariant() {
-        let source = "---\nnested:\n  body: |2-\n    first\n    中文🌸\n  tags:\n    - 'first'\n    - second\n---";
-        let decorations = markdown::parse_decorations(source);
-        for line in [3, 4, 6, 7] {
-            let text = source.lines().nth(line).unwrap();
-            let info = decorations[line].front_matter.as_ref().unwrap();
-            let (collapsed, _, collapsed_map, _) =
-                front_matter_test_display(text, &decorations[line], &[], false);
-            let (active, _, active_map, _) = front_matter_test_display(
-                text,
-                &decorations[line],
-                &[text.len()..text.len()],
-                false,
-            );
-            assert_eq!(
-                display_width(&collapsed[..collapsed_map[info.value_range.start]]),
-                display_width(&active[..active_map[info.value_range.start]]),
-                "line {line}"
-            );
-            assert_eq!(
-                &active[active_map[info.value_range.start]..],
-                &text[info.value_range.start..]
-            );
-        }
-    }
-
-    #[test]
-    fn front_matter_blank_multiline_body_has_the_same_value_column_for_caret_and_ime() {
-        let source = "---\nnested:\n  body: |-\n\n    中文\n    \n  next: scalar\n---";
-        let buffer = Buffer::from_text(source);
-        let decorations = markdown::parse_decorations(source);
-        let plans = front_matter_group_plan(&buffer, &decorations, &[], true);
-        let plan = &plans[0];
-        assert_eq!(plan.label_line(), 3);
-        let mut expected_column = None;
-        for line in 3..6 {
-            let text = buffer.line_content(line);
-            let mut decoration = decorations[line].clone();
-            apply_front_matter_group_display(&mut decoration, line, Some(plan), text);
-            let value_start = decoration.front_matter.as_ref().unwrap().value_range.start;
-            for active in [vec![], vec![0..text.len()]] {
-                let (display, _, map, _) =
-                    front_matter_test_display(text, &decoration, &active, false);
-                let column = display_width(&display[..map[value_start]]);
-                if text.is_empty() {
-                    assert_eq!(column, 0);
-                    assert_eq!(display, "");
-                    continue;
-                }
-                assert_eq!(*expected_column.get_or_insert(column), column);
-                assert_eq!(map[text.len()], display.len());
-            }
-        }
-        assert_eq!(buffer.text(), source);
-    }
-
-    #[test]
-    fn front_matter_list_hits_map_decoded_utf8_characters_to_exact_absolute_source() {
-        for (token, display) in [
-            ("\"中\\u263a\\\"🌸\"", "中☺\"🌸"),
-            ("'中''文'", "中'文"),
-            ("你好🌸", "你好🌸"),
-        ] {
-            let start = 100;
-            let map = front_matter_item_source_map(token, display, start);
-            assert_eq!(map.len(), display.len() + 1);
-            assert!(
-                map.iter()
-                    .all(|offset| token.is_char_boundary(offset - start))
-            );
-            for (index, ch) in display.char_indices() {
-                assert!(
-                    map[index..index + ch.len_utf8()]
-                        .iter()
-                        .all(|offset| *offset == map[index])
-                );
-            }
-            assert_eq!(map[display.len()], start + token.len());
-            if let Some(escaped) = token.find("\\u") {
-                assert_eq!(map[display.find('☺').unwrap()], start + escaped);
-            }
-        }
-    }
-
-    #[test]
-    fn front_matter_collapsed_list_selection_projects_source_escapes_without_splitting_utf8() {
-        let token = "\"中\\u263a🌸\"";
-        let display = "中☺🌸";
-        let map = front_matter_item_source_map(token, display, 100);
-        let escape = 100 + token.find("\\u").unwrap();
-        assert_eq!(
-            super::front_matter_display_selection_ranges(display, &map, &[escape + 1..escape + 2]),
-            vec!["中".len().."中☺".len()]
-        );
-        assert_eq!(
-            super::front_matter_display_selection_ranges(display, &map, &[100..100 + token.len()]),
-            vec![0..display.len()]
-        );
-        assert!(
-            super::front_matter_display_selection_ranges(display, &map, &[escape..escape])
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn front_matter_empty_block_header_does_not_disappear_and_plain_first_value_is_retained() {
-        for source in [
-            "---\nbody: |-\nnext: value\n---",
-            "---\nbody: first\n  second\nnext: value\n---",
-        ] {
-            let buffer = Buffer::from_text(source);
-            let decorations = markdown::parse_decorations(source);
-            let plans = front_matter_group_plan(&buffer, &decorations, &[], true);
-            assert!(!plans[0].hides_line(1));
-            assert_eq!(plans[0].label_line(), 1);
-        }
-    }
-
-    #[test]
-    fn front_matter_unicode_mappings_keep_character_identity_and_token_bounds() {
-        let source = "---\n\"键:名\": \"中\\u263a\\\"x\" # 评论\nflag: true # 开关\nlist:\n  - '中''文'\n---";
-        let decorations = markdown::parse_decorations(source);
-        let lines: Vec<_> = source.lines().collect();
-        for index in 0..lines.len() {
-            for active in [vec![], vec![lines[index].len()..lines[index].len()]] {
-                let (display, d2b, b2d, _) =
-                    front_matter_test_display(lines[index], &decorations[index], &active, true);
-                assert_eq!(d2b.len(), display.len());
-                assert_eq!(b2d.len(), lines[index].len() + 1);
-                assert!(
-                    d2b.iter()
-                        .all(|offset| lines[index].is_char_boundary(*offset))
-                );
-                assert!(b2d.iter().all(|offset| display.is_char_boundary(*offset)));
-                assert_eq!(b2d[lines[index].len()], display.len());
-                for (position, ch) in lines[index].char_indices() {
-                    // Exact identity for unchanged key and comment characters.
-                    let info = decorations[index].front_matter.as_ref();
-                    if info.is_some_and(|info| {
-                        info.key_range
-                            .as_ref()
-                            .is_some_and(|r| r.contains(&position))
-                            || position >= info.value_range.end
-                    }) {
-                        assert_eq!(display[b2d[position]..].chars().next(), Some(ch));
-                        assert_eq!(d2b[b2d[position]], position);
-                    }
-                }
-            }
-        }
-        let info = decorations[1].front_matter.as_ref().unwrap();
-        let (display, d2b, b2d, _) =
-            front_matter_test_display(lines[1], &decorations[1], &[], false);
-        let value_display = b2d[info.value_range.start]..b2d[info.value_range.end];
-        assert_eq!(&display[value_display.clone()], "中☺\"x");
-        let smile = display.find('☺').unwrap();
-        assert_eq!(&lines[1][d2b[smile]..d2b[smile] + 6], "\\u263a");
-        assert_eq!(
-            d2b[display.find('中').unwrap()],
-            lines[1].find('中').unwrap()
-        );
-        let info = decorations[2].front_matter.as_ref().unwrap();
-        assert_eq!(&lines[2][info.value_range.clone()], "true");
-        let (display, d2b, b2d, _) =
-            front_matter_test_display(lines[2], &decorations[2], &[], false);
-        let range = b2d[info.value_range.start]..b2d[info.value_range.end];
-        assert_eq!(&display[range.clone()], "\u{a0}".repeat(3));
-        assert!(
-            d2b[range.clone()]
-                .iter()
-                .all(|i| *i == info.value_range.start)
-        );
-        assert_eq!(&display[range.end..], " # 开关");
-        let (display, d2b, _, _) = front_matter_test_display(lines[4], &decorations[4], &[], false);
-        assert_eq!(d2b[display.find('•').unwrap()], lines[4].find('-').unwrap());
-        assert_eq!(
-            d2b[display.find('中').unwrap()],
-            lines[4].find('中').unwrap()
-        );
-    }
-
-    #[test]
-    fn front_matter_nested_block_bodies_align_and_indented_delimiters_are_literal() {
-        let source = "---\nnested:\n  body: |2- # header\n    1. **literal**\n    ---\n    true\n  items:\n    - name: 'record'\n      body: >-\n        2026-10-12\n        false\n---";
-        let decorations = markdown::parse_decorations(source);
-        let lines: Vec<_> = source.lines().collect();
-        assert_eq!(
-            decorations[1].table_info.as_ref().unwrap().table_end_line,
-            lines.len()
-        );
-        let display = |index: usize| {
-            front_matter_test_display(lines[index], &decorations[index], &[], true).0
-        };
-        let value_start = |index: usize| {
-            let info = decorations[index].front_matter.as_ref().unwrap();
-            front_matter_test_display(lines[index], &decorations[index], &[], true).2
-                [info.value_range.start]
-        };
-        assert_eq!(value_start(2), value_start(3));
-        assert_eq!(value_start(8), value_start(9));
-        assert_eq!(display(4).trim(), "---");
-        assert_eq!(display(5).trim(), "true");
-        assert_eq!(display(9).trim(), "2026-10-12");
-        assert_eq!(display(10).trim(), "false");
-        assert!(display(7).contains("• name:"));
-        for index in [3, 4, 5, 9, 10] {
-            assert!(
-                decorations[index]
-                    .front_matter
-                    .as_ref()
-                    .unwrap()
-                    .key_range
-                    .is_none()
-            );
-            let (expanded, _, b2d, _) = front_matter_test_display(
-                lines[index],
-                &decorations[index],
-                &[lines[index].len()..lines[index].len() + 1],
-                false,
-            );
-            let info = decorations[index].front_matter.as_ref().unwrap();
-            assert_eq!(
-                &expanded[b2d[info.value_range.start]..],
-                &lines[index][info.value_range.start..]
-            );
-            assert_eq!(b2d[info.value_range.start], value_start(index));
-        }
-    }
-
-    #[test]
-    fn front_matter_formatted_dates_and_newline_scalars_have_safe_mappings() {
-        let source = "---\ndate: '2026-10-12' # 日期\ntext: \"first\\nsecond\"\n---";
-        let mut decorations = markdown::parse_decorations(source);
-        let line = source.lines().nth(1).unwrap();
-        assert_eq!(
-            decorations[1].front_matter.as_ref().unwrap().value,
-            FrontMatterValue::DateTime("2026-10-12".into())
-        );
-        decorations[1].front_matter.as_mut().unwrap().value =
-            FrontMatterValue::Text("2026年10月12日".into());
-        let info = decorations[1].front_matter.as_ref().unwrap();
-        let (display, d2b, b2d, _) = front_matter_test_display(line, &decorations[1], &[], false);
-        assert_eq!(
-            &display[b2d[info.value_range.start]..b2d[info.value_range.end]],
-            "2026年10月12日"
-        );
-        assert!(d2b.iter().all(|i| line.is_char_boundary(*i)));
-        assert!(b2d.iter().all(|i| display.is_char_boundary(*i)));
-        let expanded =
-            front_matter_test_display(line, &decorations[1], &[line.len()..line.len()], false).0;
-        assert!(expanded.contains("'2026-10-12' # 日期"));
-        let line = source.lines().nth(2).unwrap();
-        let display = front_matter_test_display(line, &decorations[2], &[], false).0;
-        assert!(display.contains("\"first\\nsecond\""));
-        assert!(!display.contains('\n'));
-    }
-
-    #[test]
-    fn front_matter_incomplete_and_collection_rows_remain_visible() {
-        for source in [
-            "---\ntitle: \"unfinished\ncontinuation: still quote\n---",
-            "-\ncategory: 入门教程\ndescription: 介绍小语文稿的使用\nefefef\n-",
-            "---\nflow: [one,\n  {key: true}]\n---",
-        ] {
-            let decorations = markdown::parse_decorations(source);
-            for (index, line) in source.lines().enumerate() {
-                let (display, d2b, b2d, _) =
-                    front_matter_test_display(line, &decorations[index], &[], false);
-                if let Some(info) = decorations[index].front_matter.as_ref()
-                    && let Some(key) = info.key_range.as_ref()
-                {
-                    assert_eq!(&display[b2d[key.start]..b2d[key.end]], &line[key.clone()]);
-                    assert_eq!(
-                        &display[b2d[info.value_range.start]..],
-                        &line[info.value_range.start..]
-                    );
-                } else {
-                    assert_eq!(
-                        display, line,
-                        "unsupported row {index} stays source-visible"
-                    );
-                }
-                assert!(d2b.iter().all(|offset| line.is_char_boundary(*offset)));
-                assert!(b2d.iter().all(|offset| display.is_char_boundary(*offset)));
-            }
-        }
-    }
-
-    #[test]
-    fn front_matter_keys_bullets_booleans_and_delimiters_have_metadata_styles() {
-        let source = "---\n\"键:名\": 'value'\nflag: false # switch\ntags:\n  - \"item: value\"\nbody: |-\n  literal: **body**\n---";
-        let decorations = markdown::parse_decorations(source);
-        let lines: Vec<_> = source.lines().collect();
-        let theme = Theme::one_dark();
-        let (display, runs) = front_matter_test_runs(lines[1], &decorations[1], &[], true, &theme);
-        assert_eq!(
-            run_at_byte(&runs, display.find('名').unwrap()).color,
-            theme.text_bright
-        );
-        assert_eq!(
-            run_at_byte(&runs, display.find("value").unwrap()).color,
-            theme.text_primary
-        );
-        let (display, runs) = front_matter_test_runs(lines[2], &decorations[2], &[], true, &theme);
-        assert_eq!(
-            run_at_byte(&runs, display.find('\u{a0}').unwrap()).color.a,
-            0.0
-        );
-        assert_eq!(
-            run_at_byte(&runs, display.find('#').unwrap()).color,
-            theme.text_primary
-        );
-        let (display, runs) = front_matter_test_runs(lines[4], &decorations[4], &[], true, &theme);
-        assert_eq!(
-            run_at_byte(&runs, display.find('•').unwrap()).color,
-            theme.list_marker
-        );
-        assert_eq!(
-            run_at_byte(&runs, display.find("item").unwrap())
-                .font
-                .weight,
-            FontWeight::NORMAL
-        );
-        let (display, runs) = front_matter_test_runs(lines[6], &decorations[6], &[], true, &theme);
-        for offset in [
-            display.find("literal").unwrap(),
-            display.find("body").unwrap(),
-        ] {
-            assert_eq!(run_at_byte(&runs, offset).color, theme.text_primary);
-            assert_eq!(run_at_byte(&runs, offset).font.weight, FontWeight::NORMAL);
-        }
-        let (_, runs) = front_matter_test_runs(lines[0], &decorations[0], &[], true, &theme);
-        assert!(
-            runs[0].color.a > 0.0,
-            "a focused front matter block shows its delimiters"
-        );
-        let (_, runs) = front_matter_test_runs(lines[0], &decorations[0], &[], false, &theme);
-        assert_eq!(
-            runs[0].color.a, 0.0,
-            "an unfocused delimiter keeps measured geometry with transparent ink"
-        );
-    }
-
-    #[test]
-    fn front_matter_values_align_after_longest_key() {
-        let source = "---\ntitle: Moeka\ndescription: Markdown editor\n---";
-        let decorations = markdown::parse_decorations(source);
-        let displays = [1, 2].map(|line| {
-            build_display_text(
-                source.lines().nth(line).unwrap(),
-                &decorations[line],
-                &[],
-                false,
-                None,
-                0,
-                0,
-                0,
-                0,
-                1,
-                1.0,
-                1.0,
-                1.0,
-            )
-            .0
-        });
-
-        assert_eq!(displays[0], "title:       Moeka");
-        assert_eq!(displays[1], "description: Markdown editor");
-        assert_eq!(displays[0].find("Moeka"), displays[1].find("Markdown"));
-    }
-
-    #[test]
-    fn front_matter_keys_are_brighter_and_bold_while_values_use_body_color() {
-        let source = "---\nfirst: one\nsecond: two\nthird: three\n---";
-        let decorations = markdown::parse_decorations(source);
-        let theme = Theme::one_dark();
-        let key_color = crate::theme::with_alpha(theme.text_bright, 1.0);
-        let build_runs = |line_index, active| {
-            let line = source.lines().nth(line_index).unwrap();
-            let decoration = &decorations[line_index];
-            let (display_text, display_to_buffer, _, prefix_collapsed) = build_display_text(
-                line,
-                decoration,
-                &[],
-                false,
-                None,
-                0,
-                0,
-                0,
-                0,
-                1,
-                1.0,
-                1.0,
-                1.0,
-            );
-            build_text_runs_for_display(
-                &display_text,
-                line,
-                &display_to_buffer,
-                decoration,
-                &[],
-                active,
-                prefix_collapsed,
-                &font(".SystemUIFont"),
-                &font(".SystemUIFont"),
-                &font("Menlo"),
-                &font(".SystemUIFont"),
-                &font(".SystemUIFont"),
-                &font(".SystemUIFont"),
-                &font("Kaiti SC"),
-                0,
-                16.0,
-                &theme,
-                theme.link,
-                FontWeight::NORMAL,
-                theme.list_marker,
-                FontWeight::BOLD,
-                theme.syntax_marker,
-                Some(key_color),
-                false,
-            )
-        };
-        let style_at = |runs: &[TextRun], display_index: usize| {
-            let mut start = 0;
-            runs.iter()
-                .find_map(|run| {
-                    let end = start + run.len;
-                    let contains = display_index >= start && display_index < end;
-                    start = end;
-                    contains.then_some((run.color, run.font.weight, run.font.style))
-                })
-                .expect("display index has a text run")
-        };
-
-        for line_index in 1..=3 {
-            for active in [false, true] {
-                let runs = build_runs(line_index, active);
-                let line = source.lines().nth(line_index).unwrap();
-                let value = line.split_once(':').unwrap().1.trim();
-                let value_index = line.find(value).unwrap();
-                assert_eq!(
-                    style_at(&runs, 0),
-                    (key_color, FontWeight::BOLD, FontStyle::Normal)
-                );
-                assert_eq!(
-                    style_at(&runs, value_index),
-                    (theme.text_primary, FontWeight::NORMAL, FontStyle::Normal)
-                );
             }
         }
     }
@@ -10441,8 +8812,13 @@ pub(crate) fn keep_inline_math_placeholders_unwrapped(
     // Placeholder characters preserve source mappings, not horizontal padding.
     // Match the raster width exactly, removing rounding and letter-spacing excess
     // as well as expanding undersized advances, and shift following text accordingly.
-    for glyph in runs.iter_mut().flat_map(|run| &mut run.glyphs) {
-        glyph.position.x = inline_math_placeholder_glyph_x(glyph.index, glyph.position.x, &spans);
+    for run in &mut runs {
+        let mut glyphs = run.glyphs.clone().into_vec();
+        for glyph in &mut glyphs {
+            glyph.position.x =
+                inline_math_placeholder_glyph_x(glyph.index, glyph.position.x, &spans);
+        }
+        run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
     }
     let line = Arc::new(LineLayout {
         font_size: old_line.font_size,
@@ -10484,8 +8860,7 @@ pub(crate) fn keep_inline_math_placeholders_unwrapped(
                 }
             })
             .collect();
-        let arc_mut: &mut Arc<WrappedLineLayout> = &mut *wrapped;
-        *arc_mut = Arc::new(WrappedLineLayout {
+        wrapped.replace_layout(Arc::new(WrappedLineLayout {
             unwrapped_layout: Arc::new(LineLayout {
                 font_size: line.font_size,
                 width: line.width,
@@ -10496,8 +8871,7 @@ pub(crate) fn keep_inline_math_placeholders_unwrapped(
             }),
             wrap_boundaries: Default::default(),
             wrap_width: Some(wrap_width),
-            row_heights: Vec::new(),
-        });
+        }));
         wrapped.rewrap(wrap_width);
         wrap_boundaries = wrapped
             .wrap_boundaries
@@ -10508,13 +8882,11 @@ pub(crate) fn keep_inline_math_placeholders_unwrapped(
             })
             .collect();
     }
-    let arc_mut: &mut Arc<WrappedLineLayout> = &mut *wrapped;
-    *arc_mut = Arc::new(WrappedLineLayout {
+    wrapped.replace_layout(Arc::new(WrappedLineLayout {
         unwrapped_layout: line,
         wrap_boundaries,
         wrap_width,
-        row_heights: Vec::new(),
-    });
+    }));
 }
 
 pub(crate) fn apply_inline_math_row_heights(
@@ -12436,7 +10808,7 @@ pub(crate) fn apply_letter_spacing(wrapped: &mut WrappedLine, spacing_px: f32) {
         }
         new_runs.push(ShapedRun {
             font_id: run.font_id,
-            glyphs: new_glyphs,
+            glyphs: gpui::ShapedGlyphs::from_vec(new_glyphs),
         });
     }
 
@@ -12453,11 +10825,9 @@ pub(crate) fn apply_letter_spacing(wrapped: &mut WrappedLine, spacing_px: f32) {
         unwrapped_layout: new_line_layout,
         wrap_boundaries: old_layout.wrap_boundaries.clone(),
         wrap_width: old_layout.wrap_width,
-        row_heights: Vec::new(),
     });
 
-    let arc_mut: &mut Arc<WrappedLineLayout> = &mut *wrapped;
-    *arc_mut = new_wrapped_layout;
+    wrapped.replace_layout(new_wrapped_layout);
     if let Some(wrap_width) = wrap_width {
         wrapped.rewrap(wrap_width);
     }

@@ -190,12 +190,7 @@ impl EditorView {
         )
         .id("editor-status-bar")
         .debug_selector(|| "editor-status-bar".into())
-        .when(self.workspace_strip_visible(), |this| {
-            this.child(self.render_workspace_strip(cx))
-        })
-        .when(!self.workspace_strip_visible(), |this| {
-            this.child(div().flex_1().min_w(px(0.0)))
-        });
+        .child(div().flex_1().min_w(px(0.0)));
         if self.tabs.is_empty() || self.active_tab_is_settings() {
             return bar.into_any_element();
         }

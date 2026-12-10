@@ -2,9 +2,11 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
-    Bounds, LineLayout, Pixels, Point, RenderImage, TextRun, Window, WrappedLine,
-    WrappedLineLayout, point, px, size,
+    Bounds, LineLayout, Pixels, Point, RenderImage, TextRun, Window, WrappedLineLayout, point, px,
+    size,
 };
+
+use crate::wrapped_line::{ShapeWrappedExt, WrappedLine};
 
 use super::{WrapBoundaryAffinityKind, helpers};
 
@@ -118,6 +120,7 @@ impl HangingWrap {
         )
     }
 
+    #[cfg(test)]
     pub fn hit_x(self, line: &WrappedLine, x: f32, y: Pixels, line_height: f32) -> Pixels {
         px((x - self.row_indent(line.row_for_y(y, px(line_height)))).max(0.0))
     }
@@ -237,7 +240,7 @@ pub(super) fn prepare_cell(
         };
         let mut lines = window
             .text_system()
-            .shape_text(text, px(font_size), &display.4, None, None)?
+            .shape_wrapped(text, px(font_size), &display.4, None, None)?
             .into_iter()
             .collect::<Vec<_>>();
         let hard_ranges = helpers::hard_line_byte_ranges(&display.0);
@@ -329,15 +332,16 @@ fn wrap_fragment(
     for run in &mut runs {
         let count = run.glyphs.partition_point(|glyph| glyph.index < prefix);
         skipped.push(count);
-        run.glyphs.drain(..count);
-        for glyph in &mut run.glyphs {
+        let mut glyphs = run.glyphs.clone().into_vec();
+        glyphs.drain(..count);
+        for glyph in &mut glyphs {
             glyph.index -= prefix;
             glyph.position.x -= px(indent);
         }
+        run.glyphs = gpui::ShapedGlyphs::from_vec(glyphs);
     }
     body.text = line.text.get(prefix..).unwrap_or("").to_owned().into();
-    let layout: &mut Arc<WrappedLineLayout> = &mut body;
-    *layout = Arc::new(WrappedLineLayout {
+    body.replace_layout(Arc::new(WrappedLineLayout {
         unwrapped_layout: Arc::new(LineLayout {
             runs,
             width: original.width - px(indent),
@@ -347,7 +351,7 @@ fn wrap_fragment(
             descent: original.descent,
         }),
         ..Default::default()
-    });
+    }));
     body.rewrap(px(inner_width - indent));
     keep_atoms(&mut body, prefix);
     let mut row_start = px(0.0);
@@ -372,8 +376,7 @@ fn wrap_fragment(
         keep_atoms(line, 0);
         return HangingWrap::default();
     }
-    let layout: &mut Arc<WrappedLineLayout> = &mut *line;
-    *layout = Arc::new(WrappedLineLayout {
+    line.replace_layout(Arc::new(WrappedLineLayout {
         unwrapped_layout: original,
         wrap_boundaries: body
             .wrap_boundaries
@@ -384,8 +387,7 @@ fn wrap_fragment(
             })
             .collect(),
         wrap_width: Some(px(inner_width - indent)),
-        row_heights: Vec::new(),
-    });
+    }));
     HangingWrap { indent }
 }
 
@@ -426,7 +428,7 @@ fn segment_layouts(original: &WrappedLine) -> Vec<(Range<usize>, Arc<LineLayout>
             if last_row != Some(row) {
                 layouts[row].runs.push(gpui::ShapedRun {
                     font_id: run.font_id,
-                    glyphs: Vec::new(),
+                    glyphs: gpui::ShapedGlyphs::default(),
                 });
                 last_row = Some(row);
             }
@@ -476,7 +478,7 @@ pub(super) fn paint_segments(
         let text = original.text[range].to_owned();
         let mut segment = window
             .text_system()
-            .shape_text(
+            .shape_wrapped(
                 text.into(),
                 original.unwrapped_layout.font_size,
                 &segment_runs,
@@ -488,12 +490,11 @@ pub(super) fn paint_segments(
             .ok_or_else(|| {
                 anyhow::anyhow!(crate::i18n::runtime::RuntimeText::InvalidOutput.to_string())
             })?;
-        let layout: &mut Arc<WrappedLineLayout> = &mut segment;
-        *layout = Arc::new(WrappedLineLayout {
+        segment.replace_layout(Arc::new(WrappedLineLayout {
             unwrapped_layout: geometry,
-            row_heights: vec![original.row_height(row, px(line_height))],
             ..Default::default()
-        });
+        }));
+        segment.set_row_heights(vec![original.row_height(row, px(line_height))]);
         result.push((segment, point(px(hanging.row_indent(row)), top)));
         top += original.row_height(row, px(line_height));
     }
@@ -560,7 +561,7 @@ mod tests {
             {
                 shaped_runs.push(ShapedRun {
                     font_id,
-                    glyphs: Vec::new(),
+                    glyphs: gpui::ShapedGlyphs::default(),
                 });
             }
             shaped_runs.last_mut().unwrap().glyphs.push(ShapedGlyph {
@@ -574,8 +575,7 @@ mod tests {
         }
         let mut line = WrappedLine::default();
         line.text = text.to_owned().into();
-        let layout: &mut Arc<WrappedLineLayout> = &mut line;
-        *layout = Arc::new(WrappedLineLayout {
+        line.replace_layout(Arc::new(WrappedLineLayout {
             unwrapped_layout: Arc::new(LineLayout {
                 font_size: px(16.0 * zoom),
                 width: px(x),
@@ -585,7 +585,7 @@ mod tests {
                 len: text.len(),
             }),
             ..Default::default()
-        });
+        }));
         helpers::apply_letter_spacing(&mut line, tracking);
         line
     }
@@ -1418,204 +1418,6 @@ mod tests {
         }
     }
 
-    fn owned_first_fragment(
-        buffer: &Buffer,
-        cursor: crate::cursor::Cursor,
-    ) -> (Range<usize>, markdown::LineDecoration) {
-        let rows = markdown::parse_decorations(buffer.text());
-        let cell = super::super::table_cell_edit::cell_range_for_selection(
-            buffer,
-            &rows,
-            true,
-            &cursor.selection_range(),
-        )
-        .unwrap();
-        let (line, _) = buffer.offset_to_line_col(cell.start);
-        let info = rows[line].table_info.as_ref().unwrap();
-        let (source, local) = content_with_range(info, buffer.line_content(line), 0);
-        assert_eq!(
-            cell,
-            buffer.line_start(line) + local.start..buffer.line_start(line) + local.end
-        );
-        assert_eq!(buffer.text_for_range(cell.clone()), source);
-        let decoration = super::super::table_cell_list_edit::cell_decoration(buffer, &rows, &cell);
-        (cell, decoration)
-    }
-
-    #[test]
-    fn first_fragment_indent_repeated_tab_shift_tab_and_enter_use_production_owned_ranges() {
-        use super::super::table_cell_list_edit as lists;
-        use crate::cursor::Cursor;
-        for (marker, step, continuation) in [
-            ("- ", 2, "- "),
-            ("12. ", 3, "13. "),
-            ("- [x] ", 2, "- [ ] "),
-        ] {
-            let original = format!("| A | B |\n| --- | --- |\n| {marker}body| untouched |");
-            let mut buffer = Buffer::from_text(&original);
-            let at = buffer.text().find("body").unwrap() + 4;
-            let mut cursors = vec![(
-                Cursor {
-                    offset: at,
-                    anchor: at,
-                },
-                true,
-            )];
-            for depth in 0..=4 {
-                let (cell, decoration) = owned_first_fragment(&buffer, cursors[0].0);
-                let fragment = &decoration.table_cell_fragments[0];
-                assert_eq!(
-                    helpers::list_marker_body_indent(buffer.text_for_range(cell.clone())),
-                    step * depth
-                );
-                assert_eq!(fragment.prefix_len, step * depth + marker.len());
-                if depth < 4 {
-                    let at = cursors[0].0.offset - cell.start;
-                    let edits = lists::cell_indent(
-                        buffer.text_for_range(cell.clone()),
-                        &decoration,
-                        at..at,
-                        true,
-                    )
-                    .unwrap();
-                    lists::apply_prefix_edits(
-                        &mut buffer,
-                        &mut cursors,
-                        edits
-                            .into_iter()
-                            .map(|edit| edit.translated(cell.start))
-                            .collect(),
-                    );
-                }
-            }
-            for depth in (0..4).rev() {
-                let (cell, decoration) = owned_first_fragment(&buffer, cursors[0].0);
-                let at = cursors[0].0.offset - cell.start;
-                let edits = lists::cell_indent(
-                    buffer.text_for_range(cell.clone()),
-                    &decoration,
-                    at..at,
-                    false,
-                )
-                .unwrap();
-                lists::apply_prefix_edits(
-                    &mut buffer,
-                    &mut cursors,
-                    edits
-                        .into_iter()
-                        .map(|edit| edit.translated(cell.start))
-                        .collect(),
-                );
-                let (cell, _) = owned_first_fragment(&buffer, cursors[0].0);
-                assert_eq!(
-                    helpers::list_marker_body_indent(buffer.text_for_range(cell)),
-                    step * depth
-                );
-            }
-            assert_eq!(
-                buffer.text(),
-                original,
-                "ShiftTab must never delete formatting padding"
-            );
-            for _ in 0..3 {
-                let (cell, decoration) = owned_first_fragment(&buffer, cursors[0].0);
-                let at = cursors[0].0.offset - cell.start;
-                let edits = lists::cell_indent(
-                    buffer.text_for_range(cell.clone()),
-                    &decoration,
-                    at..at,
-                    true,
-                )
-                .unwrap();
-                lists::apply_prefix_edits(
-                    &mut buffer,
-                    &mut cursors,
-                    edits
-                        .into_iter()
-                        .map(|edit| edit.translated(cell.start))
-                        .collect(),
-                );
-            }
-            let (cell, decoration) = owned_first_fragment(&buffer, cursors[0].0);
-            let at = cursors[0].0.offset - cell.start;
-            let edit = lists::cell_enter(
-                buffer.text_for_range(cell.clone()),
-                &decoration,
-                at..at,
-                at,
-                false,
-            )
-            .translated(cell.start);
-            assert_eq!(
-                edit.text,
-                format!("<br>{}{continuation}", " ".repeat(step * 3))
-            );
-            cursors[0].0 = lists::apply(&mut buffer, &[(edit, true)]).unwrap()[0].0;
-            for depth in (0..=3).rev() {
-                let (cell, decoration) = owned_first_fragment(&buffer, cursors[0].0);
-                let fragment = decoration.table_cell_fragments.last().unwrap();
-                assert_eq!(
-                    helpers::list_marker_body_indent(
-                        &buffer.text_for_range(cell.clone())[fragment.range.clone()]
-                    ),
-                    step * depth
-                );
-                if depth > 0 {
-                    let at = cursors[0].0.offset - cell.start;
-                    let edit = lists::cell_enter(
-                        buffer.text_for_range(cell.clone()),
-                        &decoration,
-                        at..at,
-                        at,
-                        false,
-                    )
-                    .translated(cell.start);
-                    cursors[0].0 = lists::apply(&mut buffer, &[(edit, true)]).unwrap()[0].0;
-                }
-            }
-            assert!(buffer.text().ends_with("| untouched |"));
-        }
-    }
-
-    #[test]
-    fn first_fragment_indent_empty_enter_outdents_first_fragment_without_eating_padding() {
-        use super::super::table_cell_list_edit as lists;
-        use crate::cursor::Cursor;
-        for (marker, step) in [("- ", 2), ("12. ", 3), ("- [ ] ", 2)] {
-            let mut buffer = Buffer::from_text(&format!(
-                "| A | B |\n| --- | --- |\n| {}{marker}| untouched |",
-                " ".repeat(step * 3)
-            ));
-            let at = buffer.text().find("| untouched").unwrap();
-            let mut cursor = Cursor {
-                offset: at,
-                anchor: at,
-            };
-            for depth in (0..=3).rev() {
-                let (cell, decoration) = owned_first_fragment(&buffer, cursor);
-                assert_eq!(
-                    helpers::list_marker_body_indent(buffer.text_for_range(cell.clone())),
-                    step * depth
-                );
-                assert_eq!(
-                    decoration.table_cell_fragments[0].prefix_len,
-                    step * depth + marker.len()
-                );
-                let at = cursor.offset - cell.start;
-                let edit = lists::cell_enter(
-                    buffer.text_for_range(cell.clone()),
-                    &decoration,
-                    at..at,
-                    at,
-                    false,
-                )
-                .translated(cell.start);
-                cursor = lists::apply(&mut buffer, &[(edit, true)]).unwrap()[0].0;
-            }
-            assert_eq!(buffer.line_content(2), "| <br>| untouched |");
-        }
-    }
-
     #[test]
     fn first_fragment_indent_fallback_layout_uses_the_same_source_depth_and_maps() {
         for (marker, indent, display_indent) in [("- ", 6, 6), ("12. ", 6, 6), ("- [x] ", 4, 6)] {
@@ -1629,7 +1431,7 @@ mod tests {
                 let buffer = Buffer::from_text(&source);
                 let rows = markdown::parse_decorations(&source);
                 let layout = helpers::compute_table_layout(
-                    &buffer, &rows, 0, 3, 1000.0, 8.0, 4.0, 8.0, 24.0, 16.0,
+                    &buffer, &rows, 0, 3, 1000.0, 8.0, 4.0, 8.0, 24.0,
                 );
                 let cell = &layout.cells[1][0];
                 let info = rows[2].table_info.as_ref().unwrap();
@@ -1741,18 +1543,8 @@ mod tests {
             vec![relative..content.len()],
         );
 
-        let layout = helpers::compute_table_layout(
-            &buffer,
-            &decorations,
-            0,
-            3,
-            400.0,
-            8.0,
-            4.0,
-            8.0,
-            20.0,
-            16.0,
-        );
+        let layout =
+            helpers::compute_table_layout(&buffer, &decorations, 0, 3, 400.0, 8.0, 4.0, 8.0, 20.0);
         let cell = &layout.cells[1][1];
         assert_eq!(cell.cell_range, range);
         assert_eq!(cell.buffer_to_display.len(), content.len() + 1);
@@ -3013,7 +2805,6 @@ mod tests {
                     4.0 * scale,
                     8.0 * scale,
                     20.0 * scale,
-                    16.0 * scale,
                 );
                 assert!(layout.total_width <= width + 0.01);
                 assert_eq!(layout.visual_row_to_line, vec![0, 2]);

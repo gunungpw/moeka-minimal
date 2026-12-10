@@ -81,10 +81,15 @@ pub(crate) struct AppSettings {
     pub file_list_visible: bool,
     #[serde(default = "default_date_time_format")]
     pub date_time_format: String,
-    #[serde(default, skip_serializing)]
-    pub starred_files: Vec<PathBuf>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workspace_stars: Vec<WorkspaceStars>,
+    pub starred_files: Vec<PathBuf>,
+    #[serde(default)]
+    pub starred_collapsed: bool,
+    /// Legacy per-workspace star lists, accepted on load so old settings
+    /// files still parse. Merged into the single starred list (see
+    /// migrate_legacy_stars) and never written back.
+    #[serde(default, skip_serializing)]
+    pub workspace_stars: Vec<LegacyWorkspaceStars>,
     #[serde(default = "default_outline_rail_visible")]
     pub outline_rail_visible: bool,
     #[serde(default = "default_show_whitespace")]
@@ -218,12 +223,24 @@ fn default_file_list_visible() -> bool {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct WorkspaceStars {
-    pub workspace: super::workspace_strip::WorkspaceKey,
+pub(crate) struct LegacyWorkspaceStars {
+    pub workspace: LegacyWorkspaceKey,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<PathBuf>,
     #[serde(default)]
     pub collapsed: bool,
+}
+
+/// Saved workspace identity from before the single-folder collapse. The
+/// Local path is accepted but ignored; Remote entries are merged into
+/// the one starred list rather than dropped.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub(crate) enum LegacyWorkspaceKey {
+    Local(PathBuf),
+    Remote {
+        destination: String,
+        root: moeka_fs::path::ResourcePath,
+    },
 }
 
 fn default_outline_rail_visible() -> bool {
@@ -298,6 +315,7 @@ impl Default for AppSettings {
             file_list_visible: default_file_list_visible(),
             date_time_format: default_date_time_format(),
             starred_files: Vec::new(),
+            starred_collapsed: false,
             workspace_stars: Vec::new(),
             outline_rail_visible: default_outline_rail_visible(),
             show_whitespace: default_show_whitespace(),
@@ -532,141 +550,80 @@ impl AppSettings {
         self.date_time_format = format;
     }
 
-    pub(crate) fn stars_for(
-        &self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-    ) -> Option<&WorkspaceStars> {
-        self.workspace_stars
-            .iter()
-            .find(|entry| &entry.workspace == workspace)
-    }
-
-    pub(crate) fn stars_for_mut(
-        &mut self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-    ) -> &mut WorkspaceStars {
-        if let Some(index) = self
-            .workspace_stars
-            .iter()
-            .position(|entry| &entry.workspace == workspace)
-        {
-            return &mut self.workspace_stars[index];
-        }
-        self.workspace_stars.push(WorkspaceStars {
-            workspace: workspace.clone(),
-            files: Vec::new(),
-            collapsed: false,
-        });
-        self.workspace_stars.last_mut().unwrap()
-    }
-
-    pub(crate) fn migrate_legacy_stars(
-        &mut self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-    ) -> bool {
-        if self.starred_files.is_empty() {
-            return false;
-        }
-        let files = std::mem::take(&mut self.starred_files);
-        let entry = self.stars_for_mut(workspace);
-        for path in files {
-            if !entry.files.contains(&path) {
-                entry.files.push(path);
+    /// Merge any legacy per-workspace star lists (and the pre-workspace
+    /// starred_files field) into the single starred list, preserving
+    /// first-seen order. Returns true when anything changed.
+    pub(crate) fn migrate_legacy_stars(&mut self) -> bool {
+        let mut changed = false;
+        let legacy = std::mem::take(&mut self.workspace_stars);
+        if !legacy.is_empty() {
+            changed = true;
+            self.starred_collapsed = self.starred_collapsed || legacy.iter().any(|e| e.collapsed);
+            for entry in legacy {
+                for path in entry.files {
+                    if !self.starred_files.contains(&path) {
+                        self.starred_files.push(path);
+                    }
+                }
             }
         }
-        true
+        changed
     }
 
-    pub(crate) fn is_starred_file(
-        &self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-        path: &Path,
-    ) -> bool {
-        self.stars_for(workspace)
-            .is_some_and(|entry| entry.files.iter().any(|candidate| candidate == path))
+    pub(crate) fn is_starred_file(&self, path: &Path) -> bool {
+        self.starred_files.iter().any(|candidate| candidate == path)
     }
 
-    pub(crate) fn add_starred_file(
-        &mut self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-        path: PathBuf,
-    ) {
-        let files = &mut self.stars_for_mut(workspace).files;
-        files.retain(|candidate| candidate != &path);
-        files.insert(0, path);
+    pub(crate) fn add_starred_file(&mut self, path: PathBuf) {
+        self.starred_files.retain(|candidate| candidate != &path);
+        self.starred_files.insert(0, path);
     }
 
-    pub(crate) fn remove_starred_file(
-        &mut self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-        path: &Path,
-    ) -> bool {
-        let Some(entry) = self
-            .workspace_stars
-            .iter_mut()
-            .find(|entry| &entry.workspace == workspace)
-        else {
-            return false;
-        };
-        let original_len = entry.files.len();
-        entry.files.retain(|candidate| candidate != path);
-        entry.files.len() != original_len
+    pub(crate) fn remove_starred_file(&mut self, path: &Path) -> bool {
+        let original_len = self.starred_files.len();
+        self.starred_files.retain(|candidate| candidate != path);
+        self.starred_files.len() != original_len
     }
 
     /// An unavailable mount is not evidence of deletion. Only remove duplicate
     /// records here; confirmed deletes/renames use the explicit prefix helpers.
     #[cfg(test)]
-    pub(crate) fn prune_missing_starred_files(
-        &mut self,
-        workspace: &super::workspace_strip::WorkspaceKey,
-    ) -> bool {
-        let files = &mut self.stars_for_mut(workspace).files;
-        let original_len = files.len();
+    pub(crate) fn prune_missing_starred_files(&mut self) -> bool {
+        let original_len = self.starred_files.len();
         let mut seen = std::collections::HashSet::new();
-        files.retain(|path| seen.insert(path.clone()));
-        files.len() != original_len
+        self.starred_files.retain(|path| seen.insert(path.clone()));
+        self.starred_files.len() != original_len
     }
 
     pub(crate) fn rename_starred_prefix(&mut self, from: &Path, to: &Path) -> bool {
         let mut changed = false;
-        for entry in &mut self.workspace_stars {
-            let mut entry_changed = false;
-            for path in &mut entry.files {
-                if path == from {
-                    *path = to.to_path_buf();
-                    entry_changed = true;
-                    continue;
-                }
-
-                if let Ok(relative) = path.strip_prefix(from) {
-                    *path = to.join(relative);
-                    entry_changed = true;
-                }
+        for path in &mut self.starred_files {
+            if path == from {
+                *path = to.to_path_buf();
+                changed = true;
+                continue;
             }
-
-            if entry_changed {
-                let mut deduped = Vec::with_capacity(entry.files.len());
-                for path in entry.files.drain(..) {
-                    if !deduped.iter().any(|candidate| candidate == &path) {
-                        deduped.push(path);
-                    }
-                }
-                entry.files = deduped;
+            if let Ok(relative) = path.strip_prefix(from) {
+                *path = to.join(relative);
                 changed = true;
             }
         }
-
+        if changed {
+            let mut deduped = Vec::with_capacity(self.starred_files.len());
+            for path in std::mem::take(&mut self.starred_files) {
+                if !deduped.contains(&path) {
+                    deduped.push(path);
+                }
+            }
+            self.starred_files = deduped;
+        }
         changed
     }
 
     pub(crate) fn remove_starred_prefix(&mut self, prefix: &Path) -> bool {
-        let mut changed = false;
-        for entry in &mut self.workspace_stars {
-            let original_len = entry.files.len();
-            entry.files.retain(|path| !path.starts_with(prefix));
-            changed |= entry.files.len() != original_len;
-        }
-        changed
+        let original_len = self.starred_files.len();
+        self.starred_files.retain(|path| !path.starts_with(prefix));
+        self.starred_files.len() != original_len
     }
 }
 
@@ -677,7 +634,6 @@ pub(crate) fn theme_kind_to_string(kind: ThemeKind) -> String {
 #[cfg(test)]
 mod tests {
     use super::{AppSettings, theme_kind_to_string};
-    use crate::editor::workspace_strip::WorkspaceKey;
 
     #[test]
     fn auto_pairing_defaults_on_and_persists_off() {
@@ -755,37 +711,64 @@ mod tests {
         let mut settings = AppSettings::default();
         let unknown = std::path::PathBuf::from("offline-workspace/unavailable.md");
         let known = std::path::PathBuf::from("workspace/note.md");
-        let workspace = WorkspaceKey::Local("workspace".into());
-        settings.stars_for_mut(&workspace).files =
-            vec![unknown.clone(), known.clone(), unknown.clone()];
-        assert!(settings.prune_missing_starred_files(&workspace));
-        assert_eq!(
-            settings.stars_for(&workspace).unwrap().files,
-            vec![unknown, known]
-        );
-        assert!(!settings.prune_missing_starred_files(&workspace));
+        settings.starred_files = vec![unknown.clone(), known.clone(), unknown.clone()];
+        assert!(settings.prune_missing_starred_files());
+        assert_eq!(settings.starred_files, vec![unknown, known]);
+        assert!(!settings.prune_missing_starred_files());
     }
 
     #[test]
-    fn legacy_stars_migrate_once_to_active_workspace_without_cross_workspace_leakage() {
-        let first = WorkspaceKey::Local("first".into());
-        let second = WorkspaceKey::Local("second".into());
-        let mut settings: AppSettings =
-            serde_yaml::from_str("starred_files:\n  - first/a.md\n  - first/a.md\n").unwrap();
-        settings.add_starred_file(&first, "first/a.md".into());
-        assert!(settings.migrate_legacy_stars(&first));
-        assert!(!settings.migrate_legacy_stars(&second));
-        assert_eq!(
-            settings.stars_for(&first).unwrap().files,
-            vec![std::path::PathBuf::from("first/a.md")]
+    fn legacy_workspace_stars_merge_into_the_single_list_once_in_order() {
+        use super::{LegacyWorkspaceKey, LegacyWorkspaceStars};
+        use std::path::PathBuf;
+        let legacy = vec![
+            LegacyWorkspaceStars {
+                workspace: LegacyWorkspaceKey::Local(PathBuf::from("first")),
+                files: vec![PathBuf::from("first/a.md"), PathBuf::from("shared.md")],
+                collapsed: true,
+            },
+            LegacyWorkspaceStars {
+                workspace: LegacyWorkspaceKey::Remote {
+                    destination: "host".into(),
+                    root: moeka_fs::path::ResourcePath::local(std::path::Path::new("remote")),
+                },
+                files: vec![PathBuf::from("shared.md"), PathBuf::from("remote/b.md")],
+                collapsed: false,
+            },
+        ];
+        // The legacy entries must still parse from the on-disk YAML shape.
+        let yaml = format!(
+            "starred_files:\n  - existing.md\nworkspace_stars:\n{}",
+            indent_legacy(&serde_yaml::to_string(&legacy).unwrap())
         );
-        settings.stars_for_mut(&first).collapsed = true;
-        assert!(settings.stars_for(&second).is_none());
+        let mut settings: AppSettings = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(settings.workspace_stars.len(), 2);
+        assert!(settings.migrate_legacy_stars());
+        assert!(!settings.migrate_legacy_stars());
+        assert_eq!(
+            settings.starred_files,
+            vec![
+                PathBuf::from("existing.md"),
+                PathBuf::from("first/a.md"),
+                PathBuf::from("shared.md"),
+                PathBuf::from("remote/b.md"),
+            ]
+        );
+        assert!(settings.starred_collapsed);
+        assert!(settings.workspace_stars.is_empty());
         let encoded = serde_yaml::to_string(&settings).unwrap();
-        assert!(!encoded.contains("starred_files:"));
+        assert!(!encoded.contains("workspace_stars"));
         let restored: AppSettings = serde_yaml::from_str(&encoded).unwrap();
-        assert_eq!(restored.stars_for(&first), settings.stars_for(&first));
-        assert!(!restored.is_starred_file(&second, std::path::Path::new("first/a.md")));
+        assert_eq!(restored.starred_files, settings.starred_files);
+        assert!(restored.is_starred_file(std::path::Path::new("shared.md")));
+        assert!(!restored.is_starred_file(std::path::Path::new("missing.md")));
+    }
+
+    fn indent_legacy(yaml: &str) -> String {
+        yaml.lines()
+            .map(|line| format!("  {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]

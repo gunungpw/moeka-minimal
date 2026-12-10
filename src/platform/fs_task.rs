@@ -94,6 +94,24 @@ pub(crate) fn register_workspace_root(root: &Path) {
     }
 }
 
+/// Test-only quiescence: wait until no fs permits are outstanding, so
+/// background completions cannot wake a finished test's scheduler.
+#[cfg(test)]
+#[allow(dead_code)] // only gpui-test-support tests call this
+pub(crate) fn wait_for_idle() {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let idle = {
+            let state = admission().lock().unwrap_or_else(|e| e.into_inner());
+            state.permits.is_empty() && state.waiters.is_empty()
+        };
+        if idle || std::time::Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 pub(crate) fn format_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
     let text = error.to_string();
     let localized_prefix = format!("{} '{}'", operation_text(operation), path.display());

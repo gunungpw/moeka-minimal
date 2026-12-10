@@ -8,4 +8,5 @@
 /// Whether the app may spawn helper processes.
 ///
 /// Gates external tools and other helper processes.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 pub(crate) const CHILD_PROCESSES: bool = !cfg!(feature = "mas");

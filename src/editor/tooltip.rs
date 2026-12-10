@@ -7,6 +7,8 @@ use gpui::{
     size,
 };
 
+use crate::wrapped_line::{ShapeWrappedExt, WrappedLine};
+
 use super::{
     EditorView,
     shortcut::{ShortcutRenderStyle, estimate_shortcut_width, render_shortcut},
@@ -159,14 +161,6 @@ struct TooltipTrigger {
     title: TooltipTitle,
     shortcut: Option<SharedString>,
     prefer_above: bool,
-}
-
-impl IntoElement for TooltipTrigger {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for TooltipTrigger {
@@ -345,10 +339,10 @@ fn shaped_tooltip_line(
     window: &Window,
     line: &str,
     font: gpui::Font,
-) -> gpui::WrappedLine {
+) -> WrappedLine {
     window
         .text_system()
-        .shape_text(
+        .shape_wrapped(
             line.to_string().into(),
             px(editor.scaled(editor.styles.tooltip.tooltip_title_font_size_px)),
             &[TextRun {
@@ -539,6 +533,7 @@ mod tests {
                     shortcut: None,
                     width,
                 })
+                .into_element()
             },
         );
         let title = cx.debug_bounds("tooltip-line-0").unwrap();
@@ -589,6 +584,7 @@ mod tests {
                             shortcut: shortcut.map(Into::into),
                             width,
                         })
+                        .into_element()
                     },
                 );
                 for index in 0..text.split('\n').count() {

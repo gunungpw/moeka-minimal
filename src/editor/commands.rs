@@ -1,7 +1,7 @@
 //! Shared command coverage, target ownership and business-state validation.
 #[cfg(target_os = "linux")]
 use gpui::AppContext;
-use gpui::{Action, App, Context, WeakFocusHandle, Window};
+use gpui::{Action, Context, WeakFocusHandle, Window};
 
 use super::{
     shortcut::{COMMAND_SPECS, CommandId},
@@ -66,8 +66,6 @@ commands! {
     ExportMarkdown => ("export_markdown", "Export", "Export Markdown to a file"),
     CopyMarkdown => ("copy_markdown", "Export", "Copy document as Markdown"),
     OpenWorkspace => ("open_workspace", "File", "Open a workspace folder"),
-    ChooseWorkspace => ("switch_workspace", "File", "Switch workspace"),
-    CloseWorkspace => ("close_workspace", "File", "Close the current workspace"),
     RevealFile => ("reveal_file", "File", "Reveal current file in the file manager"),
     LocateFile => ("locate_file", "File", "Reveal current file in the file tree"),
     CopyPath => ("copy_path", "File", "Copy current file path"),
@@ -220,8 +218,6 @@ impl ExtraCommand {
             Paste => t(TextKey::Paste),
             CopyPlain => t(TextKey::CopyPlainText),
             OpenWorkspace => t(TextKey::OpenFolder),
-            ChooseWorkspace => i18n::command_label(language, "switch_workspace").into(),
-            CloseWorkspace => t(TextKey::CloseFolder),
             RevealFile => t(TextKey::RevealInFinder),
             LocateFile => t(TextKey::RevealInFileTree),
             CopyPath => t(TextKey::CopyPath),
@@ -356,7 +352,7 @@ impl gpui::Global for MenuEditors {}
 struct MenuSignature {
     editor: gpui::EntityId,
     language: UiLanguage,
-    workspaces: Vec<PathBuf>,
+    notes_root: PathBuf,
     panes: Vec<PaneId>,
     pinned: bool,
 }
@@ -376,6 +372,17 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if self.application_menu.is_none() {
+            let weak = cx.entity().downgrade();
+            let state: crate::ui::app_menu::MenuActionStateProvider =
+                std::rc::Rc::new(move |action, cx| {
+                    let id = id_for_action(action)?;
+                    let editor = weak.upgrade()?;
+                    let state = editor.read(cx).command_state(id);
+                    Some(crate::ui::app_menu::MenuActionState {
+                        enabled: state.enabled,
+                        checked: state.checked,
+                    })
+                });
             let menu = cx.new(|cx| {
                 crate::ui::app_menu::AppMenu::new(
                     self.styles.context_menu.clone(),
@@ -388,6 +395,7 @@ impl EditorView {
                             }) as Box<dyn Action>
                         })
                     },
+                    Some(state),
                     cx,
                 )
             });
@@ -427,7 +435,7 @@ impl EditorView {
         let signature = MenuSignature {
             editor: cx.entity_id(),
             language: self.ui_language,
-            workspaces: self.workspaces.clone(),
+            notes_root: self.sidebar_root.clone(),
             panes: self.visible_pane_ids(),
             pinned,
         };
@@ -442,31 +450,12 @@ impl EditorView {
             return;
         }
         registry.signature = Some(signature);
-        let menus = shortcut::contextual_app_menus(self.ui_language, pinned, &self.workspaces);
+        let menus = shortcut::contextual_app_menus(self.ui_language, pinned);
         let language = self.ui_language;
         cx.spawn(async move |_, cx| {
-            cx.update(|cx| shortcut::apply_application_menus(cx, menus, language))
-                .ok();
+            let _ = cx.update(|cx| shortcut::apply_application_menus(cx, menus, language));
         })
         .detach();
-    }
-
-    pub(super) fn on_switch_workspace_command(
-        &mut self,
-        action: &SwitchWorkspace,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let root = PathBuf::from(&action.path);
-        self.restore_command_focus(window, cx);
-        if self.workspaces.contains(&root) {
-            self.switch_workspace(root, cx);
-        } else {
-            self.notify_error(
-                i18n::menu_command_label(self.ui_language, "command_target_changed"),
-                cx,
-            );
-        }
     }
 
     pub(super) fn on_move_tab_command(
@@ -513,7 +502,7 @@ impl EditorView {
                     binding
                         .keystrokes()
                         .iter()
-                        .map(ToString::to_string)
+                        .map(|keystroke| keystroke.display(cx.platform_info().os).to_string())
                         .collect::<Vec<_>>()
                         .join(" "),
                 ))
@@ -553,7 +542,7 @@ impl EditorView {
             .and_then(|origin| origin.focus.as_ref())
             .and_then(WeakFocusHandle::upgrade)
         {
-            window.focus(&focus);
+            window.focus(&focus, cx);
         }
         self.command_origin = None;
         self.pending_command_focus_restore = false;
@@ -723,8 +712,6 @@ impl EditorView {
                     | E::FilterFiles
                     | E::FileSort => require(root, "requires_workspace"),
                     E::OpenWorkspace => {}
-                    E::ChooseWorkspace => require(self.workspaces.len() > 1, "requires_workspace"),
-                    E::CloseWorkspace => require(root, "requires_workspace"),
                     E::RevealFile => {
                         require(self.current_file_path.is_some(), "requires_saved_file")
                     }
@@ -1009,8 +996,6 @@ impl EditorView {
             }
             E::FormatMarkdown => self.format_markdown_selection_or_prompt(cx),
             E::OpenWorkspace => self.pick_workspace_folder(cx),
-            E::ChooseWorkspace => self.open_command_workspace_picker(window, cx),
-            E::CloseWorkspace => self.close_workspace(&self.sidebar_root.clone(), cx),
             E::RevealFile | E::LocateFile | E::CopyPath | E::CopyRelativePath => {
                 if let Some(path) = self.current_file_path.clone() {
                     match command {
@@ -1191,57 +1176,6 @@ pub(super) fn id_for_action(action: &dyn Action) -> Option<CommandId> {
     TYPES.get(&action.as_any().type_id()).copied()
 }
 
-pub(super) fn install_menu_state(cx: &mut App) {
-    cx.set_menu_action_state_handler(|action, cx| {
-        let Some(window) = cx.active_window().map(|window| window.window_id()) else {
-            let id = id_for_action(action)?;
-            let enabled = matches!(
-                id,
-                CommandId::NewDocument
-                    | CommandId::NewTab
-                    | CommandId::OpenFile
-                    | CommandId::OpenSettings
-                    | CommandId::Extra(
-                        ExtraCommand::Quit
-                            | ExtraCommand::OpenWorkspace
-                            | ExtraCommand::Help
-                            | ExtraCommand::Website
-                            | ExtraCommand::OpenConfig
-                            | ExtraCommand::ThemeSettings
-                            | ExtraCommand::FontSettings
-                            | ExtraCommand::FormatSettings
-                            | ExtraCommand::AttachmentSettings
-                    )
-            );
-            return Some(gpui::AppMenuActionState {
-                enabled: enabled && id.is_available(),
-                checked: None,
-            });
-        };
-        let entity = cx
-            .try_global::<MenuEditors>()?
-            .editors
-            .get(&window)?
-            .upgrade()?;
-        let editor = entity.read(cx);
-        if let Some(action) = action.as_any().downcast_ref::<SwitchWorkspace>() {
-            return Some(gpui::AppMenuActionState {
-                enabled: editor
-                    .workspaces
-                    .iter()
-                    .any(|root| root == Path::new(&action.path)),
-                checked: Some(editor.sidebar_root == Path::new(&action.path)),
-            });
-        }
-
-        let state = editor.command_state(id_for_action(action)?);
-        Some(gpui::AppMenuActionState {
-            enabled: state.enabled,
-            checked: state.checked,
-        })
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1254,7 +1188,6 @@ mod tests {
             "export_markdown",
             "copy_markdown",
             "open_workspace",
-            "close_workspace",
             "reveal_file",
             "locate_file",
             "copy_path",
@@ -1474,6 +1407,10 @@ mod tests {
 
         #[gpui::test]
         fn source_markdown_commands_match_edit_text_and_undo(cx: &mut gpui::TestAppContext) {
+            // History-journal writes complete on real fs threads and wake
+            // this scheduler off-thread; upstream treats that as
+            // non-determinism unless parking is allowed.
+            cx.executor().allow_parking();
             let editor = cx.update(|cx| {
                 cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("word"), false))
             });
@@ -1516,7 +1453,8 @@ mod tests {
                 let mut outcomes = Vec::new();
                 for source in [false, true] {
                     cx.update(|window, cx| {
-                        window.focus(&editor.read(cx).focus_handle);
+                        let focus_handle = editor.read(cx).focus_handle.clone();
+                        window.focus(&focus_handle, cx);
                         editor.update(cx, |editor, cx| {
                             editor.discard_history_transaction();
                             editor.close_context_menu_immediately(cx);
@@ -1577,6 +1515,17 @@ mod tests {
                     });
                 }
                 assert_eq!(outcomes[0], outcomes[1], "{}", command.config_key());
+            }
+            // Drain background fs work so no completion wakes this test's
+            // scheduler after it has finished (upstream test scheduler
+            // treats that as non-determinism). Completions land on real
+            // fs threads, so interleave idle waits with short real sleeps
+            // to let late wakes arrive while the scheduler is still live.
+            for _ in 0..20 {
+                crate::platform::fs_task::wait_for_idle();
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                cx.run_until_parked();
             }
         }
 
@@ -1648,7 +1597,19 @@ mod tests {
         fn source_markdown_typing_completions_and_bound_keys(cx: &mut gpui::TestAppContext) {
             cx.update(|cx| {
                 cx.bind_keys([
-                    gpui::KeyBinding::new("secondary-b", ToggleBold, Some("MarkdownEditor")),
+                    gpui::KeyBinding::load(
+                        "secondary-b",
+                        Box::new(ToggleBold),
+                        Some(
+                            gpui::KeyBindingContextPredicate::parse("MarkdownEditor")
+                                .unwrap()
+                                .into(),
+                        ),
+                        false,
+                        None,
+                        cx,
+                    )
+                    .unwrap(),
                     gpui::KeyBinding::new("enter", Enter, Some("MarkdownEditor")),
                     gpui::KeyBinding::new("backspace", Backspace, Some("MarkdownEditor")),
                     gpui::KeyBinding::new("escape", Escape, Some("MarkdownEditor")),
@@ -1667,7 +1628,10 @@ mod tests {
                 })
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
-            cx.update(|window, cx| window.focus(&editor.read(cx).focus_handle));
+            cx.update(|window, cx| {
+                let focus_handle = editor.read(cx).focus_handle.clone();
+                window.focus(&focus_handle, cx)
+            });
             cx.run_until_parked();
             cx.simulate_keystrokes("secondary-b");
             cx.update(|_, cx| assert_eq!(editor.read(cx).buffer.text(), "**word**"));
@@ -1849,7 +1813,8 @@ mod tests {
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             cx.update(|window, cx| {
-                window.focus(&editor.read(cx).focus_handle);
+                let focus_handle = editor.read(cx).focus_handle.clone();
+                window.focus(&focus_handle, cx);
             });
             cx.run_until_parked();
             cx.update(|window, cx| {
@@ -1887,7 +1852,8 @@ mod tests {
                 input: input.clone(),
             });
             cx.update(|window, cx| {
-                window.focus(&input.read(cx).focus_handle);
+                let focus_handle = input.read(cx).focus_handle.clone();
+                window.focus(&focus_handle, cx);
             });
             cx.run_until_parked();
             cx.update(|window, cx| {
@@ -1924,7 +1890,8 @@ mod tests {
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             cx.update(|window, cx| {
-                window.focus(&editor.read(cx).focus_handle);
+                let focus_handle = editor.read(cx).focus_handle.clone();
+                window.focus(&focus_handle, cx);
                 editor.update(cx, |editor, cx| {
                     editor.on_run_command(
                         &RunCommand {

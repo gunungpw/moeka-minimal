@@ -185,7 +185,7 @@ struct VerticalScrollbarMetrics {
 impl VerticalScrollbarMetrics {
     fn from_scroll_handle(scroll_handle: &ScrollHandle) -> Option<Self> {
         let viewport_height = f32::from(scroll_handle.bounds().size.height);
-        let max_scroll = f32::from(scroll_handle.max_offset().height);
+        let max_scroll = f32::from(scroll_handle.max_offset().y);
         let scroll_top = -f32::from(scroll_handle.offset().y);
         Self::new(viewport_height, max_scroll, scroll_top)
     }
@@ -917,7 +917,7 @@ impl EditorView {
             | PanelScrollbarKind::Info
             | PanelScrollbarKind::Outline => {
                 if let Some(handle) = self.panel_scrollbar_handle(kind) {
-                    let max_scroll = f32::from(handle.max_offset().height);
+                    let max_scroll = f32::from(handle.max_offset().y);
                     let scroll_top = scroll_top.clamp(0.0, max_scroll);
                     let offset = handle.offset();
                     handle.set_offset(point(offset.x, px(-scroll_top)));

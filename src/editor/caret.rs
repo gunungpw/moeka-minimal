@@ -8,7 +8,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{EditorView, PaneId, TableBoundaryCaret, element};
+use super::{EditorView, PaneId, element};
 
 #[derive(Clone)]
 pub(crate) struct CaretPaint {
@@ -77,21 +77,13 @@ pub(crate) struct CaretGeometrySnapshot {
     pub(crate) cursor_offset: usize,
     pub(crate) scroll_offset: f32,
     pub(crate) horizontal_offset: f32,
-    pub(crate) table_boundary_caret: Option<TableBoundaryCaret>,
     pub(crate) line_diff_selection: Option<super::line_diff::LineDiffSelection>,
     pub(crate) paints: Vec<CaretPaint>,
 }
 
 impl CaretGeometrySnapshot {
-    fn matches(
-        &self,
-        cursor_offset: usize,
-        scroll_offset: f32,
-        horizontal_offset: f32,
-        table_boundary_caret: Option<TableBoundaryCaret>,
-    ) -> bool {
+    fn matches(&self, cursor_offset: usize, scroll_offset: f32, horizontal_offset: f32) -> bool {
         self.cursor_offset == cursor_offset
-            && self.table_boundary_caret == table_boundary_caret
             && (self.scroll_offset - scroll_offset).abs() <= 0.5
             && (self.horizontal_offset - horizontal_offset).abs() <= 0.5
     }
@@ -276,7 +268,6 @@ mod tests {
         CARET_FADE_FRAMES, CaretGeometrySnapshot, caret_fade_opacity,
         caret_x_between_grapheme_centers, caret_x_for_cursor, centered_caret_left,
     };
-    use crate::editor::{TableBoundaryCaret, TableBoundarySide};
 
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
@@ -419,23 +410,13 @@ mod tests {
             cursor_offset: 42,
             scroll_offset: 120.0,
             horizontal_offset: 24.0,
-            table_boundary_caret: None,
             line_diff_selection: None,
             paints: Vec::new(),
         };
-        assert!(snapshot.matches(42, 120.4, 24.4, None));
-        assert!(!snapshot.matches(43, 120.0, 24.0, None));
-        assert!(!snapshot.matches(42, 120.6, 24.0, None));
-        assert!(!snapshot.matches(42, 120.0, 24.6, None));
-        assert!(!snapshot.matches(
-            42,
-            120.0,
-            24.0,
-            Some(TableBoundaryCaret {
-                table_start_line: 3,
-                side: TableBoundarySide::Above,
-            }),
-        ));
+        assert!(snapshot.matches(42, 120.4, 24.4));
+        assert!(!snapshot.matches(43, 120.0, 24.0));
+        assert!(!snapshot.matches(42, 120.6, 24.0));
+        assert!(!snapshot.matches(42, 120.0, 24.6));
     }
 }
 
@@ -455,7 +436,6 @@ impl Render for CaretOverlayView {
                         editor.cursor.offset,
                         editor.scroll_offset,
                         horizontal_offset,
-                        editor.table_boundary_caret,
                     )
                 {
                     snapshot.paints

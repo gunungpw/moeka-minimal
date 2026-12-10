@@ -223,9 +223,6 @@ impl EditorView {
         offset: usize,
         position: Point<Pixels>,
     ) {
-        if self.table_cell_for_offset(offset).is_some() {
-            return;
-        }
         let (line, col) = self.buffer.offset_to_line_col(offset);
         let Some(Some(info)) = self.line_display_info.get(line) else {
             self.clear_wrap_boundary_affinity();
@@ -365,8 +362,7 @@ pub(super) fn test_wrapped_line(row_heights: &[f32]) -> WrappedLine {
     let glyph_id = unsafe { std::mem::zeroed::<GlyphId>() };
     let mut wrapped = WrappedLine::default();
     wrapped.text = "abcdef".into();
-    let layout: &mut Arc<WrappedLineLayout> = &mut *wrapped;
-    *layout = Arc::new(WrappedLineLayout {
+    wrapped.replace_layout(Arc::new(WrappedLineLayout {
         unwrapped_layout: Arc::new(LineLayout {
             width: px(60.0),
             len: 6,
@@ -392,7 +388,7 @@ pub(super) fn test_wrapped_line(row_heights: &[f32]) -> WrappedLine {
             .collect(),
         wrap_width: Some(px(20.0)),
         ..Default::default()
-    });
+    }));
     wrapped.set_row_heights(row_heights.iter().copied().map(px).collect());
     wrapped
 }
@@ -408,7 +404,8 @@ mod tests {
 
     #[test]
     fn fractional_fallback_row_tops_round_trip_without_crossing_boundaries() {
-        let layout = gpui::WrappedLineLayout {
+        let mut layout = crate::wrapped_line::WrappedLine::default();
+        layout.layout = std::sync::Arc::new(gpui::WrappedLineLayout {
             wrap_boundaries: vec![
                 gpui::WrapBoundary {
                     run_ix: 0,
@@ -418,7 +415,7 @@ mod tests {
             ]
             .into(),
             ..Default::default()
-        };
+        });
         for height in [17.3, 23.6, 25.2, 29.4, 31.7, 42.1] {
             let fallback = px(height);
             for row in 1..129 {

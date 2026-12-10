@@ -1020,10 +1020,8 @@ impl EditorView {
             self.fit_width_image_previews.clear();
             self.pending_code_fence = None;
             self.table_source = None;
-            self.reset_table_handles();
             self.cancel_line_drag(cx);
             self.stash_active_tab_generated_preview_cache();
-            self.table_boundary_caret = None;
         }
         self.invalidate_active_file_panel_caches();
         self.active_tab_id = Some(tab_id.clone());
@@ -1104,9 +1102,6 @@ impl EditorView {
     }
 
     pub(crate) fn close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if self.approve_workspace_tab_close(tab_id, cx) {
-            return;
-        }
         self.cancel_auto_save_for_tab(tab_id);
         // The tab may live in another pane (e.g. queued closes after a pane
         // was refocused); move focus there first so the close logic below
@@ -1508,7 +1503,7 @@ impl EditorView {
                 let max_offset = this.tab_bar_scroll_handle.max_offset();
                 let trailing_reserved =
                     this.scaled(this.styles.tab_bar.tab_end_drop_target_width_px);
-                let target_x = -((max_offset.width - px(trailing_reserved)).max(px(0.0)));
+                let target_x = -((max_offset.x - px(trailing_reserved)).max(px(0.0)));
                 this.tab_bar_scroll_handle
                     .set_offset(gpui::point(target_x, offset.y));
             })
