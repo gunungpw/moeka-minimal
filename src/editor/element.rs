@@ -1802,7 +1802,7 @@ fn read_only_generated_previews_hide_code_action() {
 #[cfg(test)]
 #[test]
 fn reading_mode_selection_does_not_activate_preview_code_mode() {
-    let decorations = crate::markdown::parse_decorations("```mermaid\ngraph TD\nA-->B\n```\n");
+    let decorations = crate::markdown::parse_decorations("$$\nx + y\n$$\n");
     let preview = decorations
         .iter()
         .find_map(|decoration| decoration.block_preview.as_ref())
@@ -1830,7 +1830,7 @@ fn reading_mode_selection_does_not_activate_preview_code_mode() {
 #[cfg(test)]
 #[test]
 fn search_reveals_preview_source_without_enabling_read_only_selection_expansion() {
-    for source in ["```mermaid\ngraph TD\nA-->B\n```\n", "$$\nx + needle\n$$\n"] {
+    for source in ["$$\nx + needle\n$$\n"] {
         let decorations = crate::markdown::parse_decorations(source);
         let preview = decorations
             .iter()
@@ -4155,7 +4155,7 @@ mod link_underline_tests {
                     "cell content ".repeat(60)
                 ),
                 "preview" => {
-                    format!("```mermaid\nflowchart LR\n A[Start] --> B[Finish]\n```\n\n{rows}")
+                    format!("$$\nx + y\n$$\n\n{rows}")
                 }
                 _ => rows,
             };
@@ -5160,12 +5160,8 @@ mod passive_preview_reflow_tests {
     }
 
     #[test]
-    fn wheel_offset_survives_passive_mermaid_and_math_growth() {
-        for source in [
-            "```mermaid\ngraph TD\nA-->B\n```\n",
-            "$$\nx + y\n$$\n",
-            "text $x + y$\n",
-        ] {
+    fn wheel_offset_survives_passive_math_growth() {
+        for source in ["$$\nx + y\n$$\n", "text $x + y$\n"] {
             let decorations = parse_decorations(source);
             let line = anchor_line(&decorations);
             let updates = [(line, Some(test_line_display_info(&[600.0], 0.0)))];
@@ -5198,8 +5194,8 @@ mod passive_preview_reflow_tests {
     }
 
     #[test]
-    fn collapsed_mermaid_and_math_source_rows_count_even_without_anchor_changes() {
-        for source in ["```mermaid\ngraph TD\nA-->B\n```\n", "$$\nx + y\n$$\n"] {
+    fn collapsed_math_source_rows_count_even_without_anchor_changes() {
+        for source in ["$$\nx + y\n$$\n"] {
             let decorations = parse_decorations(source);
             let line = decorations
                 .iter()
@@ -10263,10 +10259,10 @@ impl EditorElement {
                         let zoom = view.zoom_factor.clamp(0.25, 6.0);
                         let draw_w = fitted_w * zoom;
                         let draw_h = fitted_h * zoom;
-                        // The background spans the full text column; the chart is
-                        // centred inside it with padding (vertical for Mermaid via
-                        // fill-height, both axes for math). Zooming in overflows
-                        // and the clip below keeps it within the padded viewport.
+                        // The background spans the full text column; the preview is
+                        // centred inside it with padding on both axes. Zooming in
+                        // overflows and the clip below keeps it within the padded
+                        // viewport.
                         let img_left = preview_left + (preview_width - draw_w) * 0.5 + view.pan_x;
                         let img_top = preview_top + (block_height - draw_h) * 0.5 + view.pan_y;
                         let img_bounds = Bounds::new(
@@ -10286,7 +10282,7 @@ impl EditorElement {
                             point(px(preview_left), px(line_top)),
                             size(px(preview_width.max(1.0)), px(block_height.max(1.0))),
                         );
-                        // Generated math/Mermaid previews are cropped tightly to
+                        // Generated math previews are cropped tightly to
                         // their glyph ink, so a rounded-corner clip would cut into
                         // real glyphs (e.g. the descenders and the `²` superscript
                         // in E=mc²). Keep square corners for these previews.

@@ -31,7 +31,6 @@ mod line_diff;
 mod line_drag;
 mod list_viewport;
 mod menus;
-mod mermaid_worker;
 mod motion;
 mod navigation_io;
 mod notifications;
@@ -134,8 +133,8 @@ const GENERATED_PREVIEW_CACHE_RETAIN: usize = 96;
 /// Entry count alone says nothing about cost: one full-width retina diagram can
 /// outweigh dozens of small ones, so cap the decoded bytes as well.
 const GENERATED_PREVIEW_CACHE_BYTE_BUDGET: usize = 64 * 1024 * 1024;
-/// SVGs are much cheaper than decoded rasters and avoid rerunning Mermaid's
-/// layout engine when an evicted offscreen preview scrolls back into view.
+/// SVGs are much cheaper than decoded rasters and avoid rerunning the
+/// preview renderer when an evicted offscreen preview scrolls back.
 const GENERATED_PREVIEW_SVG_CACHE_RETAIN: usize = 512;
 const GENERATED_PREVIEW_SVG_CACHE_BYTE_BUDGET: usize = 32 * 1024 * 1024;
 
@@ -2274,7 +2273,6 @@ pub struct EditorView {
     pub(crate) image_cache: HashMap<String, Option<Arc<RenderImage>>>,
     pub(crate) retired_images: Vec<Arc<RenderImage>>,
     pub(crate) generated_preview_svg_cache: HashMap<String, Arc<str>>,
-    pub(crate) mermaid_preview_worker: mermaid_worker::MermaidPreviewWorker,
     pub(crate) generated_preview_overlay_cache: HashMap<String, (u16, Arc<RenderImage>)>,
     pub(crate) generated_preview_views: HashMap<String, ImageViewState>,
     pub(crate) generated_preview_drag_state: Option<GeneratedPreviewDragState>,
@@ -3024,7 +3022,6 @@ impl EditorView {
             image_cache: HashMap::new(),
             retired_images: Vec::new(),
             generated_preview_svg_cache: HashMap::new(),
-            mermaid_preview_worker: Default::default(),
             generated_preview_overlay_cache: HashMap::new(),
             generated_preview_views: HashMap::new(),
             generated_preview_drag_state: None,
@@ -7986,7 +7983,6 @@ impl EditorView {
     }
 
     pub(crate) fn invalidate_generated_block_preview_render_caches(&mut self) {
-        self.invalidate_mermaid_preview_jobs();
         for cache_key in self.generated_preview_keys.clone() {
             if let Some((_, image)) = self.generated_preview_overlay_cache.remove(&cache_key) {
                 self.retired_images.push(image);
@@ -8063,12 +8059,10 @@ impl EditorView {
             .enumerate()
             .any(|(relative_line, decoration)| {
                 let block_missing = decoration.block_preview.as_ref().is_some_and(|preview| {
-                    (!self.image_cache.contains_key(&preview.cache_key)
+                    !self.image_cache.contains_key(&preview.cache_key)
                         || !self
                             .generated_preview_svg_cache
                             .contains_key(&preview.cache_key)
-                        || self.mermaid_preview_needs_refresh(&preview.cache_key))
-                        && !self.mermaid_preview_is_pending(&preview.cache_key)
                 });
                 let line = visible_start + relative_line;
                 let line_content = self.buffer.line_content(line);
@@ -8092,7 +8086,6 @@ impl EditorView {
                 cx.notify();
             }
         }
-        self.start_mermaid_preview_worker(cx);
     }
 
     /// Debounced live rebuild of the chart/formula being edited in code view: the
@@ -8200,16 +8193,7 @@ impl EditorView {
                 && self
                     .generated_preview_svg_cache
                     .contains_key(&preview.cache_key)
-                && !self.mermaid_preview_needs_refresh(&preview.cache_key)
             {
-                continue;
-            }
-
-            if preview.kind == markdown::BlockPreviewKind::Mermaid {
-                if force {
-                    self.mark_mermaid_preview_dirty(&preview.cache_key);
-                }
-                self.queue_mermaid_preview(&preview.cache_key, &preview.source_text);
                 continue;
             }
 
@@ -9070,22 +9054,17 @@ impl EditorView {
         } else {
             (image_width, image_height)
         };
-        let is_chart = matches!(preview_kind, Some(markdown::BlockPreviewKind::Mermaid));
         let chrome = crate::ui::self_drawn::ImagePreviewChrome::new(&self.styles.self_drawn);
         let fit_scale = chrome.fit_scale(
             intrinsic_width,
             intrinsic_height,
             viewport_width,
             viewport_height,
-            is_chart,
+            false,
         );
         let display_width = intrinsic_width * fit_scale * view.zoom_factor;
         let display_height = intrinsic_height * fit_scale * view.zoom_factor;
-        let (pan_width, pan_height) = if is_chart {
-            chrome.inner_size(viewport_width, viewport_height)
-        } else {
-            (viewport_width, viewport_height)
-        };
+        let (pan_width, pan_height) = (viewport_width, viewport_height);
         view.pan_x = preview_overlay::clamp_pan(view.pan_x, display_width, pan_width);
         view.pan_y = preview_overlay::clamp_pan(view.pan_y, display_height, pan_height);
     }
@@ -13596,10 +13575,7 @@ mod tests {
 
     #[test]
     fn unchanged_previews_keep_measured_layout_across_nearby_edits() {
-        for source in [
-            "```mermaid\ngraph LR\n```\n\ntext\n",
-            "$$\nx + y\n$$\n\ntext\n",
-        ] {
+        for source in ["$$\nx + y\n$$\n\ntext\n"] {
             let old = markdown::parse_decorations(source);
             let edited_after = source.replace("text", "text!");
             let new = markdown::parse_decorations(&edited_after);
@@ -13732,7 +13708,7 @@ mod tests {
 
     #[test]
     fn generated_preview_refresh_is_limited_to_the_edited_range() {
-        let decorations = parse_decorations("```mermaid\ngraph LR\n```\n\nplain text\n");
+        let decorations = parse_decorations("$$\nx + y\n$$\n\nplain text\n");
 
         assert!(generated_preview_content_in_range(&decorations, 0..3));
         assert!(!generated_preview_content_in_range(&decorations, 4..5));

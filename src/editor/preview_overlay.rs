@@ -437,7 +437,7 @@ impl EditorView {
                                 height,
                                 bounds.size.width.into(),
                                 bounds.size.height.into(),
-                                matches!(kind, Some(crate::markdown::BlockPreviewKind::Mermaid)),
+                                false,
                             );
                             let display_width = width * scale * overlay.view.zoom_factor;
                             let display_height = height * scale * overlay.view.zoom_factor;
@@ -502,7 +502,7 @@ impl EditorView {
                                 image,
                                 editor.styles.editor.editor_bg,
                                 chrome,
-                                matches!(kind, Some(crate::markdown::BlockPreviewKind::Mermaid)),
+                                false,
                             ))
                         })
                     },

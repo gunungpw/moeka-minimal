@@ -2986,7 +2986,6 @@ mod tests {
     #[test]
     fn search_unfold_preview_and_front_matter_use_source_ownership_without_fallback() {
         for source in [
-            "```mermaid\ngraph TD\nA --> B\n```\n\noutside",
             "$$\nx + 中\n$$\n\noutside",
             "\\[\nx + y\n\\]\n\noutside",
             "---\ntitle: 中🌸\n---\n\noutside",

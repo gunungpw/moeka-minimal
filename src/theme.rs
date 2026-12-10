@@ -1691,7 +1691,7 @@ pub struct Theme {
     pub status_warning: Hsla,
 
     // ── Code block colors ──────────────────────
-    /// Token palette for code block / mermaid presentation.
+    /// Token palette for code block presentation.
     /// Not part of [`ThemeColorField`].
     pub code_palette: CodeSyntaxPalette,
 }

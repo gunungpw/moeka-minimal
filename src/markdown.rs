@@ -140,7 +140,6 @@ pub(crate) struct TableCellFragment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockPreviewKind {
     Math,
-    Mermaid,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -898,16 +897,9 @@ fn parse_decorations_with_options(
         },
     }
 
-    struct OpenMermaidBlock {
-        start: usize,
-        start_line: usize,
-        source_text: String,
-    }
-
     let mut inline_stack: Vec<OpenInline> = Vec::new();
     let mut protected_html_stack: Vec<(String, usize)> = Vec::new();
     let mut list_stack: Vec<BlockContext> = Vec::new();
-    let mut open_mermaid_block: Option<OpenMermaidBlock> = None;
     let mut display_math_ranges = Vec::new();
 
     for (event, source_range) in parser.into_offset_iter() {
@@ -1038,13 +1030,6 @@ fn parse_decorations_with_options(
                     }
                     CodeBlockKind::Indented => None,
                 };
-                if current_code_language.as_deref() == Some("mermaid") {
-                    open_mermaid_block = Some(OpenMermaidBlock {
-                        start: source_range.start,
-                        start_line: line,
-                        source_text: String::new(),
-                    });
-                }
                 if line < decorations.len() {
                     decorations[line].block_type = if in_fenced_code_block {
                         BlockType::CodeBlockFence
@@ -1064,17 +1049,6 @@ fn parse_decorations_with_options(
                 }
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some(open_mermaid) = open_mermaid_block.take() {
-                    let end_line = offset_to_line(source_range.end.saturating_sub(1));
-                    assign_block_preview(
-                        &mut decorations,
-                        open_mermaid.start..source_range.end,
-                        open_mermaid.start_line,
-                        end_line,
-                        BlockPreviewKind::Mermaid,
-                        open_mermaid.source_text.trim().to_string(),
-                    );
-                }
                 in_code_block = false;
                 current_code_language = None;
                 let line = offset_to_line(source_range.end.saturating_sub(1));
@@ -1477,11 +1451,8 @@ fn parse_decorations_with_options(
                     text,
                 );
             }
-            Event::Text(content) => {
+            Event::Text(_content) => {
                 if in_code_block {
-                    if let Some(open_mermaid) = open_mermaid_block.as_mut() {
-                        open_mermaid.source_text.push_str(content.as_ref());
-                    }
                     let start_line = offset_to_line(source_range.start);
                     let end_line = offset_to_line(source_range.end.saturating_sub(1));
                     for line in start_line..=end_line.min(decorations.len().saturating_sub(1)) {
@@ -4069,7 +4040,6 @@ fn assign_block_preview(
         "__generated_preview__:{}:{}",
         match kind {
             BlockPreviewKind::Math => "math",
-            BlockPreviewKind::Mermaid => "mermaid",
         },
         source_text
     );
@@ -5096,7 +5066,7 @@ mod tests {
             ("math", "$$\nx^2\n$$"),
             ("image", "![caption](literal.png)"),
             ("code", "```rust\nlet x = 1;\n```"),
-            ("math", "```mermaid\ngraph TD; A-->B\n```"),
+            ("code", "```mermaid\ngraph TD; A-->B\n```"),
             (
                 "list",
                 "- [ ] literal\n  - child\n  - \n\n1. ordered\n\n> [!NOTE]\n> literal",
@@ -6752,7 +6722,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_decorations_detects_math_and_mermaid_block_previews() {
+    fn parse_decorations_detects_math_block_preview_and_treats_mermaid_as_code() {
         let text = "$$\na^2 + b^2 = c^2\n$$\n\n```mermaid\ngraph TD\nA-->B\n```\n";
         let decorations = parse_decorations(text);
 
@@ -6761,13 +6731,10 @@ mod tests {
         assert!(math_preview.is_anchor);
         assert_eq!(math_preview.end_line, 2);
 
-        let mermaid_preview = decorations[4]
-            .block_preview
-            .as_ref()
-            .expect("mermaid preview");
-        assert_eq!(mermaid_preview.kind, BlockPreviewKind::Mermaid);
-        assert!(mermaid_preview.is_anchor);
-        assert_eq!(mermaid_preview.end_line, 7);
+        // A mermaid fence is an ordinary fenced code block: no preview.
+        assert_eq!(decorations[4].block_type, BlockType::CodeBlockFence);
+        assert_eq!(decorations[4].code_language.as_deref(), Some("mermaid"));
+        assert!(decorations[4..=7].iter().all(|d| d.block_preview.is_none()));
     }
 
     #[test]

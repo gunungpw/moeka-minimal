@@ -60,7 +60,6 @@ trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 emojis = "0.6"
 mathjax-svg-rs = "0.4"
-ondine = { git = "https://github.com/wevm/ondine", rev = "6a1586e5af980e67c104239593ae931837157b8b", package = "compiler" }
 resvg = { version = "0.45", default-features = false, features = [
   "text",
   "system-fonts",

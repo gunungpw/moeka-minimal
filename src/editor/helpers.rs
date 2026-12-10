@@ -97,12 +97,7 @@ pub(crate) fn anchored_popup_placement(
     }
 }
 
-pub(crate) const GENERATED_PREVIEW_RASTER_SCALE: f32 = 2.0;
 pub(crate) const GENERATED_PREVIEW_MATH_RASTER_SCALE: f32 = 3.0;
-const GENERATED_PREVIEW_EDITOR_MAX_RASTER_EDGE: f32 = 2048.0;
-const GENERATED_PREVIEW_EDITOR_MAX_RASTER_PIXELS: f32 = 2_097_152.0;
-const GENERATED_PREVIEW_OVERLAY_MAX_RASTER_EDGE: f32 = 4096.0;
-const GENERATED_PREVIEW_OVERLAY_MAX_RASTER_PIXELS: f32 = 8_388_608.0;
 const GENERATED_PREVIEW_DEFAULT_MONOSPACE_FONT_FAMILY: &str =
     "ui-monospace, Menlo, Monaco, Consolas, monospace";
 const GENERATED_PREVIEW_DEFAULT_CJK_FONT_FAMILY: &str =
@@ -119,7 +114,6 @@ pub(crate) struct GeneratedPreviewFontFamilies<'a> {
 pub(crate) fn generated_preview_raster_scale(kind: BlockPreviewKind) -> f32 {
     match kind {
         BlockPreviewKind::Math => GENERATED_PREVIEW_MATH_RASTER_SCALE,
-        BlockPreviewKind::Mermaid => GENERATED_PREVIEW_RASTER_SCALE,
     }
 }
 
@@ -477,7 +471,6 @@ pub(super) fn source_markdown_decoration(decoration: &mut LineDecoration) {
                 .as_ref()
                 .map(|preview| match preview.kind {
                     BlockPreviewKind::Math => SOURCE_MATH_HIGHLIGHT_LANGUAGE,
-                    BlockPreviewKind::Mermaid => "mermaid",
                 });
         let is_table = decoration.front_matter.is_none()
             && decoration.table_info.as_ref().map_or(
@@ -2472,523 +2465,6 @@ fn task_prefix_is_folded(
     })
 }
 
-/// Convert a packed `0xRRGGBB` palette color to `Hsla`.
-fn code_palette_hsla(rgb: u32) -> Hsla {
-    gpui::rgb(rgb).into()
-}
-
-fn apply_highlight_range(
-    range: Range<usize>,
-    color: Hsla,
-    weight: FontWeight,
-    style: FontStyle,
-    colors: &mut [Hsla],
-    weights: &mut [FontWeight],
-    styles: &mut [FontStyle],
-) {
-    let start = range.start.min(colors.len());
-    let end = range.end.min(colors.len());
-    for index in start..end {
-        colors[index] = color;
-        weights[index] = weight;
-        styles[index] = style;
-    }
-}
-
-fn is_mermaid_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.')
-}
-
-/// Arrow runs are recognized before identifiers, including adjacent endpoints.
-/// A single hyphen/dot still belongs to an ID such as `my-node.v2`.
-fn mermaid_link_len(source: &str) -> usize {
-    let bytes = source.as_bytes();
-    let mut index = 0;
-    while bytes.get(index) == Some(&b'<') {
-        index += 1;
-    }
-    if index == 0
-        && ["o--o", "o--x", "x--o", "x--x", "o---", "x---"]
-            .iter()
-            .any(|prefix| source.starts_with(prefix))
-    {
-        index += 1;
-    }
-    let body = &source[index..];
-    if !["--", "-.", "->", "-x", "-)", "==", "~~~"]
-        .iter()
-        .any(|prefix| body.starts_with(prefix))
-    {
-        return 0;
-    }
-    while matches!(bytes.get(index), Some(b'-' | b'.' | b'=' | b'~')) {
-        index += 1;
-    }
-    if matches!(bytes.get(index), Some(b'>' | b'<')) {
-        while matches!(bytes.get(index), Some(b'>' | b'<')) {
-            index += 1;
-        }
-    } else if matches!(bytes.get(index), Some(b'o' | b'x' | b')')) {
-        index += 1;
-    }
-    while matches!(bytes.get(index), Some(b'+' | b'-')) {
-        index += 1;
-    }
-    index
-}
-
-/// Quoted labels may contain escaped quotes and syntax-looking Unicode text.
-fn mermaid_quoted_end(source: &str, start: usize) -> usize {
-    let quote = source.as_bytes()[start];
-    let mut chars = source[start + 1..].char_indices();
-    while let Some((offset, ch)) = chars.next() {
-        if ch == '\\' {
-            chars.next();
-        } else if ch as u32 == quote as u32 {
-            return start + 1 + offset + ch.len_utf8();
-        }
-    }
-    source.len()
-}
-
-fn is_mermaid_language(language: &str) -> bool {
-    let token = language
-        .trim()
-        .trim_matches('`')
-        .split(|ch: char| {
-            ch.is_whitespace() || matches!(ch, ',' | '{' | '}' | '[' | ']' | '(' | ')')
-        })
-        .next()
-        .unwrap_or_default()
-        .trim_start_matches('.')
-        .to_ascii_lowercase();
-    matches!(token.as_str(), "mermaid" | "mmd")
-}
-
-fn apply_mermaid_block_highlighting(
-    line_content: &str,
-    theme: &Theme,
-    colors: &mut [Hsla],
-    weights: &mut [FontWeight],
-    styles: &mut [FontStyle],
-) {
-    if line_content.is_empty() {
-        return;
-    }
-
-    let palette = theme.code_palette;
-    let comment_color = code_palette_hsla(palette.comment);
-    let keyword_color = code_palette_hsla(palette.keyword);
-    let direction_color = code_palette_hsla(palette.number);
-    let string_color = code_palette_hsla(palette.string);
-    let operator_color = code_palette_hsla(palette.operator);
-    let number_color = code_palette_hsla(palette.number);
-    let identifier_color = code_palette_hsla(palette.variable);
-
-    let trimmed = line_content.trim_start();
-    if trimmed.starts_with("%%") && !trimmed.starts_with("%%{") {
-        apply_highlight_range(
-            0..line_content.len(),
-            comment_color,
-            FontWeight::NORMAL,
-            FontStyle::Italic,
-            colors,
-            weights,
-            styles,
-        );
-        return;
-    }
-
-    // Rows are independent so viewport/lazy/incremental shaping never depends
-    // on which neighbouring rows happened to be painted first.
-    let first_word = trimmed.split_whitespace().next().unwrap_or_default();
-    let colon_label = matches!(
-        first_word.to_ascii_lowercase().as_str(),
-        "note" | "title" | "acctitle" | "accdescr"
-    );
-    let participant_alias = trimmed.to_ascii_lowercase().contains("participant ")
-        || trimmed.to_ascii_lowercase().starts_with("actor ");
-    let mut saw_link = false;
-    let mut index = 0usize;
-    while index < line_content.len() {
-        let mut chars = line_content[index..].char_indices();
-        let Some((_, ch)) = chars.next() else {
-            break;
-        };
-        let ch_len = ch.len_utf8();
-
-        if ch.is_ascii_whitespace() {
-            index += ch_len;
-            continue;
-        }
-
-        if line_content[index..].starts_with("%%") {
-            apply_highlight_range(
-                index..line_content.len(),
-                comment_color,
-                FontWeight::NORMAL,
-                FontStyle::Italic,
-                colors,
-                weights,
-                styles,
-            );
-            break;
-        }
-
-        if matches!(ch, '"' | '\'' | '`') {
-            let end = mermaid_quoted_end(line_content, index);
-            apply_highlight_range(
-                index..end,
-                string_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            index = end;
-            continue;
-        }
-
-        // Node shapes and edge labels protect their contents from keyword,
-        // number, arrow and comment recognition (e.g. A["end --> 中"]).
-        if matches!(ch, '[' | '{' | '(' | '|') {
-            let start = index;
-            let closing = match ch {
-                '[' => ']',
-                '{' => '}',
-                '(' => ')',
-                _ => '|',
-            };
-            let slanted =
-                ch == '[' && matches!(line_content.as_bytes().get(index + 1), Some(b'/' | b'\\'));
-            let opening_len = ch_len + usize::from(slanted);
-            let mut stack = vec![(closing, slanted)];
-            let mut delimiters = vec![index..index + opening_len];
-            index += opening_len;
-            while index < line_content.len() {
-                let inner = line_content[index..].chars().next().unwrap();
-                // In [/...\\] and [\\...\\], the backslash is part of the
-                // shape closer, not an escape of the closing bracket.
-                if stack.last() == Some(&(']', true))
-                    && matches!(inner, '/' | '\\')
-                    && line_content.as_bytes().get(index + 1) == Some(&b']')
-                {
-                    delimiters.push(index..index + 2);
-                    stack.pop();
-                    index += 2;
-                    if stack.is_empty() {
-                        break;
-                    }
-                    continue;
-                }
-                if matches!(inner, '"' | '`')
-                    || inner == '\''
-                        && !line_content[..index].ends_with(|ch: char| ch.is_alphanumeric())
-                {
-                    index = mermaid_quoted_end(line_content, index);
-                    continue;
-                }
-                if inner == '\\' {
-                    index += 1;
-                    if let Some(escaped) = line_content[index..].chars().next() {
-                        index += escaped.len_utf8();
-                    }
-                    continue;
-                }
-                let mut inner_len = inner.len_utf8();
-                if stack.last().is_some_and(|(closing, _)| inner == *closing) {
-                    delimiters.push(index..index + inner_len);
-                    stack.pop();
-                } else if ch != '|' && matches!(inner, '[' | '{' | '(') {
-                    let slanted = inner == '['
-                        && matches!(line_content.as_bytes().get(index + 1), Some(b'/' | b'\\'));
-                    stack.push((
-                        match inner {
-                            '[' => ']',
-                            '{' => '}',
-                            _ => ')',
-                        },
-                        slanted,
-                    ));
-                    inner_len += usize::from(slanted);
-                    delimiters.push(index..index + inner_len);
-                }
-                index += inner_len;
-                if stack.is_empty() {
-                    break;
-                }
-            }
-            apply_highlight_range(
-                start..index,
-                string_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            for delimiter in delimiters {
-                apply_highlight_range(
-                    delimiter,
-                    operator_color,
-                    FontWeight::NORMAL,
-                    FontStyle::Normal,
-                    colors,
-                    weights,
-                    styles,
-                );
-            }
-            continue;
-        }
-
-        let link_len = mermaid_link_len(&line_content[index..]);
-        if link_len > 0 {
-            let start = index;
-            index += link_len;
-            saw_link = true;
-            apply_highlight_range(
-                start..index,
-                operator_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            // Flowchart's alternative `-- text -->` / `-. text .->` /
-            // `== text ==>` label spellings have no brackets or pipe pair.
-            if matches!(&line_content[start..index], "--" | "-." | "==") {
-                let label_start = index;
-                let label_end = line_content[index..]
-                    .char_indices()
-                    .find_map(|(offset, _)| {
-                        let rest = &line_content[index + offset..];
-                        (mermaid_link_len(rest) > 0 || rest.starts_with(".->"))
-                            .then_some(index + offset)
-                    });
-                if let Some(end) = label_end {
-                    apply_highlight_range(
-                        label_start..end,
-                        string_color,
-                        FontWeight::NORMAL,
-                        FontStyle::Normal,
-                        colors,
-                        weights,
-                        styles,
-                    );
-                    index = end;
-                }
-            }
-            continue;
-        }
-
-        if ch == ':'
-            && (saw_link || colon_label)
-            && !line_content[index..].starts_with("::")
-            && !line_content[..index].ends_with(':')
-        {
-            apply_highlight_range(
-                index..index + 1,
-                operator_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            apply_highlight_range(
-                index + 1..line_content.len(),
-                string_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            break;
-        }
-
-        if is_mermaid_word_char(ch) && !matches!(ch, '-' | '.') {
-            let start = index;
-            index += ch_len;
-            while index < line_content.len() {
-                let mut inner_chars = line_content[index..].char_indices();
-                let Some((_, next_ch)) = inner_chars.next() else {
-                    break;
-                };
-                if is_mermaid_word_char(next_ch) && mermaid_link_len(&line_content[index..]) == 0 {
-                    index += next_ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
-
-            let token = &line_content[start..index];
-            let lowered = token.to_ascii_lowercase();
-            let is_keyword = matches!(
-                lowered.as_str(),
-                "graph"
-                    | "flowchart"
-                    | "sequencediagram"
-                    | "classdiagram"
-                    | "statediagram"
-                    | "statediagram-v2"
-                    | "erdiagram"
-                    | "journey"
-                    | "gantt"
-                    | "mindmap"
-                    | "timeline"
-                    | "pie"
-                    | "requirementdiagram"
-                    | "gitgraph"
-                    | "c4context"
-                    | "c4container"
-                    | "c4component"
-                    | "c4dynamic"
-                    | "c4deployment"
-                    | "xychart"
-                    | "xychart-beta"
-                    | "block-beta"
-                    | "packet-beta"
-                    | "architecture-beta"
-                    | "quadrantchart"
-                    | "sankey-beta"
-                    | "subgraph"
-                    | "end"
-                    | "direction"
-                    | "participant"
-                    | "actor"
-                    | "note"
-                    | "autonumber"
-                    | "loop"
-                    | "alt"
-                    | "else"
-                    | "opt"
-                    | "par"
-                    | "and"
-                    | "break"
-                    | "critical"
-                    | "option"
-                    | "rect"
-                    | "destroy"
-                    | "activate"
-                    | "deactivate"
-                    | "create"
-                    | "box"
-                    | "title"
-                    | "section"
-                    | "style"
-                    | "linkstyle"
-                    | "click"
-                    | "classdef"
-                    | "class"
-                    | "namespace"
-                    | "state"
-                    | "choice"
-                    | "fork"
-                    | "join"
-                    | "as"
-                    | "right"
-                    | "left"
-                    | "of"
-                    | "over"
-                    | "accdescr"
-                    | "acctitle"
-            );
-            let is_direction = matches!(lowered.as_str(), "tb" | "td" | "bt" | "lr" | "rl");
-            let is_number = token
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.');
-            apply_highlight_range(
-                start..index,
-                if is_direction {
-                    direction_color
-                } else if is_keyword {
-                    keyword_color
-                } else if is_number {
-                    number_color
-                } else {
-                    identifier_color
-                },
-                if is_keyword || is_direction {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::NORMAL
-                },
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            if participant_alias && lowered == "as"
-                || start == line_content.len() - trimmed.len()
-                    && matches!(
-                        lowered.as_str(),
-                        "loop" | "alt" | "else" | "opt" | "section" | "title"
-                    )
-            {
-                apply_highlight_range(
-                    index..line_content.len(),
-                    string_color,
-                    FontWeight::NORMAL,
-                    FontStyle::Normal,
-                    colors,
-                    weights,
-                    styles,
-                );
-                break;
-            }
-            continue;
-        }
-
-        if matches!(
-            ch,
-            '[' | ']' | '{' | '}' | '(' | ')' | '|' | ':' | ';' | ',' | '&'
-        ) {
-            apply_highlight_range(
-                index..(index + ch_len),
-                operator_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            index += ch_len;
-            continue;
-        }
-
-        if matches!(ch, '-' | '=' | '>' | '<' | '.' | '+' | '~' | '/') {
-            let start = index;
-            index += ch_len;
-            while index < line_content.len() {
-                let mut inner_chars = line_content[index..].char_indices();
-                let Some((_, next_ch)) = inner_chars.next() else {
-                    break;
-                };
-                if matches!(next_ch, '-' | '=' | '>' | '<' | '.' | '+' | '~' | '/') {
-                    index += next_ch.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            apply_highlight_range(
-                start..index,
-                operator_color,
-                FontWeight::NORMAL,
-                FontStyle::Normal,
-                colors,
-                weights,
-                styles,
-            );
-            continue;
-        }
-
-        index += ch_len;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{collections::HashMap, ops::Range, sync::Arc};
@@ -3007,9 +2483,8 @@ mod tests {
         apply_search_match_text_styles, build_display_text, build_generated_block_preview_svg,
         build_table_display_text, build_text_runs_for_display, compute_display_prefix_bytes,
         compute_image_preview_size, compute_table_layout, display_width,
-        fit_generated_preview_size, load_generated_preview_image_from_svg,
-        load_generated_preview_image_from_svg_for_editor, prefix_is_folded,
-        table_cell_content_offset, table_cell_decoration, task_prefix_is_folded,
+        fit_generated_preview_size, load_generated_preview_image_from_svg_for_editor,
+        prefix_is_folded, table_cell_content_offset, table_cell_decoration, task_prefix_is_folded,
         wrap_segment_byte_ranges,
     };
 
@@ -4302,23 +3777,6 @@ mod tests {
     }
 
     #[test]
-    fn editor_mermaid_raster_stays_within_texture_budget() {
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10000" height="2000" viewBox="0 0 10000 2000"><rect width="10000" height="2000" fill="black"/></svg>"#;
-        let image = load_generated_preview_image_from_svg_for_editor(
-            svg,
-            markdown::BlockPreviewKind::Mermaid,
-        )
-        .expect("large Mermaid SVG should rasterize");
-        let size = image.size(0);
-        let width = size.width.0 as u64;
-        let height = size.height.0 as u64;
-
-        assert!(width <= 2048);
-        assert!(height <= 2048);
-        assert!(width * height <= 2_097_152);
-    }
-
-    #[test]
     fn folded_table_mapping_keeps_cell_ends_before_synthetic_padding() {
         let source = "| Header 1 | Header 2 |";
         let decoration =
@@ -5149,28 +4607,6 @@ mod tests {
     }
 
     #[test]
-    fn fullscreen_mermaid_raster_stays_within_texture_budget() {
-        for width in [10_000, 100_000] {
-            let svg = format!(
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"2000\" viewBox=\"0 0 {width} 2000\"><rect width=\"{width}\" height=\"2000\" fill=\"black\"/></svg>"
-            );
-            let image = super::load_generated_preview_overlay_image_from_svg(
-                &svg,
-                markdown::BlockPreviewKind::Mermaid,
-                2.0,
-            )
-            .unwrap();
-            let size = image.size(0);
-            assert!(size.width.0 <= 4096);
-            assert!(size.width.0 as u64 * size.height.0 as u64 <= 8_388_608);
-            assert!(
-                size.width.0 > 2048,
-                "fullscreen should be sharper than inline"
-            );
-        }
-    }
-
-    #[test]
     fn generated_math_block_preview_is_one_and_a_half_times_the_previous_size() {
         let svg = super::render_math_block_preview_svg("E=mc^2", &Theme::one_dark()).unwrap();
         let old_svg = super::render_mathjax_preview_svg(
@@ -5261,379 +4697,6 @@ mod tests {
     }
 
     #[test]
-    fn generated_mermaid_uses_ondine_with_active_theme_colors() {
-        let source = "flowchart LR\nA[Start] --> B[Finish]";
-        let mut outputs = Vec::new();
-
-        for theme in [Theme::one_light(), Theme::one_dark()] {
-            let svg =
-                super::render_mermaid_block_preview_svg(source, &theme, generated_preview_fonts())
-                    .unwrap();
-            assert!(svg.contains("class=\"ondine ondine-flowchart\""));
-            assert!(!svg.contains("var("));
-            assert!(svg.contains(&format!(
-                "--ondine-bg:{};",
-                super::svg_color(theme.bg_primary)
-            )));
-            assert!(svg.contains(&format!(
-                "fill=\"{}\"",
-                super::mermaid_fill_palette(&theme)[0]
-            )));
-            assert!(svg.contains(&format!(
-                "--ondine-fg:{};",
-                super::svg_color(super::generated_preview_foreground_color(&theme))
-            )));
-            assert!(svg.contains("background-color:transparent"));
-            let image =
-                load_generated_preview_image_from_svg(&svg, markdown::BlockPreviewKind::Mermaid)
-                    .expect("Ondine SVG should rasterize");
-            assert!(image.size(0).width.0 > 0);
-            outputs.push(svg);
-        }
-
-        assert_ne!(outputs[0], outputs[1]);
-
-        for source in [
-            "pie showData\ntitle 文稿内容构成\n\"正文 / Writing\" : 42\n\"研究 / Research\" : 24\n\"图表 / Diagrams\" : 18\n\"代码 / Code\" : 10\n\"附注 / Notes\" : 6",
-            "timeline\ntitle 文稿生命周期\nsection 构思\n灵感 : 收集资料 : 记录问题\n提纲 : 整理章节\nsection 写作\n初稿 : 编写正文 : 插入图表\n定稿 : 审阅 : 发布",
-            "sequenceDiagram\nparticipant Writer as 作者\nparticipant Editor as 编辑器\nWriter->>Editor: 中文、English 与 emoji ✅",
-        ] {
-            let svg = super::render_mermaid_block_preview_svg(
-                source,
-                &Theme::one_dark(),
-                generated_preview_fonts(),
-            )
-            .unwrap();
-            assert!(!svg.contains("var("));
-            assert!(!svg.contains("color-mix("));
-            assert!(svg.contains("font-family:Menlo, 'PingFang SC'"));
-            assert!(svg.contains("text,tspan{font-family:Menlo, 'PingFang SC'"));
-            assert!(svg.contains("!important;}</style>"));
-            assert!(svg.contains("Apple Color Emoji"));
-            if source.starts_with("pie ") {
-                assert!(
-                    super::mermaid_fill_palette(&Theme::one_dark())
-                        .iter()
-                        .any(|color| svg.contains(&format!("fill=\"{color}\"")))
-                );
-            }
-            if source.contains("✅") {
-                assert!(svg.contains("✅"));
-            }
-            load_generated_preview_image_from_svg(&svg, markdown::BlockPreviewKind::Mermaid)
-                .expect("themed Ondine SVG should rasterize");
-        }
-    }
-
-    #[test]
-    fn help_mindmap_has_colored_branches_in_every_theme() {
-        let help = include_str!("../../docs/help-zh-cn.md");
-        let source = help
-            .split_once("```mermaid\n")
-            .unwrap()
-            .1
-            .split_once("```")
-            .unwrap()
-            .0;
-        assert!(source.starts_with("mindmap\n"));
-        for kind in crate::theme::ThemeKind::light_themes()
-            .iter()
-            .chain(crate::theme::ThemeKind::dark_themes())
-        {
-            let theme = kind.build();
-            let svg = super::render_mermaid_block_preview_svg(
-                source,
-                &theme,
-                super::GeneratedPreviewFontFamilies {
-                    monospace: "",
-                    body_cjk: "",
-                },
-            )
-            .unwrap();
-            for color in [
-                super::mermaid_accent_color(&theme),
-                theme.status_success,
-                theme.text_warning,
-                theme.text_danger,
-            ] {
-                let color = super::svg_color(color);
-                assert!(
-                    svg.contains(&format!("stroke=\"{color}\"")),
-                    "{kind:?}: missing branch color {color}"
-                );
-                assert!(
-                    svg.contains(&format!("fill=\"{color}\"")),
-                    "{kind:?}: branch fill must match its stroke"
-                );
-            }
-            assert!(svg.contains("小语文稿"));
-            assert!(!svg.contains("var(--ondine-series-"));
-            load_generated_preview_image_from_svg(&svg, markdown::BlockPreviewKind::Mermaid)
-                .expect("colored help mindmap should rasterize");
-        }
-    }
-
-    #[test]
-    fn mermaid_colors_only_existing_fills_and_preserves_authored_styles() {
-        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect fill="var(--_s)"/><path fill="none" stroke="var(--ondine-series-1,#000)"/><path stroke="var(--_fg)"/><circle style="fill:var(--ondine-series-2,#000);stroke:var(--_fg)"/><rect fill="#e8ddf0" style="stroke:#826394"/><text fill="var(--_bg)">Label</text></svg>"##;
-        let colored = super::color_mermaid_existing_fills(svg).unwrap();
-        assert!(colored.contains(r#"fill="var(--moeka-fill-surface)""#));
-        assert!(colored.contains(r##"fill="none" stroke="var(--ondine-series-1,#000)""##));
-        assert!(colored.contains(r#"<path stroke="var(--_fg)"/>"#));
-        assert!(colored.contains("fill:var(--moeka-fill-series-2,#000);stroke:var(--_fg)"));
-        assert!(colored.contains(r##"fill="#e8ddf0" style="stroke:#826394""##));
-        assert!(colored.contains(r#"<text fill="var(--_fg)">Label</text>"#));
-        let groups = r#"<svg xmlns="http://www.w3.org/2000/svg"><g fill="var(--_bg)"><text>Percent</text></g><g fill="var(--_bg)"><rect width="10" height="10"/></g></svg>"#;
-        let groups = super::color_mermaid_existing_fills(groups).unwrap();
-        assert!(groups.contains(r#"<g fill="var(--_fg)"><text>Percent</text></g>"#));
-        assert!(groups.contains(r#"<g fill="var(--moeka-fill-surface)"><rect"#));
-        let before = usvg::roxmltree::Document::parse(svg).unwrap();
-        let after = usvg::roxmltree::Document::parse(&colored).unwrap();
-        assert_eq!(
-            before
-                .descendants()
-                .filter(|node| node.is_element())
-                .count(),
-            after.descendants().filter(|node| node.is_element()).count()
-        );
-    }
-
-    #[test]
-    fn mermaid_background_palette_has_readable_text_in_all_themes() {
-        let luminance = |color: &str| {
-            let rgba = super::parse_svg_hex_color(color).unwrap();
-            let channel = |byte: u8| {
-                let value = byte as f32 / 255.0;
-                if value <= 0.04045 {
-                    value / 12.92
-                } else {
-                    ((value + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * channel(rgba[0]) + 0.7152 * channel(rgba[1]) + 0.0722 * channel(rgba[2])
-        };
-        for kind in ThemeKind::light_themes()
-            .iter()
-            .chain(ThemeKind::dark_themes())
-        {
-            let theme = kind.build();
-            let foreground = super::svg_color(super::generated_preview_foreground_color(&theme));
-            let foreground = luminance(&foreground);
-            let line = luminance(&super::svg_color(super::mermaid_accent_color(&theme)));
-            let canvas = luminance(&super::svg_color(theme.bg_primary));
-            let line_contrast = (line.max(canvas) + 0.05) / (line.min(canvas) + 0.05);
-            assert!(
-                line_contrast >= 3.0,
-                "{kind:?}: line contrast={line_contrast}"
-            );
-            let primary =
-                super::parse_svg_hex_color(&super::mermaid_fill_palette(&theme)[0]).unwrap();
-            let primary_chroma =
-                primary[..3].iter().max().unwrap() - primary[..3].iter().min().unwrap();
-            assert!(
-                primary_chroma >= 8,
-                "{kind:?}: primary background must be colored"
-            );
-            for background in super::mermaid_fill_palette(&theme) {
-                let background_luminance = luminance(&background);
-                let contrast = (foreground.max(background_luminance) + 0.05)
-                    / (foreground.min(background_luminance) + 0.05);
-                assert!(
-                    contrast >= 4.5,
-                    "{kind:?}: {background}, contrast={contrast}"
-                );
-                assert_ne!(background, super::svg_color(theme.bg_primary));
-            }
-        }
-    }
-
-    #[test]
-    fn mermaid_gallery_diagrams_render_in_light_and_dark_themes() {
-        let mut diagrams = Vec::new();
-        let mut current_title = String::new();
-        let mut current_source: Option<String> = None;
-        for line in include_str!("../../tests/fixtures/mermaid-gallery.md").lines() {
-            if current_source.is_none() && line.starts_with("### ") {
-                current_title = line.trim_start_matches("### ").to_string();
-            } else if line.trim() == "```mermaid" {
-                current_source = Some(String::new());
-            } else if line.trim() == "```" {
-                if let Some(source) = current_source.take() {
-                    diagrams.push((current_title.clone(), source));
-                }
-            } else if let Some(source) = current_source.as_mut() {
-                source.push_str(line);
-                source.push('\n');
-            }
-        }
-
-        assert_eq!(diagrams.len(), 42, "gallery example count changed");
-        let mut failures = Vec::new();
-        for (diagram_index, (title, source)) in diagrams.into_iter().enumerate() {
-            let mut themed_svgs = Vec::new();
-            for kind in ThemeKind::light_themes()
-                .iter()
-                .chain(ThemeKind::dark_themes())
-            {
-                let theme = kind.build();
-                let svg = match super::render_mermaid_block_preview_svg(
-                    &source,
-                    &theme,
-                    generated_preview_fonts(),
-                ) {
-                    Ok(svg) => svg,
-                    Err(error) => {
-                        failures.push(format!("{title}: {error}"));
-                        continue;
-                    }
-                };
-                let document = usvg::roxmltree::Document::parse(&svg).unwrap();
-                let has_color = document
-                    .descendants()
-                    .filter(|node| {
-                        node.is_element()
-                            && !matches!(node.tag_name().name(), "svg" | "style" | "text" | "tspan")
-                    })
-                    .flat_map(|node| node.attributes())
-                    .filter(|attribute| matches!(attribute.name(), "stroke" | "fill"))
-                    .filter_map(|attribute| super::parse_svg_hex_color(attribute.value()))
-                    .any(|rgba| {
-                        rgba[..3].iter().max().unwrap() - rgba[..3].iter().min().unwrap() >= 8
-                    });
-                // `info` contains only renderer-version text, not diagram geometry.
-                if !has_color && !source.trim_start().starts_with("info") {
-                    failures.push(format!("{title} ({kind:?}): no colored diagram primitives"));
-                }
-                if !svg.contains("background-color:transparent")
-                    || svg.contains("var(")
-                    || svg.contains("color-mix(")
-                {
-                    failures.push(format!("{title}: unmaterialized or non-transparent SVG"));
-                }
-                if !svg.contains("font-family:Menlo, 'PingFang SC'")
-                    || !svg.contains(&format!(
-                        "--ondine-bg:{};",
-                        super::svg_color(theme.bg_primary)
-                    ))
-                    || !svg.contains(&format!(
-                        "--ondine-fg:{};",
-                        super::svg_color(super::generated_preview_foreground_color(&theme))
-                    ))
-                    || !svg.contains(&format!(
-                        "--ondine-line:{};--ondine-border:{};",
-                        super::svg_color(super::mermaid_accent_color(&theme)),
-                        super::svg_color(super::mermaid_accent_color(&theme))
-                    ))
-                    || !svg.contains(&format!(
-                        "--ondine-muted:{};",
-                        super::svg_color(theme.text_secondary)
-                    ))
-                {
-                    failures.push(format!(
-                        "{title}: editor font or theme colors were not applied"
-                    ));
-                }
-                if source.contains("classDef review") {
-                    let svg_lowercase = svg.to_ascii_lowercase();
-                    if !svg_lowercase.contains("#e8ddf0") || !svg_lowercase.contains("#826394") {
-                        failures.push(format!(
-                            "{title}: author-specified colors were not preserved"
-                        ));
-                    }
-                }
-                if source.contains("'background': '#D14070'") && svg.contains("#D14070") {
-                    failures.push(format!(
-                        "{title}: authored canvas background was not transparent"
-                    ));
-                }
-                match load_generated_preview_image_from_svg(
-                    &svg,
-                    markdown::BlockPreviewKind::Mermaid,
-                ) {
-                    Ok(image) => {
-                        let pixels = image.as_bytes(0).unwrap();
-                        if !pixels.chunks_exact(4).any(|pixel| pixel[3] > 0) {
-                            failures.push(format!("{title} ({kind:?}): blank raster"));
-                        }
-                        if let Ok(directory) = std::env::var("MOEKA_MERMAID_AUDIT_DIR")
-                            && matches!(kind, ThemeKind::PaperWhite | ThemeKind::OneDark)
-                        {
-                            let directory = std::path::Path::new(&directory);
-                            moeka_fs::local::native::create_dir_all(directory).unwrap();
-                            let background =
-                                super::parse_svg_hex_color(&super::svg_color(theme.bg_primary))
-                                    .unwrap();
-                            let mut rgba = pixels.to_vec();
-                            for pixel in rgba.chunks_exact_mut(4) {
-                                pixel.swap(0, 2);
-                                let alpha = pixel[3] as f32 / 255.0;
-                                for channel in 0..3 {
-                                    pixel[channel] = (pixel[channel] as f32
-                                        + background[channel] as f32 * (1.0 - alpha))
-                                        .round()
-                                        .clamp(0.0, 255.0)
-                                        as u8;
-                                }
-                                pixel[3] = 255;
-                            }
-                            let size = image.size(0);
-                            image::save_buffer(
-                                directory.join(format!("{kind:?}-{diagram_index:02}.png")),
-                                &rgba,
-                                size.width.0 as u32,
-                                size.height.0 as u32,
-                                image::ColorType::Rgba8,
-                            )
-                            .unwrap();
-                        }
-                    }
-                    Err(error) => {
-                        failures.push(format!("{title}: SVG rasterization failed: {error}"))
-                    }
-                }
-                themed_svgs.push(svg);
-            }
-            if themed_svgs.len() > 1 && themed_svgs.windows(2).any(|pair| pair[0] == pair[1]) {
-                failures.push(format!("{title}: light and dark SVGs are identical"));
-            }
-        }
-        assert!(
-            failures.is_empty(),
-            "gallery failures:\n{}",
-            failures.join("\n")
-        );
-    }
-
-    #[test]
-    fn mermaid_preview_height_follows_intrinsic_aspect_ratio() {
-        let (wide_w, wide_h, _, wide_background_h) = fit_generated_preview_size(
-            1200.0,
-            300.0,
-            markdown::BlockPreviewKind::Mermaid,
-            600.0,
-            50.0,
-            300.0,
-            0.0,
-            0.0,
-        );
-        let (tall_w, tall_h, _, tall_background_h) = fit_generated_preview_size(
-            300.0,
-            1200.0,
-            markdown::BlockPreviewKind::Mermaid,
-            600.0,
-            50.0,
-            300.0,
-            0.0,
-            0.0,
-        );
-        assert_eq!(wide_w / wide_h, 4.0);
-        assert_eq!(tall_h / tall_w, 4.0);
-        assert_eq!(wide_background_h, wide_h);
-        assert_eq!(tall_background_h, tall_h);
-        assert!(tall_background_h > 300.0);
-    }
-
-    #[test]
     fn math_preview_height_follows_intrinsic_aspect_ratio() {
         let (width, height, _, background_height) = fit_generated_preview_size(
             300.0,
@@ -5653,10 +4716,7 @@ mod tests {
     #[test]
     fn generated_previews_use_rendered_size_without_upscaling() {
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40"><rect width="120" height="40" fill="black"/></svg>"#;
-        for kind in [
-            markdown::BlockPreviewKind::Mermaid,
-            markdown::BlockPreviewKind::Math,
-        ] {
+        for kind in [markdown::BlockPreviewKind::Math] {
             let image = load_generated_preview_image_from_svg_for_editor(svg, kind).unwrap();
             let raster = image.size(0);
             let (width, height, background_width, background_height) = fit_generated_preview_size(
@@ -5889,333 +4949,14 @@ mod tests {
     }
 
     #[test]
-    fn source_mermaid_flowchart_and_sequence_tokens_reach_text_runs() {
-        for theme in [Theme::one_dark(), Theme::one_light()] {
-            let p = theme.code_palette;
-            let cases = [
-                (
-                    "flowchart LR",
-                    vec![("flowchart", p.keyword), ("LR", p.number)],
-                ),
-                (
-                    "my-node.v2[中🙂 end 42] -->|yes end| other-node{Done?}",
-                    vec![
-                        ("my-node.v2", p.variable),
-                        ("中🙂 end 42", p.string),
-                        ("-->", p.operator),
-                        ("yes end", p.string),
-                        ("other-node", p.variable),
-                        ("Done?", p.string),
-                    ],
-                ),
-                (
-                    "A-.->B==>C<-->D~~~E",
-                    vec![
-                        ("A", p.variable),
-                        ("-.->", p.operator),
-                        ("B", p.variable),
-                        ("==>", p.operator),
-                        ("C", p.variable),
-                        ("<-->", p.operator),
-                        ("D", p.variable),
-                        ("~~~", p.operator),
-                        ("E", p.variable),
-                    ],
-                ),
-                (
-                    "A -- end label --> B",
-                    vec![
-                        ("--", p.operator),
-                        ("end label", p.string),
-                        ("B", p.variable),
-                    ],
-                ),
-                (
-                    "A -. dotted text .-> B",
-                    vec![
-                        ("dotted text", p.string),
-                        (".->", p.operator),
-                        ("B", p.variable),
-                    ],
-                ),
-                (
-                    "A == thick text ==> B",
-                    vec![
-                        ("thick text", p.string),
-                        ("==>", p.operator),
-                        ("B", p.variable),
-                    ],
-                ),
-                (
-                    "A o--o B & C x--x D",
-                    vec![
-                        ("o--o", p.operator),
-                        ("B", p.variable),
-                        ("x--x", p.operator),
-                        ("D", p.variable),
-                    ],
-                ),
-                (
-                    "x-->y",
-                    vec![("x", p.variable), ("-->", p.operator), ("y", p.variable)],
-                ),
-                (
-                    "开始[Don't stop]-->结束((完成🙂))",
-                    vec![
-                        ("开始", p.variable),
-                        ("Don't stop", p.string),
-                        ("-->", p.operator),
-                        ("结束", p.variable),
-                        ("完成🙂", p.string),
-                    ],
-                ),
-                (
-                    r#"A["say \"end\" %% --> 中"] --> B"#,
-                    vec![(r#"say \"end\" %% --> 中"#, p.string), ("B", p.variable)],
-                ),
-                (
-                    "A[unfinished 中🙂",
-                    vec![("A", p.variable), ("unfinished 中🙂", p.string)],
-                ),
-                (
-                    "A-->B %% comment 中🙂",
-                    vec![
-                        ("A", p.variable),
-                        ("-->", p.operator),
-                        ("B", p.variable),
-                        ("%% comment 中🙂", p.comment),
-                    ],
-                ),
-                ("sequenceDiagram", vec![("sequenceDiagram", p.keyword)]),
-                (
-                    "participant Alice as Client 中🙂",
-                    vec![
-                        ("participant", p.keyword),
-                        ("Alice", p.variable),
-                        ("as", p.keyword),
-                        ("Client 中🙂", p.string),
-                    ],
-                ),
-                ("actor Bob", vec![("actor", p.keyword), ("Bob", p.variable)]),
-                (
-                    "Alice->>+Bob: Hello end 42 **中🙂**",
-                    vec![
-                        ("Alice", p.variable),
-                        ("->>+", p.operator),
-                        ("Bob", p.variable),
-                        ("Hello end 42 **中🙂**", p.string),
-                    ],
-                ),
-                (
-                    "Bob-->>-Alice: Done!",
-                    vec![
-                        ("Bob", p.variable),
-                        ("-->>-", p.operator),
-                        ("Alice", p.variable),
-                        ("Done!", p.string),
-                    ],
-                ),
-                (
-                    "Alice--xBob: failure",
-                    vec![
-                        ("--x", p.operator),
-                        ("Bob", p.variable),
-                        ("failure", p.string),
-                    ],
-                ),
-                (
-                    "Alice-)Bob: async",
-                    vec![("-)", p.operator), ("Bob", p.variable), ("async", p.string)],
-                ),
-                (
-                    "Note right of Alice,Bob: end --> 中🙂",
-                    vec![
-                        ("Note", p.keyword),
-                        ("right", p.keyword),
-                        ("Alice", p.variable),
-                        ("Bob", p.variable),
-                        ("end --> 中🙂", p.string),
-                    ],
-                ),
-                (
-                    "loop Every minute",
-                    vec![("loop", p.keyword), ("Every minute", p.string)],
-                ),
-                (
-                    "alt success",
-                    vec![("alt", p.keyword), ("success", p.string)],
-                ),
-                (
-                    "else failure",
-                    vec![("else", p.keyword), ("failure", p.string)],
-                ),
-                ("end", vec![("end", p.keyword)]),
-            ];
-            for fence in ["```mermaid", "~~~mmd", "```Mermaid"] {
-                let marker = &fence[..3];
-                let source = format!(
-                    "{fence}\n{}\n{marker}",
-                    cases
-                        .iter()
-                        .map(|(line, _)| *line)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                );
-                let canonical = markdown::parse_decorations(&source);
-                for (index, line) in source.lines().enumerate() {
-                    let (_, runs) = source_syntax_runs(line, &canonical[index], &theme);
-                    if index == 0 || index == cases.len() + 1 {
-                        for offset in 0..3 {
-                            assert_eq!(run_at_byte(&runs, offset).color, theme.syntax_marker);
-                        }
-                    } else {
-                        for (token, color) in &cases[index - 1].1 {
-                            let offset = line.rfind(token).unwrap();
-                            for byte in offset..offset + token.len() {
-                                assert_eq!(
-                                    run_at_byte(&runs, byte).color,
-                                    super::code_palette_hsla(*color),
-                                    "{line:?}: {token}"
-                                );
-                            }
-                        }
-                    }
-                    let mut offset = 0;
-                    for run in &runs {
-                        assert!(line.is_char_boundary(offset));
-                        offset += run.len;
-                        assert!(line.is_char_boundary(offset));
-                        assert!(run.color.a > 0.0);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn source_highlighting_mermaid_slanted_shapes_keep_delimiters_and_following_syntax() {
-        for theme in [Theme::one_dark(), Theme::one_light()] {
-            for (open, close) in [("[/", "/]"), ("[\\", "\\]"), ("[/", "\\]"), ("[\\", "/]")] {
-                for label in ["Input", "Input 中🙂", r#""say \"end\" \] 中🙂""#] {
-                    let line = format!("A{open}{label}{close} --> B[Done]");
-                    let source = format!("```mermaid\nflowchart TD\n{line}\n```");
-                    let canonical = markdown::parse_decorations(&source);
-                    let saved = canonical.clone();
-                    let (_, runs) = source_syntax_runs(&line, &canonical[2], &theme);
-                    for (offset, len, color) in [
-                        (0, 1, theme.code_palette.variable),
-                        (1, open.len(), theme.code_palette.operator),
-                        (1 + open.len(), label.len(), theme.code_palette.string),
-                        (
-                            1 + open.len() + label.len(),
-                            close.len(),
-                            theme.code_palette.operator,
-                        ),
-                        (line.find("-->").unwrap(), 3, theme.code_palette.operator),
-                        (line.rfind("B[").unwrap(), 1, theme.code_palette.variable),
-                        (line.find("Done").unwrap(), 4, theme.code_palette.string),
-                    ] {
-                        for byte in offset..offset + len {
-                            assert_eq!(
-                                run_at_byte(&runs, byte).color,
-                                super::code_palette_hsla(color),
-                                "{line:?}: byte {byte}"
-                            );
-                        }
-                    }
-                    assert_eq!(run_at_byte(&runs, 0).font.family.as_ref(), "Test Body");
-                    assert_eq!(canonical, saved);
-                }
-            }
-            // An ordinary label's escaped bracket must not become a shape closer.
-            let line = r#"A[escaped \] and \"quotes\" 中🙂] --> B[Done]"#;
-            let source = format!("```mermaid\nflowchart TD\n{line}\n```");
-            let canonical = markdown::parse_decorations(&source);
-            let (_, runs) = source_syntax_runs(line, &canonical[2], &theme);
-            for (token, color) in [
-                (r#"\] and \"quotes\" 中🙂"#, theme.code_palette.string),
-                ("-->", theme.code_palette.operator),
-                ("B", theme.code_palette.variable),
-            ] {
-                let offset = line.find(token).unwrap();
-                for byte in offset..offset + token.len() {
-                    assert_eq!(
-                        run_at_byte(&runs, byte).color,
-                        super::code_palette_hsla(color),
-                        "{line:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn source_mermaid_complete_common_diagrams_keep_canonical_languages_and_colors() {
-        let theme = Theme::one_dark();
-        let p = theme.code_palette;
-        for (source, tokens) in [
-            (
-                "```mermaid\nflowchart TD\n    Start([开始🙂]) --> Gate{Ready?}\n    Gate -->|Yes| Finish[Done]\n    Gate -.->|No| Start\n```",
-                vec![
-                    ("flowchart", p.keyword),
-                    ("Start", p.variable),
-                    ("Gate", p.variable),
-                    ("开始🙂", p.string),
-                    ("Ready?", p.string),
-                    ("Yes", p.string),
-                    ("Done", p.string),
-                    ("No", p.string),
-                    ("-->", p.operator),
-                    ("-.->", p.operator),
-                ],
-            ),
-            (
-                "~~~mermaid\nsequenceDiagram\n    participant Alice as Client\n    participant Bob\n    Alice->>+Bob: Hello 中🙂\n    Note over Alice,Bob: A friendly note\n    alt success\n        Bob-->>-Alice: OK\n    else retry\n        Alice-)Bob: Try again\n    end\n~~~",
-                vec![
-                    ("sequenceDiagram", p.keyword),
-                    ("participant", p.keyword),
-                    ("Alice", p.variable),
-                    ("Bob", p.variable),
-                    ("Client", p.string),
-                    ("Hello 中🙂", p.string),
-                    ("A friendly note", p.string),
-                    ("Try again", p.string),
-                    ("->>+", p.operator),
-                    ("-->>-", p.operator),
-                    ("-)", p.operator),
-                ],
-            ),
-        ] {
-            let canonical = markdown::parse_decorations(source);
-            for (row, line) in source.lines().enumerate() {
-                assert!(canonical[row].block_preview.is_some());
-                let (projected, runs) = source_syntax_runs(line, &canonical[row], &theme);
-                assert_eq!(projected.code_language.as_deref(), Some("mermaid"));
-                for (token, color) in &tokens {
-                    for (offset, _) in line.match_indices(token) {
-                        assert_eq!(
-                            run_at_byte(&runs, offset).color,
-                            super::code_palette_hsla(*color),
-                            "{line:?}: {token}"
-                        );
-                    }
-                }
-                if line.starts_with("```") || line.starts_with("~~~") {
-                    assert_eq!(run_at_byte(&runs, 0).color, theme.syntax_marker);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn source_table_and_mermaid_lazy_projection_matches_eager_text_runs() {
+    fn source_table_and_code_block_lazy_projection_matches_eager_text_runs() {
         use crate::buffer::Buffer;
         use crate::editor::{
             new_lazy_markdown_decorations, parse_lazy_markdown_range, source_markdown_presentation,
         };
 
         let source = format!(
-            "# Lead **heading**\n\n{}| **bold** | `code` |\n| :--- | ---: |\n| 中🙂 | value |\n\n{}\n```mermaid\nsequenceDiagram\n{}\n```\n",
+            "# Lead **heading**\n\n{}| **bold** | `code` |\n| :--- | ---: |\n| 中🙂 | value |\n\n{}\n```text\nsequenceDiagram\n{}\n```\n",
             "plain\n\n".repeat(500),
             "more\n\n".repeat(500),
             "Alice->>Bob: Hello 中🙂\n\n".repeat(300),
@@ -6227,6 +4968,7 @@ mod tests {
         let heading_spans = presentation[0].inline_spans.as_ptr();
         let eager = markdown::parse_decorations(&source);
         let theme = Theme::one_dark();
+        let mut saw_syntax_colour = false;
         for needle in ["| **bold**", "| :---", "Alice->>Bob"] {
             let row = (0..buffer.line_count())
                 .rfind(|&row| buffer.line_content(row).starts_with(needle))
@@ -6242,7 +4984,7 @@ mod tests {
             let (_, eager_runs) = source_syntax_runs(buffer.line_content(row), &eager[row], &theme);
             assert_eq!(presentation[row], projected);
             assert_eq!(presentation[0].inline_spans.as_ptr(), heading_spans);
-            assert!(runs.iter().any(|run| run.color != theme.text_primary));
+            saw_syntax_colour |= runs.iter().any(|run| run.color != theme.text_primary);
             for (lazy, eager) in runs.iter().zip(&eager_runs) {
                 assert_eq!(lazy.len, eager.len);
                 assert_eq!(lazy.color, eager.color);
@@ -6254,17 +4996,18 @@ mod tests {
                     .is_none()
             );
         }
+        assert!(saw_syntax_colour);
     }
 
     #[test]
-    fn source_table_and_mermaid_incremental_projection_matches_eager_text_runs() {
+    fn source_table_and_code_block_incremental_projection_matches_eager_text_runs() {
         use crate::buffer::Buffer;
         use crate::editor::{
             PendingLineDisplayTransfer, compute_incremental_markdown_decorations,
             line_display_transfer_line_bounds, source_markdown_presentation,
         };
 
-        let before = "# Lead **heading**\n\n| A | B |\n| :--- | ---: |\n| **old** | `code` |\n\n```mermaid\nflowchart TD\nA[old]-->B\n```\n\nTail\n";
+        let before = "# Lead **heading**\n\n| A | B |\n| :--- | ---: |\n| **old** | `code` |\n\n```text\nflowchart TD\nA[old]-->B\n```\n\nTail\n";
         for (old, inserted) in [
             ("**old**", "**new 中🙂**"),
             (
@@ -6335,7 +5078,6 @@ mod tests {
                 let (projected, runs) =
                     source_syntax_runs(buffer.line_content(row), &canonical[row], &theme);
                 assert_eq!(presentation[row], projected);
-                assert!(runs.iter().any(|run| run.color != theme.text_primary));
                 let (_, eager_runs) =
                     source_syntax_runs(buffer.line_content(row), &eager[row], &theme);
                 assert_eq!(runs.len(), eager_runs.len());
@@ -6352,7 +5094,7 @@ mod tests {
     fn source_projection_normalizes_table_syntax_languages() {
         for source in [
             "```rust\nlet x = 1;\n```",
-            "```mermaid\nflowchart TD\nA --> B\n```",
+            "```text\nflowchart TD\nA --> B\n```",
             "$$\n\\alpha\n$$",
         ] {
             for mut row in markdown::parse_decorations(source) {
@@ -6363,10 +5105,7 @@ mod tests {
                 assert_eq!(row, projected);
             }
         }
-        for (source, language) in [
-            ("```mermaid\nflowchart TD\nA --> B\n```", "mermaid"),
-            ("$$\n\\alpha\n$$", super::SOURCE_MATH_HIGHLIGHT_LANGUAGE),
-        ] {
+        for (source, language) in [("$$\n\\alpha\n$$", super::SOURCE_MATH_HIGHLIGHT_LANGUAGE)] {
             for mut row in markdown::parse_decorations(source) {
                 row.code_language = None;
                 super::source_markdown_decoration(&mut row);
@@ -8318,10 +7057,9 @@ pub(crate) fn apply_code_block_highlighting(
     language: &str,
     theme: &Theme,
     colors: &mut [Hsla],
-    weights: &mut [FontWeight],
-    styles: &mut [FontStyle],
+    _weights: &mut [FontWeight],
+    _styles: &mut [FontStyle],
 ) {
-    apply_language_highlighting(line_content, language, theme, colors, weights, styles);
     if matches!(
         language.trim().to_ascii_lowercase().as_str(),
         "markdown" | "md"
@@ -8382,23 +7120,6 @@ fn markdown_table_highlighting_preserves_escaped_and_code_pipes() {
     assert_eq!(colors[0], pipe_color);
     assert_eq!(colors[content.len() - 1], pipe_color);
     assert_eq!(colors.len(), content.len());
-}
-
-fn apply_language_highlighting(
-    line_content: &str,
-    language: &str,
-    theme: &Theme,
-    colors: &mut [Hsla],
-    weights: &mut [FontWeight],
-    styles: &mut [FontStyle],
-) {
-    if line_content.is_empty() {
-        return;
-    }
-
-    if is_mermaid_language(language) {
-        apply_mermaid_block_highlighting(line_content, theme, colors, weights, styles);
-    }
 }
 
 /// Image source for an asset shipped with the app.
@@ -8572,28 +7293,11 @@ pub(crate) fn decode_image_rgba(
     Ok(crate::platform::image_decode::decode(bytes, extension)?.to_rgba8())
 }
 
-#[cfg(test)]
-pub(crate) fn load_generated_preview_image_from_svg(
-    svg: &str,
-    kind: BlockPreviewKind,
-) -> anyhow::Result<RenderImage> {
-    load_render_image_from_svg_with_scale(svg, generated_preview_raster_scale(kind))
-}
-
 pub(crate) fn load_generated_preview_image_from_svg_for_editor(
     svg: &str,
     kind: BlockPreviewKind,
 ) -> anyhow::Result<RenderImage> {
-    let raster_scale = generated_preview_raster_scale(kind);
-    if kind == BlockPreviewKind::Math {
-        return load_render_image_from_svg_with_scale(svg, raster_scale);
-    }
-    load_render_image_from_svg_with_limits(
-        svg,
-        raster_scale,
-        Some(GENERATED_PREVIEW_EDITOR_MAX_RASTER_EDGE),
-        Some(GENERATED_PREVIEW_EDITOR_MAX_RASTER_PIXELS),
-    )
+    load_render_image_from_svg_with_scale(svg, generated_preview_raster_scale(kind))
 }
 
 pub(crate) fn load_render_image_from_svg_with_scale(
@@ -8605,19 +7309,10 @@ pub(crate) fn load_render_image_from_svg_with_scale(
 
 pub(crate) fn load_generated_preview_overlay_image_from_svg(
     svg: &str,
-    kind: BlockPreviewKind,
+    _kind: BlockPreviewKind,
     raster_scale: f32,
 ) -> anyhow::Result<RenderImage> {
-    if kind == BlockPreviewKind::Mermaid {
-        load_render_image_from_svg_with_limits(
-            svg,
-            raster_scale,
-            Some(GENERATED_PREVIEW_OVERLAY_MAX_RASTER_EDGE),
-            Some(GENERATED_PREVIEW_OVERLAY_MAX_RASTER_PIXELS),
-        )
-    } else {
-        load_render_image_from_svg_with_scale(svg, raster_scale)
-    }
+    load_render_image_from_svg_with_scale(svg, raster_scale)
 }
 
 fn load_render_image_from_svg_with_limits(
@@ -8951,9 +7646,6 @@ pub(crate) fn build_generated_block_preview_svg(
     let normalized = source_text.trim();
     let rendered = match kind {
         BlockPreviewKind::Math => render_math_block_preview_svg(normalized, theme),
-        BlockPreviewKind::Mermaid => {
-            render_mermaid_block_preview_svg(normalized, theme, font_families)
-        }
     };
 
     match rendered {
@@ -9085,190 +7777,12 @@ fn render_mathjax_preview_svg(
     }
 }
 
-pub(super) fn mermaid_accent_color(theme: &Theme) -> Hsla {
-    [
-        theme.text_accent,
-        theme.link,
-        theme.status_success,
-        theme.text_warning,
-    ]
-    .into_iter()
-    .find(|color| {
-        let rgb = parse_svg_hex_color(&svg_color(*color)).expect("theme colors are valid");
-        rgb[..3].iter().max().unwrap() - rgb[..3].iter().min().unwrap() >= 40
-    })
-    .unwrap_or(theme.status_success)
-}
-
-fn mermaid_fill_palette(theme: &Theme) -> [String; 8] {
-    let primary = mermaid_accent_color(theme);
-    let accents = [
-        primary,
-        theme.status_success,
-        theme.text_warning,
-        theme.text_danger,
-    ];
-    let background = svg_color(theme.bg_primary);
-    std::array::from_fn(|index| {
-        let weight = if index < 4 { 20 } else { 30 };
-        parse_srgb_color_mix(&format!(
-            "in srgb,{} {weight}%,{background}",
-            svg_color(accents[index % accents.len()]),
-        ))
-        .expect("theme colors are valid sRGB hex colors")
-    })
-}
-
-fn color_mermaid_existing_fills(svg: &str) -> anyhow::Result<String> {
-    let document = usvg::roxmltree::Document::parse(svg)?;
-    let mindmap = document
-        .root_element()
-        .attribute("class")
-        .is_some_and(|classes| {
-            classes
-                .split_whitespace()
-                .any(|class| class == "ondine-mindmap")
-        });
-    let mut edits = Vec::new();
-    for node in document.descendants().filter(|node| node.is_element()) {
-        let text = matches!(node.tag_name().name(), "text" | "tspan")
-            || (node.tag_name().name() == "g"
-                && node.descendants().any(|child| child.has_tag_name("text"))
-                && node
-                    .descendants()
-                    .filter(|child| child.is_element())
-                    .all(|child| {
-                        matches!(
-                            child.tag_name().name(),
-                            "g" | "text" | "tspan" | "title" | "desc"
-                        )
-                    }));
-        for attribute in node.attributes() {
-            if !matches!(attribute.name(), "fill" | "style") {
-                continue;
-            }
-            let range = attribute.range_value();
-            let original = &svg[range.clone()];
-            let recolor = |fill: &str| {
-                if text {
-                    fill.replace("var(--_bg)", "var(--_fg)")
-                } else {
-                    let fill = fill
-                        .replace("var(--_s)", "var(--moeka-fill-surface)")
-                        .replace("var(--_a)", "var(--moeka-fill-surface-alt)")
-                        .replace("var(--_bg)", "var(--moeka-fill-surface)")
-                        .replace("var(--_c)", "var(--moeka-fill-surface)")
-                        .replace("var(--ondine-critical", "var(--moeka-fill-critical");
-                    if mindmap {
-                        // Mindmap shapes already tint their series color with fill-opacity.
-                        fill
-                    } else {
-                        fill.replace("var(--ondine-series-", "var(--moeka-fill-series-")
-                    }
-                }
-            };
-            let replacement = if attribute.name() == "fill" {
-                recolor(original)
-            } else {
-                original
-                    .split(';')
-                    .map(|declaration| {
-                        if let Some((property, value)) = declaration.split_once(':')
-                            && property.trim() == "fill"
-                        {
-                            format!("{property}:{}", recolor(value))
-                        } else {
-                            declaration.to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(";")
-            };
-            if replacement != original {
-                edits.push((range, replacement));
-            }
-        }
-    }
-    edits.sort_unstable_by_key(|(range, _)| std::cmp::Reverse(range.start));
-    let mut colored = svg.to_string();
-    for (range, replacement) in edits {
-        colored.replace_range(range, &replacement);
-    }
-    Ok(colored)
-}
-
-fn render_mermaid_block_preview_svg(
-    source_text: &str,
-    theme: &Theme,
-    font_families: GeneratedPreviewFontFamilies<'_>,
-) -> anyhow::Result<String> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0);
-    let svg = ondine::render(source_text, "", now)
-        .map_err(|error| anyhow::anyhow!("Ondine: {error:?}"))?
-        .svg;
-    let svg = color_mermaid_existing_fills(&svg)?;
-    let palette = mermaid_fill_palette(theme);
-    let mut fill_variables = format!(
-        "--moeka-fill-surface:{};--moeka-fill-surface-alt:{};--moeka-fill-critical:{};",
-        palette[0],
-        palette[1],
-        parse_srgb_color_mix(&format!(
-            "in srgb,{} 25%,{}",
-            svg_color(theme.text_danger),
-            svg_color(theme.bg_primary)
-        ))
-        .expect("theme colors are valid"),
-    );
-    for (index, color) in palette.iter().enumerate() {
-        fill_variables.push_str(&format!("--moeka-fill-series-{}:{color};", index + 1));
-    }
-    let series = [
-        mermaid_accent_color(theme),
-        theme.status_success,
-        theme.text_warning,
-        theme.text_danger,
-        mermaid_accent_color(theme),
-        theme.status_success,
-        theme.text_warning,
-        theme.text_danger,
-    ];
-    for (index, color) in series.iter().enumerate() {
-        fill_variables.push_str(&format!(
-            "--ondine-series-{}:{};",
-            index + 1,
-            svg_color(*color)
-        ));
-    }
-    let background = svg_color(theme.bg_primary);
-    let foreground = svg_color(generated_preview_foreground_color(theme));
-    let line_color = svg_color(mermaid_accent_color(theme));
-    let secondary = svg_color(theme.text_secondary);
-    let surface_alt = svg_color(theme.bg_secondary);
-    let accent = svg_color(theme.text_accent);
-    let critical = svg_color(theme.text_danger);
-    let font_family = build_generated_preview_font_family(font_families);
-    let themed_svg = append_svg_root_style(
-        &svg,
-        &format!(
-            "--ondine-bg:{background};--ondine-fg:{foreground};--ondine-line:{line_color};--ondine-border:{line_color};--ondine-muted:{secondary};--ondine-surface:{background};--ondine-surface-alt:{surface_alt};--ondine-accent:{accent};--ondine-critical:{critical};--ondine-font:{font_family};{fill_variables}font-family:{font_family};background-color:transparent;text-rendering:geometricPrecision;shape-rendering:geometricPrecision;"
-        ),
-    );
-    let themed_svg = append_svg_style_element(
-        &themed_svg,
-        &format!("text,tspan{{font-family:{font_family}!important;}}"),
-    );
-    let themed_svg = resolve_svg_css_variables(&themed_svg);
-    Ok(materialize_svg_color_mixes(&themed_svg))
-}
-
 #[cfg(test)]
 #[test]
 fn generated_preview_errors_follow_the_interface_locale_and_escape_external_text() {
     use crate::i18n::{UiLanguage, runtime};
     runtime::set_language(UiLanguage::ChineseSimplified);
-    for kind in [BlockPreviewKind::Math, BlockPreviewKind::Mermaid] {
+    for kind in [BlockPreviewKind::Math] {
         let svg = build_generated_block_preview_error_svg(
             kind,
             "parser: <unsafe>&raw",
@@ -9296,7 +7810,6 @@ fn build_generated_block_preview_error_svg(
         PreviewFailed,
         match kind {
             BlockPreviewKind::Math => "LaTeX",
-            BlockPreviewKind::Mermaid => "Mermaid",
         }
     )
     .to_string();
@@ -9452,241 +7965,6 @@ fn append_svg_root_style(svg: &str, style_fragment: &str) -> String {
     merged.push_str(&format!(" style=\"{style_fragment}\""));
     merged.push_str(&svg[tag_end..]);
     merged
-}
-
-fn append_svg_style_element(svg: &str, style: &str) -> String {
-    let Some(svg_start) = svg.find("<svg") else {
-        return svg.to_string();
-    };
-    let Some(tag_end) = svg[svg_start..]
-        .find('>')
-        .map(|offset| svg_start + offset + 1)
-    else {
-        return svg.to_string();
-    };
-
-    format!(
-        "{}<style>{style}</style>{}",
-        &svg[..tag_end],
-        &svg[tag_end..]
-    )
-}
-
-fn resolve_svg_css_variables(svg: &str) -> String {
-    let mut variables = HashMap::new();
-    let Some(svg_start) = svg.find("<svg") else {
-        return svg.to_string();
-    };
-    let Some(tag_end) = svg[svg_start..].find('>').map(|end| svg_start + end) else {
-        return svg.to_string();
-    };
-    let root = &svg[svg_start..tag_end];
-    let Some(style_start) = root.find("style=\"").map(|start| start + 7) else {
-        return svg.to_string();
-    };
-    let Some(style_end) = root[style_start..].find('"').map(|end| style_start + end) else {
-        return svg.to_string();
-    };
-
-    for declaration in root[style_start..style_end].split(';') {
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let name = name.trim();
-        if name.starts_with("--") {
-            variables.insert(name.to_string(), value.trim().to_string());
-        }
-    }
-
-    resolve_css_variables(svg, &variables, 0)
-}
-
-fn resolve_css_variables(
-    source: &str,
-    variables: &HashMap<String, String>,
-    depth: usize,
-) -> String {
-    if depth >= 32 {
-        return source.to_string();
-    }
-
-    let mut resolved = String::with_capacity(source.len());
-    let mut cursor = 0;
-    while let Some(start_rel) = source[cursor..].find("var(") {
-        let start = cursor + start_rel;
-        let body_start = start + 4;
-        let Some(end) = css_function_end(source, body_start) else {
-            resolved.push_str(&source[cursor..]);
-            return resolved;
-        };
-
-        resolved.push_str(&source[cursor..start]);
-        let (name, fallback) = split_css_function_arguments(&source[body_start..end]);
-        let replacement = variables.get(name.trim()).map(String::as_str).or(fallback);
-        if let Some(replacement) = replacement {
-            resolved.push_str(&resolve_css_variables(replacement, variables, depth + 1));
-        } else {
-            resolved.push_str(&source[start..=end]);
-        }
-        cursor = end + 1;
-    }
-    resolved.push_str(&source[cursor..]);
-    resolved
-}
-
-fn materialize_svg_color_mixes(svg: &str) -> String {
-    let mut materialized = String::with_capacity(svg.len());
-    let mut cursor = 0;
-    while let Some(start_rel) = svg[cursor..].find("color-mix(") {
-        let start = cursor + start_rel;
-        let body_start = start + 10;
-        let Some(end) = css_function_end(svg, body_start) else {
-            materialized.push_str(&svg[cursor..]);
-            return materialized;
-        };
-
-        materialized.push_str(&svg[cursor..start]);
-        if let Some(color) = parse_srgb_color_mix(&svg[body_start..end]) {
-            materialized.push_str(&color);
-        } else {
-            materialized.push_str(&svg[start..=end]);
-        }
-        cursor = end + 1;
-    }
-    materialized.push_str(&svg[cursor..]);
-    materialized
-}
-
-fn parse_srgb_color_mix(expression: &str) -> Option<String> {
-    let (color_space, stops) = split_css_function_arguments(expression);
-    if color_space.trim() != "in srgb" {
-        return None;
-    }
-    let (first_stop, second_stop) = split_css_function_arguments(stops?);
-    let (first_color, first_percent) = parse_srgb_color_stop(first_stop)?;
-    let (second_color, second_percent) = parse_srgb_color_stop(second_stop?)?;
-    let first_percent = first_percent.unwrap_or_else(|| 100.0 - second_percent.unwrap_or(50.0));
-    let second_percent = second_percent.unwrap_or(100.0 - first_percent);
-    let total = first_percent + second_percent;
-    if !total.is_finite() || total <= 0.0 {
-        return None;
-    }
-
-    let first_weight = first_percent / total;
-    let second_weight = second_percent / total;
-    let alpha_scale = (total / 100.0).min(1.0);
-    let channels = std::array::from_fn::<_, 4, _>(|index| {
-        let value =
-            first_color[index] as f32 * first_weight + second_color[index] as f32 * second_weight;
-        let value = if index == 3 {
-            value * alpha_scale
-        } else {
-            value
-        };
-        value.round().clamp(0.0, 255.0) as u8
-    });
-    Some(format!(
-        "#{:02X}{:02X}{:02X}{:02X}",
-        channels[0], channels[1], channels[2], channels[3]
-    ))
-}
-
-fn parse_srgb_color_stop(stop: &str) -> Option<([u8; 4], Option<f32>)> {
-    let stop = stop.trim();
-    let (color, percent) = stop
-        .rfind(char::is_whitespace)
-        .map_or((stop, None), |separator| {
-            let percentage = stop[separator..].trim();
-            match percentage
-                .strip_suffix('%')
-                .and_then(|value| value.parse().ok())
-            {
-                Some(percent) => (stop[..separator].trim(), Some(percent)),
-                None => (stop, None),
-            }
-        });
-    Some((parse_svg_hex_color(color)?, percent))
-}
-
-fn parse_svg_hex_color(color: &str) -> Option<[u8; 4]> {
-    let digits = color.strip_prefix('#')?;
-    let nibble = |index: usize| u8::from_str_radix(&digits[index..index + 1], 16).ok();
-    let byte = |index: usize| u8::from_str_radix(&digits[index..index + 2], 16).ok();
-    match digits.len() {
-        3 => Some([nibble(0)? * 17, nibble(1)? * 17, nibble(2)? * 17, 255]),
-        4 => Some([
-            nibble(0)? * 17,
-            nibble(1)? * 17,
-            nibble(2)? * 17,
-            nibble(3)? * 17,
-        ]),
-        6 => Some([byte(0)?, byte(2)?, byte(4)?, 255]),
-        8 => Some([byte(0)?, byte(2)?, byte(4)?, byte(6)?]),
-        _ => None,
-    }
-}
-
-fn css_function_end(source: &str, body_start: usize) -> Option<usize> {
-    let mut depth = 1;
-    let mut quote = None;
-    let mut escaped = false;
-
-    for (offset, ch) in source[body_start..].char_indices() {
-        let index = body_start + offset;
-        if let Some(active_quote) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == active_quote {
-                quote = None;
-            }
-            continue;
-        }
-
-        match ch {
-            '\'' | '"' => quote = Some(ch),
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn split_css_function_arguments(arguments: &str) -> (&str, Option<&str>) {
-    let mut depth = 0;
-    let mut quote = None;
-    let mut escaped = false;
-
-    for (index, ch) in arguments.char_indices() {
-        if let Some(active_quote) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == active_quote {
-                quote = None;
-            }
-            continue;
-        }
-
-        match ch {
-            '\'' | '"' => quote = Some(ch),
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                return (&arguments[..index], Some(arguments[index + 1..].trim()));
-            }
-            _ => {}
-        }
-    }
-    (arguments, None)
 }
 
 pub(super) fn svg_color(color: Hsla) -> String {
@@ -10226,25 +8504,14 @@ pub(crate) fn build_text_runs_for_display_with_language(
     {
         let is_source_block =
             decoration.block_type == BlockType::Normal && document_code_language.is_none();
-        if is_source_block && language == SOURCE_MATH_HIGHLIGHT_LANGUAGE {
-            apply_language_highlighting(
-                line_content,
-                "latex",
-                theme,
-                &mut buf_colors,
-                &mut buf_weights,
-                &mut buf_font_styles,
-            );
-        } else {
-            apply_code_block_highlighting(
-                line_content,
-                language,
-                theme,
-                &mut buf_colors,
-                &mut buf_weights,
-                &mut buf_font_styles,
-            );
-        }
+        apply_code_block_highlighting(
+            line_content,
+            language,
+            theme,
+            &mut buf_colors,
+            &mut buf_weights,
+            &mut buf_font_styles,
+        );
         if is_source_block {
             apply_source_block_marker_colors(line_content, language, theme, &mut buf_colors);
         }

@@ -3229,12 +3229,12 @@ mod tests {
         fn math_overlay_opens_at_double_zoom_without_changing_other_previews(
             cx: &mut gpui::TestAppContext,
         ) {
-            let source = "$$\nx^2 + y^2\n$$\n\n```mermaid\nflowchart LR\n A --> B\n```\n";
+            let source = "$$\nx^2 + y^2\n$$\n\n$$\na + b\n$$\n";
             let editor = cx.update(|cx| {
                 cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(source), false))
             });
             editor.update(cx, |editor, _| {
-                for (line, expected) in [(0, 2.0), (4, 1.0)] {
+                for (line, expected) in [(0, 2.0), (4, 2.0)] {
                     let key = editor.decorations[line]
                         .block_preview
                         .as_ref()
@@ -4870,11 +4870,7 @@ mod tests {
         fn clicking_after_final_rendered_blocks_creates_one_undoable_blank_line(
             cx: &mut gpui::TestAppContext,
         ) {
-            for source in [
-                "| A | B |\n| --- | --- |\n| one | two |",
-                "$$\nx+y\n$$",
-                "```mermaid\ngraph TD\nA-->B\n```",
-            ] {
+            for source in ["| A | B |\n| --- | --- |\n| one | two |", "$$\nx+y\n$$"] {
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
                         let mut editor =
@@ -4940,7 +4936,6 @@ mod tests {
             for (source, generated) in [
                 ("![image](image.png)", false),
                 ("before\n\n$$\nx+y\n$$\n\nafter", true),
-                ("before\n\n```mermaid\ngraph TD\nA-->B\n```\n\nafter", true),
             ] {
                 check_painted_double_click(cx, source, generated);
             }
@@ -4954,11 +4949,7 @@ mod tests {
             let bounds = Bounds::new(point(px(10.0), px(10.0)), size(px(80.0), px(80.0)));
             let position = point(px(40.0), px(40.0));
             for read_only in [false, true] {
-                for (source, generated) in [
-                    ("![image](image.png)", false),
-                    ("$$\nx+y\n$$", true),
-                    ("```mermaid\ngraph TD\nA-->B\n```", true),
-                ] {
+                for (source, generated) in [("![image](image.png)", false), ("$$\nx+y\n$$", true)] {
                     let editor = cx.update(|_, cx| {
                         cx.new(|cx| {
                             EditorView::new_with_mode(cx, true, read_only, Some(source), false)
