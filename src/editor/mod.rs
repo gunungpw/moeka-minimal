@@ -44,7 +44,6 @@ mod render_pane;
 mod scaling;
 mod scrollbar;
 mod search;
-mod search_index;
 mod search_menu;
 mod selection_toolbar;
 mod session_store;
@@ -2561,15 +2560,6 @@ pub struct EditorView {
     pub(crate) workspace_search_scroll_handle: ScrollHandle,
     pub(crate) workspace_search_render_limit: usize,
     pub(crate) workspace_search_resizing: bool,
-    /// tantivy candidate index for workspace search; built lazily in the
-    /// background on first search and refreshed when the workspace changes.
-    pub(crate) workspace_search_index: Option<std::sync::Arc<search_index::WorkspaceSearchIndex>>,
-    pub(crate) workspace_search_index_task: Option<Task<()>>,
-    pub(crate) workspace_search_index_epoch: usize,
-    /// Workspace files changed since the index snapshot was built; always
-    /// appended to index candidates so results never go stale.
-    pub(crate) workspace_search_index_dirty_paths: HashSet<PathBuf>,
-
     // ── Quick open state ───────────────────────────────────────────
     pub(crate) quick_open_visible: bool,
     pub(crate) quick_open_query: String,
@@ -3244,10 +3234,6 @@ impl EditorView {
             workspace_search_scroll_handle: ScrollHandle::new(),
             workspace_search_render_limit: list_viewport::SEARCH_LIST_POLICY.initial_count,
             workspace_search_resizing: false,
-            workspace_search_index: None,
-            workspace_search_index_task: None,
-            workspace_search_index_epoch: 0,
-            workspace_search_index_dirty_paths: HashSet::new(),
 
             quick_open_visible: false,
             quick_open_query: String::new(),
@@ -5165,8 +5151,6 @@ impl EditorView {
             return;
         }
         // Workspace switch/close also enters here when the service is running.
-        // Reject old index completions even after an away-and-back root switch.
-        self.invalidate_workspace_search_index();
         // Abandon only the async waiter/lifetime token, never native state. A
         // local root must not reuse a service still blocked on the old mount.
         self._watcher_task = None;
@@ -5589,7 +5573,6 @@ impl EditorView {
             } else {
                 self.refresh_file_list_content_paths(&changed_paths_in_workspace, cx);
             }
-            self.mark_workspace_search_index_dirty(&changed_paths_in_workspace);
             needs_notify = true;
         }
         if current_file_hit {

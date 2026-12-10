@@ -23,6 +23,8 @@ path = "src/main.rs"
 mas = []
 # Opt in to GPUI's test platform for event-dispatch regression tests.
 gpui-test-support = ["gpui/test-support"]
+# Opt in to the runtime CPU profiler (pprof); off in release builds.
+profiling = ["dep:pprof"]
 
 [dependencies]
 moeka-fs = { path = "crates/moeka-fs" }
@@ -43,7 +45,6 @@ unicode-segmentation = "1.10"
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 smallvec = "1"
 image = "0.25"
-jxl-oxide = { version = "0.12.6", default-features = false, features = ["image", "moxcms"] }
 notify = "8"
 rfd = "0.15"
 ureq = "2.12"
@@ -52,7 +53,7 @@ percent-encoding = "2"
 directories = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
+serde_yaml_ng = "0.10"
 sys-locale = "0.3"
 sysinfo = "0.31.4"
 pinyin = "0.10"
@@ -69,14 +70,13 @@ usvg = { version = "0.45.1", default-features = false, features = [
   "system-fonts",
   "memmap-fonts",
 ] }
-tantivy = "0.26.1"
 tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-pprof = "0.15"
+pprof = { version = "0.15", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8"
@@ -119,10 +119,6 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-
-[dev-dependencies]
-zune-jpegxl = "0.5"
-zune-core = "0.5"
 
 # Optimize all dependencies in dev mode for better performance
 # while keeping the app itself at opt-level 1 for faster compile times

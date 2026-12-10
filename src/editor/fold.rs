@@ -43,9 +43,9 @@ pub(super) fn decorate_empty_front_matter(buffer: &Buffer, decorations: &mut [Li
         return;
     }
     let metadata = &buffer.text()[buffer.line_start(1)..buffer.line_start(end)];
-    let empty = match serde_yaml::from_str::<serde_yaml::Value>(metadata) {
-        Ok(serde_yaml::Value::Null) => true,
-        Ok(serde_yaml::Value::Mapping(mapping)) => mapping.is_empty(),
+    let empty = match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(metadata) {
+        Ok(serde_yaml_ng::Value::Null) => true,
+        Ok(serde_yaml_ng::Value::Mapping(mapping)) => mapping.is_empty(),
         _ => false,
     };
     if !empty {
@@ -74,8 +74,8 @@ pub(super) fn front_matter_entry_count(buffer: &Buffer, decorations: &[LineDecor
     };
     let start = buffer.line_start(range.start);
     let end = buffer.line_start(range.end - 1);
-    if let Ok(serde_yaml::Value::Mapping(mapping)) =
-        serde_yaml::from_str(&buffer.text()[start..end])
+    if let Ok(serde_yaml_ng::Value::Mapping(mapping)) =
+        serde_yaml_ng::from_str(&buffer.text()[start..end])
     {
         return mapping.len();
     }

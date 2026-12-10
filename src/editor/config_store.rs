@@ -293,7 +293,7 @@ pub(crate) fn load_settings_strict() -> Result<AppSettings, String> {
         }
         Err(error) => return Err(error.to_string()),
     };
-    serde_yaml::from_str::<SettingsFile>(&content)
+    serde_yaml_ng::from_str::<SettingsFile>(&content)
         .map(|file| file.settings)
         .map_err(|error| error.to_string())
 }
@@ -356,7 +356,7 @@ fn load_yaml_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
         Err(error) => return Err(error),
     };
-    match serde_yaml::from_str::<T>(&content) {
+    match serde_yaml_ng::from_str::<T>(&content) {
         Ok(value) => Ok(value),
         Err(error) => {
             log_error!("failed to parse {}: {error}", path.display());
@@ -370,7 +370,7 @@ fn save_yaml_file<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()>
         fs::create_dir_all(parent)?;
     }
 
-    let yaml = serde_yaml::to_string(value)
+    let yaml = serde_yaml_ng::to_string(value)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     file_ops::atomic_write(path, yaml.as_bytes())
 }
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn legacy_session_view_defaults_source_mode_to_false() {
-        let config: SessionsFile = serde_yaml::from_str(
+        let config: SessionsFile = serde_yaml_ng::from_str(
             "sessions:\n  tabs:\n    - id: tab-reading\n      kind: editor\n      view:\n        reading_mode: true\n    - id: tab-edit\n      kind: editor\n",
         )
         .unwrap();
@@ -708,11 +708,11 @@ mod tests {
         assert!(TabViewState::default().source_word_wrap);
         assert!(TabSessionRecord::default().view.source_word_wrap);
         for yaml in ["{}", "source_mode: true", "editor_left_aligned: true"] {
-            let view: TabViewState = serde_yaml::from_str(yaml).unwrap();
+            let view: TabViewState = serde_yaml_ng::from_str(yaml).unwrap();
             assert!(view.source_word_wrap);
         }
 
-        let config: SessionsFile = serde_yaml::from_str(
+        let config: SessionsFile = serde_yaml_ng::from_str(
             "sessions:\n  tabs:\n    - id: tab-source\n      kind: editor\n      view:\n        source_mode: true\n    - id: tab-edit\n      kind: editor\n  pane_layout: !Leaf\n    tabs:\n      - id: tab-pane\n        kind: editor\n        view: {}\n",
         )
         .unwrap();

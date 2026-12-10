@@ -660,14 +660,6 @@ pub(crate) async fn run<T: Send + 'static>(
     run_with_timeout(operation, path, DEFAULT_TIMEOUT, work).await
 }
 
-pub(crate) async fn run_value<T: Send + 'static>(
-    operation: &'static str,
-    path: PathBuf,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> io::Result<T> {
-    run(operation, path, move || Ok(work())).await
-}
-
 /// Optional previews/indexing cannot consume the slots reserved for user I/O.
 pub(crate) async fn run_background<T: Send + 'static>(
     operation: &'static str,

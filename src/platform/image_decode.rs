@@ -58,12 +58,6 @@ pub(super) fn rgba_len(width: u32, height: u32) -> Result<usize> {
 }
 
 pub(crate) fn decode(bytes: &[u8], extension: Option<&str>) -> Result<DynamicImage> {
-    if bytes.starts_with(&[0xff, 0x0a])
-        || bytes.starts_with(b"\0\0\0\x0cJXL \x0d\x0a\x87\x0a")
-        || extension.is_some_and(|extension| extension.eq_ignore_ascii_case("jxl"))
-    {
-        return decode_pixels(jxl_oxide::integration::JxlDecoder::new(Cursor::new(bytes))?);
-    }
     if is_heif(bytes)
         || extension.is_some_and(|ext| {
             matches!(
@@ -112,7 +106,7 @@ mod tests {
             assert!(
                 matches!(
                     *extension,
-                    "svg" | "heic" | "heif" | "hif" | "apng" | "jpe" | "jfif" | "targa" | "jxl"
+                    "svg" | "heic" | "heif" | "hif" | "apng" | "jpe" | "jfif" | "targa"
                 ) || ImageFormat::from_extension(extension).is_some(),
                 "unmapped image extension: {extension}"
             );
@@ -171,23 +165,5 @@ mod tests {
             }
         }
         assert!(decode(b"not an image", Some("heic")).is_err());
-    }
-
-    #[test]
-    fn jpeg_xl_decodes_real_pixels_with_and_without_an_extension() {
-        use zune_core::{bit_depth::BitDepth, colorspace::ColorSpace, options::EncoderOptions};
-
-        let pixels = [32, 96, 160, 255].repeat(12);
-        let options = EncoderOptions::new(4, 3, ColorSpace::RGBA, BitDepth::Eight);
-        let mut encoded = Vec::new();
-        zune_jpegxl::JxlSimpleEncoder::new(&pixels, options)
-            .encode(&mut encoded)
-            .unwrap();
-        for extension in [None, Some("JXL")] {
-            let decoded = decode(&encoded, extension).unwrap().to_rgba8();
-            assert_eq!(decoded.dimensions(), (4, 3));
-            assert_eq!(decoded.as_raw(), &pixels);
-        }
-        assert!(decode(b"corrupt", Some("jxl")).is_err());
     }
 }

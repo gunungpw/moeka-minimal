@@ -176,8 +176,8 @@ fn real_key(source: &str, range: Range<usize>) -> Option<Range<usize>> {
     // Quoted keys must themselves be complete scalars. Keep their source quotes.
     if key.starts_with(['\'', '"'])
         && !matches!(
-            serde_yaml::from_str::<serde_yaml::Value>(key),
-            Ok(serde_yaml::Value::String(_))
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>(key),
+            Ok(serde_yaml_ng::Value::String(_))
         )
     {
         return None;
@@ -251,9 +251,9 @@ fn decode_scalar(token: &str, sequence_item: bool) -> FrontMatterValue {
     if token.starts_with(['&', '*', '!']) {
         return FrontMatterValue::Raw;
     }
-    match serde_yaml::from_str::<serde_yaml::Value>(token) {
-        Ok(serde_yaml::Value::Bool(value)) => FrontMatterValue::Boolean(value),
-        Ok(serde_yaml::Value::String(value))
+    match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(token) {
+        Ok(serde_yaml_ng::Value::Bool(value)) => FrontMatterValue::Boolean(value),
+        Ok(serde_yaml_ng::Value::String(value))
             if !value.contains(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']) =>
         {
             if is_iso_date_time(&value) {
@@ -265,9 +265,11 @@ fn decode_scalar(token: &str, sequence_item: bool) -> FrontMatterValue {
         // Text is source-preserving presentation metadata, not the YAML type.
         // Null sequence items need the same value-column alignment as populated
         // items, including the empty row created by Enter before any input.
-        Ok(serde_yaml::Value::Null) if sequence_item => FrontMatterValue::Text(token.to_string()),
+        Ok(serde_yaml_ng::Value::Null) if sequence_item => {
+            FrontMatterValue::Text(token.to_string())
+        }
         // Preserve numeric spelling (hex, exponents, significant zeros).
-        Ok(serde_yaml::Value::Number(_)) => FrontMatterValue::Text(token.to_string()),
+        Ok(serde_yaml_ng::Value::Number(_)) => FrontMatterValue::Text(token.to_string()),
         _ => FrontMatterValue::Raw,
     }
 }
@@ -289,8 +291,8 @@ pub(crate) fn parse_lines(lines: &[&str]) -> Vec<FrontMatterLineInfo> {
 /// values decoded. Comment and blank rows belong to the entry that surrounds them.
 fn valid_entry_rows(lines: &[&str]) -> Vec<bool> {
     if matches!(
-        serde_yaml::from_str::<serde_yaml::Value>(&lines.join("\n")),
-        Ok(serde_yaml::Value::Mapping(_))
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&lines.join("\n")),
+        Ok(serde_yaml_ng::Value::Mapping(_))
     ) {
         return vec![true; lines.len()];
     }
@@ -318,8 +320,8 @@ fn valid_entry_rows(lines: &[&str]) -> Vec<bool> {
         if boundary {
             let entry = lines[start..row].join("\n");
             valid[start..row].fill(matches!(
-                serde_yaml::from_str::<serde_yaml::Value>(&entry),
-                Ok(serde_yaml::Value::Mapping(_) | serde_yaml::Value::Null)
+                serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&entry),
+                Ok(serde_yaml_ng::Value::Mapping(_) | serde_yaml_ng::Value::Null)
             ));
             start = row;
         }
@@ -618,7 +620,7 @@ mod tests {
                 "  next: null",
             ]
             .map(|line| format!("{line}{ending}"));
-            serde_yaml::from_str::<serde_yaml::Value>(&lines.join("\n")).unwrap();
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&lines.join("\n")).unwrap();
             let rows = parse_lines(&lines.iter().map(String::as_str).collect::<Vec<_>>());
             for (index, token, start) in [
                 (3, "", 7),
@@ -652,7 +654,7 @@ mod tests {
             "  - --literal",
             "next: null",
         ];
-        serde_yaml::from_str::<serde_yaml::Value>(&lines.join("\n")).unwrap();
+        serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&lines.join("\n")).unwrap();
         let rows = parse_lines(&lines);
         assert_eq!(rows[1].display_prefix, "• • ");
         assert_eq!(rows[1].value_range, 7..7);
@@ -799,7 +801,7 @@ mod tests {
                 rows.last().unwrap().value,
                 FrontMatterValue::Boolean(true),
                 "{lines:?}: {:?}",
-                serde_yaml::from_str::<serde_yaml::Value>(&lines.join("\n"))
+                serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&lines.join("\n"))
             );
             assert_eq!(
                 &lines.last().unwrap()[rows.last().unwrap().key_range.clone().unwrap()],
@@ -849,7 +851,7 @@ mod tests {
             "!<tag:example.com,2026:[x]> [one, two]",
         ] {
             let metadata = format!("value: {token}\nsibling: true # untouched");
-            assert!(serde_yaml::from_str::<serde_yaml::Value>(&metadata).is_ok());
+            assert!(serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&metadata).is_ok());
             let lines = metadata.split('\n').collect::<Vec<_>>();
             let rows = parse_lines(&lines);
             let last = rows.last().unwrap();

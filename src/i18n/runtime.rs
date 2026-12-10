@@ -62,8 +62,6 @@ pub(crate) fn operation_text(operation: &str) -> RuntimeText {
         | "Expand sidebar directories"
         | "Count directory documents" => RuntimeText::ReadDirectory,
         "Search workspace"
-        | "Index workspace"
-        | "Prepare search"
         | "Find files"
         | "Continue search"
         | "search wiki links"

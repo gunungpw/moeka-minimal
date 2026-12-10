@@ -57,7 +57,7 @@ pub(crate) struct RuntimeProfiler {
     sampler_errors: Arc<Mutex<Vec<String>>>,
     stop_sampler: Arc<AtomicBool>,
     sampler: Option<JoinHandle<()>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
     cpu_guard: Option<pprof::ProfilerGuard<'static>>,
 }
 
@@ -131,7 +131,7 @@ impl RuntimeProfiler {
 
         let (cpu_profiler_status, cpu_guard) =
             start_cpu_profiler(config.cpu_enabled, config.cpu_frequency_hz);
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(all(feature = "profiling", any(target_os = "linux", target_os = "macos"))))]
         let _ = cpu_guard;
         if let CpuProfilerStatus::Unavailable { error } = &cpu_profiler_status {
             log_error!("Runtime CPU profiler unavailable: {error}");
@@ -150,7 +150,7 @@ impl RuntimeProfiler {
             sampler_errors,
             stop_sampler,
             sampler: Some(sampler),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
             cpu_guard,
         };
         profiler.record_event(&format!("start:{started_by}"));
@@ -228,7 +228,7 @@ impl RuntimeProfiler {
             .with_context(|| crate::i18n::runtime::rt!(WriteFile, path.display()))
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
     fn write_cpu_folded_stacks(&self, file_suffix: &str) -> Result<Option<PathBuf>> {
         let Some(cpu_guard) = &self.cpu_guard else {
             return Ok(None);
@@ -246,14 +246,14 @@ impl RuntimeProfiler {
         Ok(Some(path))
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(all(feature = "profiling", any(target_os = "linux", target_os = "macos"))))]
     fn write_cpu_folded_stacks(&self, _file_suffix: &str) -> Result<Option<PathBuf>> {
         Ok(None)
     }
 }
 
 /// Serialize pprof's public report data without a bundled flamegraph renderer.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
 fn serialize_folded_stacks(data: &std::collections::HashMap<pprof::Frames, isize>) -> String {
     // Frames can differ by timestamp or thread ID but have the same visible stack.
     // Merge their counts and sort for deterministic output, independent of HashMap order.
@@ -579,7 +579,7 @@ fn sleep_until_next_sample(sample_interval: Duration, stop_sampler: &AtomicBool)
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
 fn start_cpu_profiler(
     enabled: bool,
     frequency_hz: i32,
@@ -599,16 +599,15 @@ fn start_cpu_profiler(
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(all(feature = "profiling", any(target_os = "linux", target_os = "macos"))))]
 fn start_cpu_profiler(enabled: bool, _frequency_hz: i32) -> (CpuProfilerStatus, ()) {
     if enabled {
-        (
-            CpuProfilerStatus::Unavailable {
-                error: crate::i18n::runtime::rt!(FeatureUnavailable, "CPU", "Linux / macOS")
-                    .to_string(),
-            },
-            (),
-        )
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let error = "CPU profiling requires the `profiling` feature".to_string();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let error =
+            crate::i18n::runtime::rt!(FeatureUnavailable, "CPU", "Linux / macOS").to_string();
+        (CpuProfilerStatus::Unavailable { error }, ())
     } else {
         (CpuProfilerStatus::Disabled, ())
     }
@@ -724,7 +723,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(all(feature = "profiling", any(target_os = "linux", target_os = "macos"))))]
     #[test]
     fn cpu_sampling_remains_unsupported() {
         let (status, ()) = start_cpu_profiler(true, DEFAULT_CPU_FREQUENCY_HZ);
@@ -733,7 +732,7 @@ mod tests {
         assert!(matches!(status, CpuProfilerStatus::Disabled));
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
     mod folded {
         use super::*;
         use std::collections::HashMap;

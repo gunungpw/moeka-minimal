@@ -1129,9 +1129,7 @@ impl EditorView {
 
         self.workspace_search_epoch = self.workspace_search_epoch.wrapping_add(1);
         self.workspace_search_task = None;
-        if file_watch::operation_suppressed("Search workspace", &root)
-            || file_watch::operation_suppressed("Prepare search", &root)
-        {
+        if file_watch::operation_suppressed("Search workspace", &root) {
             self.workspace_search_staging_results.clear();
             self.workspace_search_pending_paths.clear();
             self.workspace_search_has_more = false;
@@ -1144,55 +1142,19 @@ impl EditorView {
         );
         self.workspace_search_pending_paths.clear();
         self.workspace_search_has_more = true;
-        self.ensure_workspace_search_index(cx);
         self.seed_workspace_search_paths(root, cx);
     }
 
-    /// Compute the initial `pending_paths` for a search: candidate files from
-    /// the tantivy index when it can answer the query, otherwise the workspace
-    /// root for a full scan. Runs the index query off the UI thread and then
-    /// starts the first scan batch.
+    /// Seed the scan with the workspace root; the batched full scan in
+    /// `schedule_workspace_search_batch` does the matching. The short
+    /// debounce coalesces rapid query edits before the first batch starts.
     fn seed_workspace_search_paths(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        let query = self.workspace_search_query.trim().to_string();
-        let use_regex = self.workspace_search_use_regex;
-        let index = self
-            .workspace_search_index
-            .clone()
-            .filter(|index| index.root() == root);
-        let dirty_paths: Vec<PathBuf> = self
-            .workspace_search_index_dirty_paths
-            .iter()
-            .cloned()
-            .collect();
         let epoch = self.workspace_search_epoch;
         let fallback_root = root.clone();
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(150))
                 .await;
-            if this
-                .read_with(cx, |editor, _| {
-                    editor.workspace_search_epoch != epoch || editor.sidebar_root != fallback_root
-                })
-                .unwrap_or(true)
-            {
-                return;
-            }
-            let seed =
-                crate::platform::fs_task::run_value("Prepare search", root.clone(), move || {
-                    let index = index?;
-                    let mut candidates = index.candidate_paths(&query, use_regex)?;
-                    candidates.extend(dirty_paths);
-                    candidates.retain(|path| path.starts_with(&root));
-                    candidates.sort();
-                    candidates.dedup();
-                    // `search_directory_batch` pops from the end, so reverse to
-                    // keep alphabetical result order.
-                    candidates.reverse();
-                    Some(candidates)
-                })
-                .await;
-
             this.update(cx, |this, cx| {
                 if this.workspace_search_epoch != epoch {
                     return;
@@ -1203,105 +1165,14 @@ impl EditorView {
                     cx.notify();
                     return;
                 }
-                let seed = match seed {
-                    Ok(seed) => seed,
-                    Err(error) => {
-                        this.workspace_search_has_more = false;
-                        this.workspace_search_staging_results.clear();
-                        this.notify_fs_error("Prepare search", &fallback_root, error, cx);
-                        return;
-                    }
-                };
-                this.workspace_search_pending_paths = seed.unwrap_or_else(|| vec![fallback_root]);
-                this.workspace_search_has_more = !this.workspace_search_pending_paths.is_empty();
+                this.workspace_search_pending_paths = vec![fallback_root];
+                this.workspace_search_has_more = true;
                 this.schedule_workspace_search_batch(cx);
                 cx.notify();
             })
             .ok();
         });
         self.workspace_search_task = Some(task);
-    }
-
-    pub(crate) fn invalidate_workspace_search_index(&mut self) {
-        self.workspace_search_index_epoch = self.workspace_search_index_epoch.wrapping_add(1);
-        self.workspace_search_index_task = None;
-        self.workspace_search_index = None;
-        self.workspace_search_index_dirty_paths.clear();
-    }
-
-    /// Build (or rebuild) the workspace search index in the background. A
-    /// rebuild is triggered when there is no index for the current workspace
-    /// or when enough files changed since the last snapshot.
-    pub(crate) fn ensure_workspace_search_index(&mut self, cx: &mut Context<Self>) {
-        const REBUILD_DIRTY_THRESHOLD: usize = 256;
-
-        let root = self.sidebar_root.clone();
-        if root.as_os_str().is_empty() || file_watch::operation_suppressed("Index workspace", &root)
-        {
-            return;
-        }
-        if self.workspace_search_index_task.is_some() {
-            return;
-        }
-        let stale_root = self
-            .workspace_search_index
-            .as_ref()
-            .is_some_and(|index| index.root() != root);
-        if stale_root {
-            self.workspace_search_index = None;
-            self.workspace_search_index_dirty_paths.clear();
-        }
-        let needs_rebuild = self.workspace_search_index.is_none()
-            || self.workspace_search_index_dirty_paths.len() > REBUILD_DIRTY_THRESHOLD;
-        if !needs_rebuild {
-            return;
-        }
-        self.workspace_search_index_epoch = self.workspace_search_index_epoch.wrapping_add(1);
-        let epoch = self.workspace_search_index_epoch;
-        let dirty_snapshot: Vec<PathBuf> = self
-            .workspace_search_index_dirty_paths
-            .iter()
-            .cloned()
-            .collect();
-        let task = cx.spawn(async move |this, cx| {
-            let build_root = root.clone();
-            let built =
-                crate::platform::fs_task::run_anyhow("Index workspace", root.clone(), move || {
-                    super::search_index::WorkspaceSearchIndex::build(&build_root)
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                if this.workspace_search_index_epoch != epoch {
-                    return;
-                }
-                this.workspace_search_index_task = None;
-                if this.sidebar_root != root {
-                    this.ensure_workspace_search_index(cx);
-                    return;
-                }
-                if let Ok(index) = built {
-                    this.workspace_search_index = Some(std::sync::Arc::new(index));
-                    for path in &dirty_snapshot {
-                        this.workspace_search_index_dirty_paths.remove(path);
-                    }
-                } else if let Err(error) = built {
-                    this.notify_fs_error("Index workspace", &root, error, cx);
-                }
-            })
-            .ok();
-        });
-        self.workspace_search_index_task = Some(task);
-    }
-
-    /// Record workspace files changed since the index snapshot; they are
-    /// unioned into every candidate set so search results never go stale.
-    pub(crate) fn mark_workspace_search_index_dirty(&mut self, paths: &[PathBuf]) {
-        if self.workspace_search_index.is_none() && self.workspace_search_index_task.is_none() {
-            return;
-        }
-        for path in paths {
-            self.workspace_search_index_dirty_paths.insert(path.clone());
-        }
     }
 
     fn schedule_workspace_search_batch(&mut self, cx: &mut Context<Self>) {

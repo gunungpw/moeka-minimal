@@ -1895,10 +1895,10 @@ fn detect_front_matter(decorations: &mut [LineDecoration], text: &str, line_star
         .map(|line| get_line_content(text, line_starts, line, line_count))
         .collect::<Vec<_>>();
     let metadata = metadata_lines.join("\n");
-    let valid_mapping = serde_yaml::from_str::<serde_yaml::Value>(&metadata)
+    let valid_mapping = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&metadata)
         .ok()
         .and_then(|value| match value {
-            serde_yaml::Value::Mapping(mapping) => Some(!mapping.is_empty()),
+            serde_yaml_ng::Value::Mapping(mapping) => Some(!mapping.is_empty()),
             _ => None,
         })
         .unwrap_or(false);

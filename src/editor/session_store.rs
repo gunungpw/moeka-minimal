@@ -237,8 +237,8 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
         ]),
         ..Default::default()
     };
-    let yaml = serde_yaml::to_string(&config).unwrap();
-    let config: config_store::SessionsFile = serde_yaml::from_str(&yaml).unwrap();
+    let yaml = serde_yaml_ng::to_string(&config).unwrap();
+    let config: config_store::SessionsFile = serde_yaml_ng::from_str(&yaml).unwrap();
     let editor =
         cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
     editor.update(cx, |editor, cx| {
@@ -1807,8 +1807,8 @@ mod tests {
             assert!(tab.source_mode);
             assert!(!tab.reading_mode);
 
-            let encoded = serde_yaml::to_string(&tab_to_record(&tab)).unwrap();
-            let decoded = serde_yaml::from_str(&encoded).unwrap();
+            let encoded = serde_yaml_ng::to_string(&tab_to_record(&tab)).unwrap();
+            let decoded = serde_yaml_ng::from_str(&encoded).unwrap();
             let restored = restore_tab_from_record(&decoded, UiLanguage::English).unwrap();
             assert!(restored.source_mode);
             assert!(!restored.reading_mode);
@@ -1831,8 +1831,8 @@ mod tests {
                     assert_eq!(tab.file_kind, Some(FileKind::Markdown));
                     let saved = tab_to_record(&tab);
                     assert_eq!(saved.file_kind.as_deref(), Some("markdown"));
-                    let encoded = serde_yaml::to_string(&saved).unwrap();
-                    let decoded = serde_yaml::from_str(&encoded).unwrap();
+                    let encoded = serde_yaml_ng::to_string(&saved).unwrap();
+                    let decoded = serde_yaml_ng::from_str(&encoded).unwrap();
                     let restored = restore_tab_from_record(&decoded, UiLanguage::English).unwrap();
                     assert_eq!(restored.source_mode, source_mode);
                     assert_eq!(restored.source_word_wrap, source_word_wrap);
@@ -1845,7 +1845,7 @@ mod tests {
 
     #[test]
     fn legacy_session_restore_keeps_reading_mode_without_enabling_source() {
-        let record: TabSessionRecord = serde_yaml::from_str(
+        let record: TabSessionRecord = serde_yaml_ng::from_str(
             "id: tab-legacy\nkind: editor\nview:\n  reading_mode: true\nrecovery:\n  text: draft\n",
         )
         .unwrap();
@@ -1945,8 +1945,8 @@ mod tests {
                 },
             ],
         };
-        let encoded = serde_yaml::to_string(&layout).unwrap();
-        let decoded = serde_yaml::from_str(&encoded).unwrap();
+        let encoded = serde_yaml_ng::to_string(&layout).unwrap();
+        let decoded = serde_yaml_ng::from_str(&encoded).unwrap();
         let mut panes = Vec::new();
         let built = build_pane_layout(UiLanguage::English, &decoded, &mut panes).unwrap();
 
@@ -2048,8 +2048,8 @@ mod tests {
         assert_eq!(restored.history.saved_text.as_deref(), Some(text));
         let saved = tab_to_record(&restored);
         assert_eq!(saved.file_kind.as_deref(), Some("text"));
-        let encoded = serde_yaml::to_string(&saved).unwrap();
-        let decoded = serde_yaml::from_str(&encoded).unwrap();
+        let encoded = serde_yaml_ng::to_string(&saved).unwrap();
+        let decoded = serde_yaml_ng::from_str(&encoded).unwrap();
         let reopened = restore_tab_from_record(&decoded, UiLanguage::English).unwrap();
         assert_eq!(reopened.snapshot.text, text);
         assert_eq!(reopened.file_kind, Some(FileKind::Text));

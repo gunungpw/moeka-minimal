@@ -637,12 +637,12 @@ mod tests {
 
     #[test]
     fn auto_pairing_defaults_on_and_persists_off() {
-        let legacy: AppSettings = serde_yaml::from_str("{}").unwrap();
+        let legacy: AppSettings = serde_yaml_ng::from_str("{}").unwrap();
         assert!(legacy.auto_pairing);
-        let disabled: AppSettings = serde_yaml::from_str("auto_pairing: false").unwrap();
+        let disabled: AppSettings = serde_yaml_ng::from_str("auto_pairing: false").unwrap();
         assert!(!disabled.auto_pairing);
         let restored: AppSettings =
-            serde_yaml::from_str(&serde_yaml::to_string(&disabled).unwrap()).unwrap();
+            serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&disabled).unwrap()).unwrap();
         assert!(!restored.auto_pairing);
     }
 
@@ -651,12 +651,12 @@ mod tests {
 
     #[test]
     fn legacy_animation_setting_is_ignored_and_not_written_back() {
-        let legacy: AppSettings = serde_yaml::from_str("{}").unwrap();
+        let legacy: AppSettings = serde_yaml_ng::from_str("{}").unwrap();
         assert!(legacy.ui_style_spec().animations_enabled);
-        let off: AppSettings = serde_yaml::from_str("animations_enabled: false").unwrap();
+        let off: AppSettings = serde_yaml_ng::from_str("animations_enabled: false").unwrap();
         assert!(off.ui_style_spec().animations_enabled);
         assert!(
-            !serde_yaml::to_string(&off)
+            !serde_yaml_ng::to_string(&off)
                 .unwrap()
                 .contains("animations_enabled")
         );
@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn interface_appearance_defaults_and_roundtrips_without_changing_document_settings() {
         use crate::style::UiCorners;
-        let legacy: AppSettings = serde_yaml::from_str("{}").unwrap();
+        let legacy: AppSettings = serde_yaml_ng::from_str("{}").unwrap();
         assert_eq!(legacy.ui_corners, UiCorners::Half);
         assert_eq!(
             legacy.ui_style_spec().appearance,
@@ -675,24 +675,24 @@ mod tests {
                 ui_corners: corners,
                 ..legacy.clone()
             };
-            let encoded = serde_yaml::to_string(&settings).unwrap();
-            let restored: AppSettings = serde_yaml::from_str(&encoded).unwrap();
+            let encoded = serde_yaml_ng::to_string(&settings).unwrap();
+            let restored: AppSettings = serde_yaml_ng::from_str(&encoded).unwrap();
             assert_eq!(restored, settings);
             assert_eq!(restored.ui_style_spec().appearance.corners, corners);
             assert_eq!(restored.font_size, legacy.font_size);
             assert_eq!(restored.editor_theme_mode, legacy.editor_theme_mode);
         }
-        let old_elevation: AppSettings = serde_yaml::from_str("ui_elevation: true").unwrap();
+        let old_elevation: AppSettings = serde_yaml_ng::from_str("ui_elevation: true").unwrap();
         assert_eq!(old_elevation, legacy);
         assert!(
-            !serde_yaml::to_string(&old_elevation)
+            !serde_yaml_ng::to_string(&old_elevation)
                 .unwrap()
                 .contains("ui_elevation")
         );
         // Configs written while the removed preset existed keep loading.
-        let removed: AppSettings = serde_yaml::from_str("ui_style: shadcn").unwrap();
+        let removed: AppSettings = serde_yaml_ng::from_str("ui_style: shadcn").unwrap();
         assert_eq!(removed, legacy);
-        let removed_paper: AppSettings = serde_yaml::from_str("ui_look: paper_shell").unwrap();
+        let removed_paper: AppSettings = serde_yaml_ng::from_str("ui_look: paper_shell").unwrap();
         assert_eq!(removed_paper, legacy);
         for (old, expected) in [
             ("small", UiCorners::Half),
@@ -700,10 +700,10 @@ mod tests {
             ("large", UiCorners::Full),
         ] {
             let restored: AppSettings =
-                serde_yaml::from_str(&format!("ui_corners: {old}")).unwrap();
+                serde_yaml_ng::from_str(&format!("ui_corners: {old}")).unwrap();
             assert_eq!(restored.ui_corners, expected);
         }
-        assert!(serde_yaml::from_str::<AppSettings>("ui_corners: round").is_err());
+        assert!(serde_yaml_ng::from_str::<AppSettings>("ui_corners: round").is_err());
     }
 
     #[test]
@@ -739,9 +739,9 @@ mod tests {
         // The legacy entries must still parse from the on-disk YAML shape.
         let yaml = format!(
             "starred_files:\n  - existing.md\nworkspace_stars:\n{}",
-            indent_legacy(&serde_yaml::to_string(&legacy).unwrap())
+            indent_legacy(&serde_yaml_ng::to_string(&legacy).unwrap())
         );
-        let mut settings: AppSettings = serde_yaml::from_str(&yaml).unwrap();
+        let mut settings: AppSettings = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(settings.workspace_stars.len(), 2);
         assert!(settings.migrate_legacy_stars());
         assert!(!settings.migrate_legacy_stars());
@@ -756,9 +756,9 @@ mod tests {
         );
         assert!(settings.starred_collapsed);
         assert!(settings.workspace_stars.is_empty());
-        let encoded = serde_yaml::to_string(&settings).unwrap();
+        let encoded = serde_yaml_ng::to_string(&settings).unwrap();
         assert!(!encoded.contains("workspace_stars"));
-        let restored: AppSettings = serde_yaml::from_str(&encoded).unwrap();
+        let restored: AppSettings = serde_yaml_ng::from_str(&encoded).unwrap();
         assert_eq!(restored.starred_files, settings.starred_files);
         assert!(restored.is_starred_file(std::path::Path::new("shared.md")));
         assert!(!restored.is_starred_file(std::path::Path::new("missing.md")));
@@ -840,7 +840,8 @@ mod tests {
         assert_eq!(settings.attachment_location, "workspace_folder");
         assert_eq!(settings.attachment_folder, "attachments");
 
-        let missing_fields: AppSettings = serde_yaml::from_str("{}\n").expect("default settings");
+        let missing_fields: AppSettings =
+            serde_yaml_ng::from_str("{}\n").expect("default settings");
         assert!(missing_fields.simple_mode);
         assert_eq!(missing_fields.attachment_location, "workspace_folder");
         assert_eq!(missing_fields.attachment_folder, "attachments");
@@ -851,9 +852,9 @@ mod tests {
     #[test]
     fn removed_mermaid_settings_are_ignored_and_not_saved() {
         let settings: AppSettings =
-            serde_yaml::from_str("mermaid_style: editorial\nmermaid_theme: mermaid-dark\n")
+            serde_yaml_ng::from_str("mermaid_style: editorial\nmermaid_theme: mermaid-dark\n")
                 .unwrap();
-        let yaml = serde_yaml::to_string(&settings).unwrap();
+        let yaml = serde_yaml_ng::to_string(&settings).unwrap();
         assert!(!yaml.contains("mermaid_style"));
         assert!(!yaml.contains("mermaid_theme"));
     }
@@ -888,14 +889,14 @@ mod tests {
 
     #[test]
     fn legacy_terminal_settings_are_ignored_and_not_written_back() {
-        let mut yaml = serde_yaml::to_string(&AppSettings::default()).unwrap();
+        let mut yaml = serde_yaml_ng::to_string(&AppSettings::default()).unwrap();
         yaml.push_str(
             "terminal_cursor_shape: bar\nterminal_copy_on_select: false\nterminal_launch_command: claude_code\nterminal_command_args: claude\nterminal_font: Menlo\nterminal_font_size: 20\n",
         );
-        let settings: AppSettings = serde_yaml::from_str(&yaml).unwrap();
+        let settings: AppSettings = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(settings, AppSettings::default());
         assert!(
-            !serde_yaml::to_string(&settings)
+            !serde_yaml_ng::to_string(&settings)
                 .unwrap()
                 .contains("terminal_")
         );
@@ -958,7 +959,7 @@ mod tests {
             let yaml = format!(
                 "attachment_location: {location}\nattachment_folder: 'assets/${{fileName}}'\n",
             );
-            let mut settings: AppSettings = serde_yaml::from_str(&yaml).unwrap();
+            let mut settings: AppSettings = serde_yaml_ng::from_str(&yaml).unwrap();
             settings.attachment_external_folder = external.path().to_str().unwrap().into();
             assert_eq!(settings.attachment_base_location(), base);
             assert_eq!(
@@ -970,9 +971,9 @@ mod tests {
                 .attachment_policy()
                 .target_directory(workspace.path(), &note)
                 .unwrap();
-            let serialized = serde_yaml::to_string(&settings).unwrap();
+            let serialized = serde_yaml_ng::to_string(&settings).unwrap();
             assert!(!serialized.contains("attachment_folder_template"));
-            let restored: AppSettings = serde_yaml::from_str(&serialized).unwrap();
+            let restored: AppSettings = serde_yaml_ng::from_str(&serialized).unwrap();
             assert_eq!(restored, settings);
 
             settings.attachment_folder_template =
@@ -987,7 +988,7 @@ mod tests {
             );
             settings.attachment_folder_template = Some("photo/${folderName}/${fileName}".into());
             let restored: AppSettings =
-                serde_yaml::from_str(&serde_yaml::to_string(&settings).unwrap()).unwrap();
+                serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&settings).unwrap()).unwrap();
             assert_eq!(restored, settings);
             let expected_base = match base {
                 "current_file" => notes.as_path(),

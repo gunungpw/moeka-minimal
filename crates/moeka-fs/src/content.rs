@@ -3,7 +3,7 @@ use std::path::Path;
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "bmp", "ico", "tif", "tiff",
     "avif", "svg", "heic", "heif", "hif", "dds", "exr", "ff", "hdr", "pbm", "pgm", "ppm", "pam",
-    "pnm", "qoi", "tga", "targa", "jxl",
+    "pnm", "qoi", "tga", "targa",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

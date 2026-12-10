@@ -5,7 +5,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window, canvas, div, fill, point,
     prelude::*, px, size,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "gpui-test-support"))]
 use std::sync::Arc;
 
 use super::{EditorView, ImageDragState, PreviewAction};
