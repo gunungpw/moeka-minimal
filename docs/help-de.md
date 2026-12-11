@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### LaTeX-Formeln
-Umschließe eine Formel mit `$...$`, um sie wie $E = mc^2$ in einer Zeile darzustellen, oder setze `$$` jeweils allein in eine Zeile, um eine Blockformel zu schreiben:
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Mermaid-Diagrammbeispiel
-```mermaid
-mindmap
-  root((Moeka))
-    Schreiben
-      Markdown
-      Bidirektionale Links
-      Tabellen und Aufgaben
-    Visualisierung
-      Mermaid
-        Abläufe und Sequenzen
-        Datendiagramme
-      LaTeX
-    Lokal zuerst
-      Arbeitsbereiche
-      Versionsverlauf
-      Anlagenverwaltung
-    Ausgabe
-      PDF
-      Bilder
-      Klartext
-```
 ## Inline-Syntax
 - Verwende **Fett** oder *italic* kursiv für Hervorhebung.
 - Verwende ++Unterstreichung++ für wichtige Phrasen; `~U~` wird als Tiefstellung gerendert, nicht als Unterstreichung.

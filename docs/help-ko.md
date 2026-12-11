@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### LaTeX 수식
-`$...$`로 감싸면 $E = mc^2$ 같은 인라인 수식을, `$$`를 각각 한 줄에 단독으로 놓으면 블록 수식을 작성할 수 있습니다:
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Mermaid 다이어그램 예시
-```mermaid
-mindmap
-  root((Moeka))
-    글쓰기
-      Markdown
-      양방향 링크
-      표와 작업
-    시각화
-      Mermaid
-        흐름과 시퀀스
-        데이터 차트
-      LaTeX
-    로컬 우선
-      작업 공간
-      버전 기록
-      첨부 파일 관리
-    출력
-      PDF
-      이미지
-      일반 텍스트
-```
 ## 인라인 문법
 - **굵게** 또는 *italic* 기울임으로 강조할 수 있습니다.
 - ++밑줄++로 주의가 필요한 구절을 표시할 수 있습니다. `~U~`는 밑줄이 아니라 아래 첨자로 렌더링됩니다.

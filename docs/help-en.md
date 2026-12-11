@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### LaTeX Math
-Wrap syntax in `$...$` for an inline formula such as $E = mc^2$, or place `$$` on lines of their own for a block formula:
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Mermaid Diagram Example
-```mermaid
-mindmap
-  root((Moeka))
-    Writing
-      Markdown
-      Bidirectional links
-      Tables and tasks
-    Visualization
-      Mermaid
-        Flows and sequences
-        Data charts
-      LaTeX
-    Local first
-      Workspaces
-      Version history
-      Attachment management
-    Output
-      PDF
-      Images
-      Plain text
-```
 ## Inline Syntax
 - Use **bold** or *italic* text for emphasis.
 - Use ++underline++ for phrases that need attention; `~U~` is rendered as subscript, not underline.

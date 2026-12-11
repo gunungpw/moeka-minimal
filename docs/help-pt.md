@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### Fórmulas LaTeX
-Envolva a sintaxe com `$...$` para escrever uma fórmula em linha, como $E = mc^2$, ou coloque cada `$$` sozinho em uma linha para escrever uma fórmula em bloco:
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Exemplo de diagrama Mermaid
-```mermaid
-mindmap
-  root((Moeka))
-    Escrita
-      Markdown
-      Links bidirecionais
-      Tabelas e tarefas
-    Visualização
-      Mermaid
-        Fluxos e sequências
-        Gráficos de dados
-      LaTeX
-    Prioridade local
-      Espaços de trabalho
-      Histórico de versões
-      Gerenciamento de anexos
-    Saída
-      PDF
-      Imagens
-      Texto simples
-```
 ## Sintaxe em linha
 - Use **negrito** ou *italic* para dar ênfase.
 - Use ++sublinhado++ para marcar frases importantes; `~U~` vira subscrito, não sublinhado.

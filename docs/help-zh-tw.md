@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### LaTeX 數學公式
-使用 `$...$` 包住語法來書寫行內公式，例如 $E = mc^2$；或將 `$$` 各自放在獨立一行來書寫區塊公式：
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Mermaid 圖表示例
-```mermaid
-mindmap
-  root((小語文稿))
-    寫作
-      Markdown
-      雙向連結
-      表格與任務
-    視覺化
-      Mermaid
-        流程與時序
-        資料圖表
-      LaTeX
-    本地優先
-      工作區
-      版本歷史
-      附件管理
-    輸出
-      PDF
-      圖片
-      純文字
-```
 ## 行內語法
 - 可以使用**粗體**或帶有 *italic* 的斜體語法表示強調。
 - 也可以使用++底線++標記需要注意的短語；`~U~` 會作為下標，而不是底線。

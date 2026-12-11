@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### Formules LaTeX
-Entourez une formule de `$...$` pour l'afficher en ligne, comme $E = mc^2$, ou placez les délimiteurs `$$` seuls sur leurs lignes pour une formule en bloc :
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Exemple de diagramme Mermaid
-```mermaid
-mindmap
-  root((Moeka))
-    Écriture
-      Markdown
-      Liens bidirectionnels
-      Tableaux et tâches
-    Visualisation
-      Mermaid
-        Flux et séquences
-        Graphiques de données
-      LaTeX
-    Priorité au local
-      Espaces de travail
-      Historique des versions
-      Gestion des pièces jointes
-    Export
-      PDF
-      Images
-      Texte brut
-```
 ## Syntaxe en ligne
 - Utilisez le **gras** ou l'*italique* pour l'emphase.
 - Utilisez ++souligné++ pour attirer l'attention ; `~U~` devient un indice, pas un soulignement.

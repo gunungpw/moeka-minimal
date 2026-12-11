@@ -41,39 +41,6 @@ fn greet(name: &str) {
   println!("hello, {name}");
 }
 ```
-### LaTeX 数式
-`$...$` で囲むと $E = mc^2$ のようなインライン数式を、`$$` をそれぞれ独立した行に置くとブロック数式を記述できます：
-
-$$
-\operatorname*{arg\,min}_{\theta \in \mathbb{R}^n}
-\left[
-  \frac{1}{m}\sum_{i=1}^{m}
-  \left\lVert f_\theta(x_i)-y_i \right\rVert_2^2
-  + \lambda \left\lVert \theta \right\rVert_2^2
-\right]
-$$
-### Mermaid 図の例
-```mermaid
-mindmap
-  root((Moeka))
-    執筆
-      Markdown
-      双方向リンク
-      テーブルとタスク
-    可視化
-      Mermaid
-        フローとシーケンス
-        データチャート
-      LaTeX
-    ローカルファースト
-      ワークスペース
-      バージョン履歴
-      添付ファイル管理
-    出力
-      PDF
-      画像
-      プレーンテキスト
-```
 ## インライン構文
 - **太字** や *italic* の斜体で強調できます。
 - ++下線++ で注意したい語句を示せます。`~U~` は下線ではなく下付き文字になります。
