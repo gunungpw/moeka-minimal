@@ -36,6 +36,24 @@ make windows
 - `xwin-shims/` adapts ARM64 compiler flags for `ring` and assembly preprocessing for `psm`. `make windows` adds the shims to `PATH`.
 - Review these adaptations when upgrading GPUI or build dependencies.
 
+## Install (per-user script)
+
+`install.ps1` installs without administrator rights: it copies `Moeka.exe`
+(and `moeka.ico` when present) to `%LOCALAPPDATA%\Programs\Moeka`, writes
+an `uninstall.ps1` there, registers an entry under Settings > Apps
+(`HKCU\...\Uninstall\Moeka`), and creates a Start Menu shortcut.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+# or from a release zip / explicit exe:
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -SourceExe C:\path\to\Moeka.exe
+```
+
+With no `-SourceExe` and no `Moeka.exe` next to the script, it downloads
+the latest release zip (`Moeka-windows-<arch>.zip`) from GitHub
+(`-Repo` overrides the `owner/repo`). Uninstall via Settings > Apps or by
+running `uninstall.ps1` in the install directory.
+
 ## Native verification
 
 Run both executables on Windows; a Windows 11 ARM VM can also test x64 through emulation.
