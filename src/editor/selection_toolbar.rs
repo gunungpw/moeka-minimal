@@ -249,7 +249,7 @@ impl EditorView {
     }
 
     pub(crate) fn hide_line_format_toolbar_for_scroll(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.embedded_editor || !self.active_tab_is_markdown() {
+        if !self.active_tab_is_markdown() {
             return;
         }
         self.dismiss_line_format_toolbar(cx);

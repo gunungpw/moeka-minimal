@@ -59,7 +59,7 @@ mod filesystem_free_menu_tests {
 
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("draft"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("draft"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor.last_window_height = 1200.0;
@@ -104,7 +104,7 @@ mod filesystem_free_menu_tests {
         }
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("draft"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("draft"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor.last_window_height = 1200.0;
@@ -165,7 +165,7 @@ mod filesystem_free_menu_tests {
     fn export_submenu_has_two_rows_and_reserves_their_height(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext;
         let editor = cx.update(|cx| {
-            cx.new(|cx| super::EditorView::new_with_mode(cx, true, false, Some("draft"), false))
+            cx.new(|cx| super::EditorView::new_with_mode(cx, true, Some("draft"), false))
         });
         editor.update(cx, |editor, cx| {
             let path = moeka_fs::path::ResourcePath::local(Path::new("unavailable/note.md"));
@@ -203,7 +203,7 @@ mod filesystem_free_menu_tests {
 
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("draft"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("draft"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor.sidebar.root = PathBuf::new();
@@ -1767,7 +1767,6 @@ impl EditorView {
         let content = self.buffer.line_content(line);
         if self.slash_menu_start.is_none()
             && self.active_tab_uses_markdown_editor()
-            && !self.embedded_editor
             && column == content.len()
             && content.trim().is_empty()
             && !self.offset_in_code_context(self.cursor.offset)
@@ -1781,7 +1780,7 @@ impl EditorView {
         new_text: &str,
         cx: &mut Context<Self>,
     ) {
-        if !self.active_tab_uses_markdown_editor() || self.embedded_editor {
+        if !self.active_tab_uses_markdown_editor() {
             return;
         }
         if self.slash_menu_start.is_some() {
@@ -1938,7 +1937,7 @@ impl EditorView {
             self.buffer.text(),
             start,
             self.cursor.offset,
-            self.active_tab_uses_markdown_editor() && !self.embedded_editor,
+            self.active_tab_uses_markdown_editor(),
             self.offset_in_code_context(self.cursor.offset),
         );
         let Some(query) = query else {

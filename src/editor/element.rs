@@ -581,16 +581,6 @@ impl EditorElement {
             if !frame.explicit_caret_reveal_requested {
                 editor.capture_width_reflow_scroll_anchor(f32::from(bounds.size.width));
             }
-            if editor.embedded_editor {
-                editor.last_viewport_height = bounds.size.height.into();
-                if editor.embedded_read_only && editor.embedded_stick_to_bottom {
-                    let painted = editor.embedded_content_height.get();
-                    if painted > 0.0 {
-                        editor.scroll_offset = (painted - editor.last_viewport_height).max(0.0);
-                    }
-                }
-                editor.clamp_scroll();
-            }
         });
 
         self.editor.update(cx, |editor, _| {
@@ -1052,10 +1042,7 @@ impl EditorElement {
             }
         };
 
-        if buffer.text().is_empty()
-            && editor.active_tab_is_markdown()
-            && !(editor.embedded_editor && editor.embedded_read_only)
-        {
+        if buffer.text().is_empty() && editor.active_tab_is_markdown() {
             let placeholder = editor.message(crate::i18n::MessageKey::EmptyDocumentHint);
             let placeholder_runs = inline_overlay_runs(
                 placeholder,
@@ -2002,7 +1989,6 @@ impl EditorElement {
                     && editor.extra_cursors.is_empty()
                     && !skip_block_line_highlight
                     && editor.app_settings.highlight_line_background
-                    && !editor.embedded_editor
                 {
                     let highlight_vertical_inset = if matches!(block_type, BlockType::Heading(_)) {
                         f32::from(cursor_aligned_vertical_inset(editor, line_height))
@@ -5582,7 +5568,6 @@ impl EditorElement {
                 && editor.extra_cursors.is_empty()
                 && !skip_block_line_highlight
                 && editor.app_settings.highlight_line_background
-                && !editor.embedded_editor
             {
                 let highlight_vertical_inset = if matches!(block_type, BlockType::Heading(_)) {
                     f32::from(cursor_aligned_vertical_inset(editor, line_height))
@@ -7237,22 +7222,6 @@ impl EditorElement {
                 tooltip_title.clone(),
                 None::<&'static str>,
             );
-        }
-
-        // Record the layout-accurate content height for embedded editors so
-        // containers measuring it never see estimate flicker.
-        {
-            let editor = self.editor.read(cx);
-            if editor.embedded_editor {
-                let content_height = editor.total_content_height();
-                if (content_height - editor.embedded_content_height.get()).abs() > 0.5 {
-                    editor.embedded_content_height.set(content_height);
-                    let entity = self.editor.clone();
-                    cx.defer(move |cx| {
-                        entity.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            }
         }
 
         let mut prepaint_state = EditorPrepaintState {

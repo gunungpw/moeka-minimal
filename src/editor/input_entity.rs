@@ -1390,8 +1390,8 @@ mod auto_pairing_tests {
     fn disabled_auto_pairing_inserts_literal_delimiters_in_both_modes(
         cx: &mut gpui::TestAppContext,
     ) {
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         let (_, window) = cx.add_window_view(|_, _| Harness);
         for source_mode in [false, true] {
             window.update(|window, cx| {

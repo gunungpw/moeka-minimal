@@ -1452,9 +1452,6 @@ impl EditorView {
     }
 
     pub(crate) fn center_cursor_in_view(&mut self, cx: &mut Context<Self>) {
-        if self.embedded_editor && self.embedded_read_only {
-            self.embedded_stick_to_bottom = false;
-        }
         self.prepare_cursor_center_navigation();
         let measured = (!self.layout_dirty)
             .then(|| self.cursor_center_scroll_target())
@@ -1467,18 +1464,12 @@ impl EditorView {
     }
 
     pub(crate) fn center_cursor_in_view_immediately(&mut self, cx: &mut Context<Self>) {
-        if self.embedded_editor && self.embedded_read_only {
-            self.embedded_stick_to_bottom = false;
-        }
         self.prepare_cursor_center_navigation();
         let target = self.cursor_center_layout_scroll_target();
         self.start_cursor_center_navigation(target, false, cx);
     }
 
     pub(crate) fn center_cursor_in_view_once(&mut self, cx: &mut Context<Self>) {
-        if self.embedded_editor && self.embedded_read_only {
-            self.embedded_stick_to_bottom = false;
-        }
         self.prepare_cursor_center_navigation();
         self.right_panel.navigation_epoch = None;
         let target = self.cursor_center_layout_scroll_target();
@@ -1500,44 +1491,32 @@ impl EditorView {
     }
 
     pub(crate) fn max_scroll_offset(&self) -> f32 {
-        if self.embedded_editor {
-            // Embedded read-only editors pin the scroll
-            // range to the exact content height: no scroll-beyond-last-line,
-            // so no blank gap can appear below the content. Prefer the
-            // layout-accurate painted height over mid-frame estimates.
-            (self
-                .total_content_height()
-                .max(self.embedded_content_height.get())
-                - self.last_viewport_height)
-                .max(0.0)
-        } else {
-            // No scrolling (and no scrollbar) when the whole document
-            // already fits inside the viewport.
-            let viewport_height = self.editor_visible_height();
-            if self.total_content_height() <= viewport_height {
-                return 0.0;
-            }
-            // Scroll beyond the final soft row, not just the final source line.
-            let last_line = self.buffer.line_count().saturating_sub(1);
-            let last_row_top = self
-                .line_display_info
-                .get(last_line)
-                .and_then(|info| info.as_ref())
-                .filter(|info| info.visual_line_count > 0)
-                .map(|info| {
-                    self.text_y_offset_for_line(last_line)
-                        + f32::from(info.wrapped_line.row_top(
-                            info.wrapped_line.wrap_boundaries().len(),
-                            gpui::px(info.line_height),
-                        ))
-                })
-                .unwrap_or_else(|| self.line_y_offset(last_line));
-            last_soft_row_scroll_limit(
-                self.total_content_height() - self.padding_bottom(),
-                last_row_top,
-                viewport_height,
-            )
+        // No scrolling (and no scrollbar) when the whole document
+        // already fits inside the viewport.
+        let viewport_height = self.editor_visible_height();
+        if self.total_content_height() <= viewport_height {
+            return 0.0;
         }
+        // Scroll beyond the final soft row, not just the final source line.
+        let last_line = self.buffer.line_count().saturating_sub(1);
+        let last_row_top = self
+            .line_display_info
+            .get(last_line)
+            .and_then(|info| info.as_ref())
+            .filter(|info| info.visual_line_count > 0)
+            .map(|info| {
+                self.text_y_offset_for_line(last_line)
+                    + f32::from(info.wrapped_line.row_top(
+                        info.wrapped_line.wrap_boundaries().len(),
+                        gpui::px(info.line_height),
+                    ))
+            })
+            .unwrap_or_else(|| self.line_y_offset(last_line));
+        last_soft_row_scroll_limit(
+            self.total_content_height() - self.padding_bottom(),
+            last_row_top,
+            viewport_height,
+        )
     }
 
     pub(crate) fn clamp_scroll(&mut self) {

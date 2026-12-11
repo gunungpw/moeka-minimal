@@ -1503,9 +1503,6 @@ impl EditorView {
 
     #[cfg(any(windows, test))]
     pub(super) fn sync_native_window_title(&mut self, window: &mut gpui::Window) {
-        if self.embedded_editor {
-            return;
-        }
         let title = self.native_window_title();
         if self.last_native_window_title.as_ref() != Some(&title) {
             window.set_window_title(&title);
@@ -2563,7 +2560,7 @@ impl EditorView {
                 Self::navigate_tab_history_forward,
             ))
             .into_any_element();
-        let leading_left_margin = if self.embedded_editor || !is_top_left_pane {
+        let leading_left_margin = if !is_top_left_pane {
             0.0
         } else {
             super::render::sidebar_button_tab_bar_inset(
@@ -2946,8 +2943,7 @@ mod tests {
         }
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("# First"), false);
-                editor.embedded_editor = false;
+                let mut editor = EditorView::new_with_mode(cx, true, Some("# First"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.tab_state.tabs = vec![
                     EditorView::build_file_tab(
@@ -3039,7 +3035,7 @@ mod tests {
         use gpui::AppContext as _;
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("# One"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("# One"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.tab_state.tabs = ["one", "two", "three"]
                     .into_iter()
@@ -3079,13 +3075,11 @@ mod tests {
 
     #[cfg(feature = "gpui-test-support")]
     #[gpui::test]
-    fn native_window_title_uses_focused_pane_and_skips_embedded_editors(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn native_window_title_uses_focused_pane(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("# First"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("# First"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.tab_state.tabs = vec![EditorView::build_file_tab(
                     "first".into(),
@@ -3115,12 +3109,13 @@ mod tests {
             assert!(!editor.native_window_title().contains('\0'));
             assert!(!editor.native_window_title().contains('\n'));
         });
+        let expected_title = editor.update(cx, |editor, _| editor.native_window_title());
         let (_, cx) = cx.add_window_view(|window, cx| {
             window.set_window_title("Host window");
             editor.update(cx, |editor, _| editor.sync_native_window_title(window));
             crate::text_input::TextInput::new(editor.read(cx).styles.text_input.clone(), "", cx)
         });
-        assert_eq!(cx.window_title().as_deref(), Some("Host window"));
+        assert_eq!(cx.window_title().as_deref(), Some(expected_title.as_str()));
     }
 
     #[cfg(feature = "gpui-test-support")]
@@ -3147,7 +3142,7 @@ mod tests {
         }
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("# Short"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("# Short"), false);
                 editor.ui_scale = 1.25;
                 assert_eq!(editor.styles.tab_bar.tab_item_max_width_px, 240.0);
                 editor.tab_state.tabs = [
@@ -3258,7 +3253,7 @@ mod tests {
         let text = format!("# Initial\n{}", "body\n".repeat(LARGE_MARKDOWN_MIN_LINES));
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(&text), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(&text), false);
                 editor.tab_state.tabs = vec![EditorView::build_file_tab(
                     "large".into(),
                     Path::new("large.md"),

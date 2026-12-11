@@ -2846,7 +2846,7 @@ mod tests {
         }
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("# Test"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("# Test"), false);
                 editor.app_settings = AppSettings::default();
                 editor.app_settings.attachment_folder_template = Some("attachments/".into());
                 editor
@@ -2961,7 +2961,7 @@ mod tests {
         }
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.app_settings = AppSettings::default();
                 editor.styles.ui.spec.animations_enabled = false;
                 editor

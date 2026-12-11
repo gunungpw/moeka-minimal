@@ -429,19 +429,13 @@ impl EditorView {
                                 .or(Some(crate::editor::shortcut::hint("secondary-alt-l")));
                             div()
                                 .absolute()
-                                .left(px(if self.embedded_editor {
-                                    toolbar_left + primary_btn_size + toolbar_gap
-                                } else {
-                                    toolbar_left
-                                }))
+                                .left(px(toolbar_left))
                                 .top(px(toolbar_top))
                                 .flex()
                                 .items_center()
                                 .gap(px(toolbar_gap))
                                 .opacity(self.toolbar_opacity)
-                                .when(!self.embedded_editor, |toolbar| {
-                                    toolbar.child(self.render_global_sidebar_button(true, cx))
-                                })
+                                .child(self.render_global_sidebar_button(true, cx))
                                 .when(self.active_tab_supports_text_buffer(), |this| {
                                     this.child(self.render_toolbar_button(
                                         "toolbar-align-toggle",

@@ -1362,9 +1362,8 @@ mod tests {
             // this scheduler off-thread; upstream treats that as
             // non-determinism unless parking is allowed.
             cx.executor().allow_parking();
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("word"), false))
-            });
+            let editor = cx
+                .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some("word"), false)));
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             let commands = [
                 CommandId::Bold,
@@ -1416,7 +1415,6 @@ mod tests {
                             };
                             editor.extra_cursors.clear();
                             editor.source_mode = source;
-                            editor.embedded_editor = false;
                             editor.app_settings.link_syntax = "markdown".into();
                             editor.reparse();
                             editor.command_origin = None;
@@ -1485,7 +1483,7 @@ mod tests {
             cx: &mut gpui::TestAppContext,
         ) {
             let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("one\ntwo"), false))
+                cx.new(|cx| EditorView::new_with_mode(cx, true, Some("one\ntwo"), false))
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             for (action, expected) in [
@@ -1500,7 +1498,6 @@ mod tests {
                         editor.close_context_menu_immediately(cx);
                         editor.buffer = crate::buffer::Buffer::from_text("one\ntwo");
                         editor.source_mode = true;
-                        editor.embedded_editor = false;
                         editor.cursor = crate::cursor::Cursor {
                             offset: 0,
                             anchor: 3,
@@ -1568,10 +1565,8 @@ mod tests {
             });
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some("word"), false);
+                    let mut editor = EditorView::new_with_mode(cx, true, Some("word"), false);
                     editor.source_mode = true;
-                    editor.embedded_editor = false;
                     editor.cursor.anchor = 0;
                     editor.cursor.offset = 4;
                     editor.reparse();
@@ -1636,14 +1631,12 @@ mod tests {
         #[gpui::test]
         fn source_markdown_literal_input_and_multiline_indentation(cx: &mut gpui::TestAppContext) {
             use gpui::EntityInputHandler;
-            let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false))
-            });
+            let editor =
+                cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             cx.update(|window, cx| {
                 editor.update(cx, |editor, cx| {
                     editor.source_mode = true;
-                    editor.embedded_editor = false;
                     for text in [
                         "```\n/\n```",
                         "$$\n/\n$$",
@@ -1713,7 +1706,7 @@ mod tests {
                     editor.replace_text_in_range(None, "[[page]]", window, cx);
                     assert_eq!(editor.buffer.text(), "[[page]]字");
                     assert!(editor.wiki_link_start.is_none());
-                    editor.embedded_read_only = true;
+                    editor.tab_state.active_file_kind_cache = Some(FileKind::Binary);
                     editor.execute_format_menu_action(FormatMenuAction::Bold, cx);
                     editor.on_toggle_bold(&ToggleBold, window, cx);
                     assert_eq!(editor.buffer.text(), "[[page]]字");
@@ -1725,9 +1718,7 @@ mod tests {
         #[gpui::test]
         fn source_markdown_shared_inline_ranges_toggle_once(cx: &mut gpui::TestAppContext) {
             let editor = cx.update(|cx| {
-                cx.new(|cx| {
-                    EditorView::new_with_mode(cx, true, false, Some("**word**\n**next**"), false)
-                })
+                cx.new(|cx| EditorView::new_with_mode(cx, true, Some("**word**\n**next**"), false))
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             cx.update(|window, cx| {
@@ -1760,7 +1751,7 @@ mod tests {
         #[gpui::test]
         fn command_registered_actions_are_wired_to_a_real_handler(cx: &mut gpui::TestAppContext) {
             let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("# Example"), false))
+                cx.new(|cx| EditorView::new_with_mode(cx, true, Some("# Example"), false))
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             cx.update(|window, cx| {
@@ -1785,9 +1776,7 @@ mod tests {
         #[gpui::test]
         fn command_palette_restores_input_focus_for_copy_and_paste(cx: &mut gpui::TestAppContext) {
             let editor = cx.update(|cx| {
-                cx.new(|cx| {
-                    EditorView::new_with_mode(cx, true, false, Some("document unchanged"), false)
-                })
+                cx.new(|cx| EditorView::new_with_mode(cx, true, Some("document unchanged"), false))
             });
             let input = cx.update(|cx| {
                 let styles = editor.read(cx).styles.text_input.clone();
@@ -1837,7 +1826,7 @@ mod tests {
         #[gpui::test]
         fn command_pin_mode_and_stale_target_are_validated(cx: &mut gpui::TestAppContext) {
             let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("# Example"), false))
+                cx.new(|cx| EditorView::new_with_mode(cx, true, Some("# Example"), false))
             });
             let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
             cx.update(|window, cx| {
@@ -1888,7 +1877,7 @@ mod tests {
             cx: &mut gpui::TestAppContext,
         ) {
             let editor = cx.update(|cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("# Example"), false))
+                cx.new(|cx| EditorView::new_with_mode(cx, true, Some("# Example"), false))
             });
             editor.update(cx, |editor, _| {
                 let export_commands = ExtraCommand::ALL

@@ -2379,7 +2379,6 @@ impl EditorView {
             ))
             .y
             .into();
-        let scroll_offset_before_wheel = self.scroll_offset;
         // A queued preview layout must not restore an offset captured before
         // this wheel event (for example while a diagram was still loading).
         self.pending_preview_reveal = None;
@@ -2394,30 +2393,6 @@ impl EditorView {
         self.clamp_scroll();
         // User scrolling overrides any pending centered-cursor confirmation.
         self.center_cursor_confirm_frames = 0;
-        if self.embedded_editor && self.embedded_read_only {
-            // A pending streaming-update anchor stores the scroll offset it
-            // was captured at; fold the user's wheel delta into it so the
-            // post-layout anchor correction doesn't cancel this scroll.
-            let applied_delta = self.scroll_offset - scroll_offset_before_wheel;
-            if let Some(anchor) = self.pending_click_anchor.as_mut() {
-                anchor.scroll_before += applied_delta;
-            }
-            if delta_y > 0.0 {
-                // Scrolling up detaches bottom-following immediately; the
-                // 4px re-attach tolerance below would otherwise re-stick on
-                // small trackpad deltas and snap the view back to the bottom.
-                self.embedded_stick_to_bottom = false;
-            } else {
-                // Re-attach bottom-following only when the user scrolls back
-                // down to the end of the transcript.
-                let max_scroll = (self
-                    .total_content_height()
-                    .max(self.embedded_content_height.get())
-                    - self.last_viewport_height)
-                    .max(0.0);
-                self.embedded_stick_to_bottom = self.scroll_offset >= max_scroll - 4.0;
-            }
-        }
         self.update_toolbar_visibility_for_scroll(cx);
         self.reveal_editor_scrollbar(cx);
         cx.notify();
@@ -2793,7 +2768,7 @@ mod tests {
                     let editor = cx.update(|cx| {
                         cx.new(|cx| {
                             let mut editor =
-                                EditorView::new_with_mode(cx, true, false, Some(source), false);
+                                EditorView::new_with_mode(cx, true, Some(source), false);
                             editor.styles.ui.spec.animations_enabled = false;
                             editor.vertical_move_goal_x = Some(goal_x);
                             editor.cursor = Cursor::new();
@@ -2857,13 +2832,8 @@ mod tests {
                     for goal_x in [0.0, 100.0, 10000.0] {
                         let editor = cx.update(|cx| {
                             cx.new(|cx| {
-                                let mut editor = EditorView::new_with_mode(
-                                    cx,
-                                    true,
-                                    false,
-                                    Some(&source),
-                                    false,
-                                );
+                                let mut editor =
+                                    EditorView::new_with_mode(cx, true, Some(&source), false);
                                 editor.source_mode = mode == 1;
                                 editor.vertical_move_goal_x = Some(goal_x);
                                 editor.cursor = Cursor::new();
@@ -2954,7 +2924,6 @@ mod tests {
                     let mut editor = EditorView::new_with_mode(
                         cx,
                         true,
-                        false,
                         Some("![first](one.png)\n\n![second](two.png)"),
                         false,
                     );
@@ -3035,8 +3004,7 @@ mod tests {
         fn check_painted_double_click(cx: &mut gpui::TestAppContext, source: &'static str) {
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(source), false);
+                    let mut editor = EditorView::new_with_mode(cx, true, Some(source), false);
                     let key = editor
                         .decorations
                         .iter()
@@ -3107,9 +3075,7 @@ mod tests {
                 .replace("changed second", "saved second");
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(&source), false);
-                    editor.embedded_editor = false;
+                    let mut editor = EditorView::new_with_mode(cx, true, Some(&source), false);
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
                     editor.tab_state.tabs[index].history.saved_text = Some(saved);
@@ -3209,14 +3175,8 @@ mod tests {
         ) {
             cx.update(|cx| {
                 let editor = cx.new(|cx| {
-                    let mut editor = EditorView::new_with_mode(
-                        cx,
-                        true,
-                        false,
-                        Some("changed line\nextra"),
-                        false,
-                    );
-                    editor.embedded_editor = false;
+                    let mut editor =
+                        EditorView::new_with_mode(cx, true, Some("changed line\nextra"), false);
                     let index = editor.active_tab_index().unwrap();
                     editor.tab_state.tabs[index].history.saved_text = Some("saved line".into());
                     editor.refresh_line_diff();
@@ -3297,8 +3257,7 @@ mod tests {
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
                     let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some("before\nafter"), false);
-                    editor.embedded_editor = false;
+                        EditorView::new_with_mode(cx, true, Some("before\nafter"), false);
                     editor.app_settings.auto_save = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
@@ -3371,9 +3330,7 @@ mod tests {
             let source = format!("{}\nunchanged tail", saved.replacen("old", "new", 1));
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(&source), false);
-                    editor.embedded_editor = false;
+                    let mut editor = EditorView::new_with_mode(cx, true, Some(&source), false);
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
                     editor.tab_state.tabs[index].history.saved_text =
@@ -3548,9 +3505,7 @@ mod tests {
             let current = saved.replacen("old", "new", 1);
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(&current), false);
-                    editor.embedded_editor = false;
+                    let mut editor = EditorView::new_with_mode(cx, true, Some(&current), false);
                     editor.app_settings.auto_save = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
@@ -3670,9 +3625,7 @@ mod tests {
                 let current = format!("new value {}\nlast", "wide 字 words ".repeat(60));
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
-                        let mut editor =
-                            EditorView::new_with_mode(cx, true, false, Some(&current), false);
-                        editor.embedded_editor = false;
+                        let mut editor = EditorView::new_with_mode(cx, true, Some(&current), false);
                         editor.app_settings.auto_save = false;
                         editor.styles.ui.spec.animations_enabled = false;
                         editor.source_mode = mode == 1;
@@ -3798,14 +3751,8 @@ mod tests {
                 let saved = "old value\nlast";
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
-                        let mut editor = EditorView::new_with_mode(
-                            cx,
-                            true,
-                            false,
-                            Some("new value\nlast"),
-                            false,
-                        );
-                        editor.embedded_editor = false;
+                        let mut editor =
+                            EditorView::new_with_mode(cx, true, Some("new value\nlast"), false);
                         editor.app_settings.auto_save = false;
                         editor.styles.ui.spec.animations_enabled = false;
                         editor.source_mode = mode == 1;
@@ -3911,8 +3858,7 @@ mod tests {
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
                     let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some("new value\nlast"), false);
-                    editor.embedded_editor = false;
+                        EditorView::new_with_mode(cx, true, Some("new value\nlast"), false);
                     editor.app_settings.auto_save = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
@@ -4001,9 +3947,7 @@ mod tests {
             ] {
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
-                        let mut editor =
-                            EditorView::new_with_mode(cx, true, false, Some(current), false);
-                        editor.embedded_editor = false;
+                        let mut editor = EditorView::new_with_mode(cx, true, Some(current), false);
                         editor.styles.ui.spec.animations_enabled = false;
                         let index = editor.active_tab_index().unwrap();
                         editor.tab_state.tabs[index].history.saved_text = Some(saved.into());
@@ -4048,8 +3992,7 @@ mod tests {
                     let editor = cx.update(|cx| {
                         cx.new(|cx| {
                             let mut editor =
-                                EditorView::new_with_mode(cx, true, false, Some(&source), false);
-                            editor.embedded_editor = false;
+                                EditorView::new_with_mode(cx, true, Some(&source), false);
                             editor.styles.ui.spec.animations_enabled = false;
                             editor
                         })
@@ -4120,9 +4063,7 @@ mod tests {
             let source = "paragraph\n\n".repeat(160);
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(&source), false);
-                    editor.embedded_editor = false;
+                    let editor = EditorView::new_with_mode(cx, true, Some(&source), false);
                     editor
                 })
             });
@@ -4165,9 +4106,7 @@ mod tests {
             );
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(&source), false);
-                    editor.embedded_editor = false;
+                    let editor = EditorView::new_with_mode(cx, true, Some(&source), false);
                     editor
                 })
             });
@@ -4223,9 +4162,7 @@ mod tests {
             let source = format!("word\n{}word", "paragraph\n\n".repeat(150));
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(&source), false);
-                    editor.embedded_editor = false;
+                    let editor = EditorView::new_with_mode(cx, true, Some(&source), false);
                     editor
                 })
             });
@@ -4281,9 +4218,8 @@ mod tests {
             ] {
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
-                        let mut editor =
-                            EditorView::new_with_mode(cx, true, read_only, Some(source), false);
-                        editor.reading_mode = reading;
+                        let mut editor = EditorView::new_with_mode(cx, true, Some(source), false);
+                        editor.reading_mode = reading || read_only;
                         editor.source_mode = source_mode;
                         editor
                     })
@@ -4315,8 +4251,7 @@ mod tests {
             for source in ["| A | B |\n| --- | --- |\n| one | two |"] {
                 let editor = cx.update(|cx| {
                     cx.new(|cx| {
-                        let editor =
-                            EditorView::new_with_mode(cx, true, false, Some(source), false);
+                        let editor = EditorView::new_with_mode(cx, true, Some(source), false);
                         editor
                     })
                 });
@@ -4382,7 +4317,10 @@ mod tests {
                 for source in ["![image](image.png)"] {
                     let editor = cx.update(|_, cx| {
                         cx.new(|cx| {
-                            EditorView::new_with_mode(cx, true, read_only, Some(source), false)
+                            let mut editor =
+                                EditorView::new_with_mode(cx, true, Some(source), false);
+                            editor.reading_mode = read_only;
+                            editor
                         })
                     });
                     let (line, cache_key) = cx.update(|_, cx| {
@@ -4457,9 +4395,8 @@ mod tests {
             cx: &mut gpui::TestAppContext,
         ) {
             let cx = cx.add_empty_window();
-            let editor = cx.update(|_, cx| {
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false))
-            });
+            let editor = cx
+                .update(|_, cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
             cx.update(|_, cx| {
                 editor.update(cx, |editor, _| {
                     editor.tab_state.tabs[0].file_kind = Some(FileKind::Image);

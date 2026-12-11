@@ -400,9 +400,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use gpui::AppContext;
-        let editor = cx.update(|cx| {
-            cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("draft"), false))
-        });
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some("draft"), false)));
         editor.update(cx, |editor, cx| {
             let style = editor.styles.utility_export_copy_button();
             assert!(style.selected.foreground.a > style.normal.foreground.a);

@@ -310,7 +310,6 @@ impl EditorView {
             || !self.active_tab_is_markdown()
             || self.context_menu.is_some()
             || self.is_selecting
-            || self.embedded_editor
             || line >= self.buffer.line_count()
         {
             return;

@@ -110,8 +110,8 @@ mod resource_menu_tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use gpui::AppContext as _;
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         editor.update(cx, |editor, _| {
             editor.file_list.visible = true;
             editor.sidebar.items_cache = Rc::new(Vec::new());
@@ -169,8 +169,8 @@ mod resource_menu_tests {
     #[gpui::test]
     fn clipboard_and_batch_stars_share_resource_state(cx: &mut gpui::TestAppContext) {
         use gpui::AppContext as _;
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         editor.update(cx, |editor, cx| {
             let local = ResourcePath::local(Path::new("local.md"));
             editor.set_local_file_tree_clipboard(FileClipboard {

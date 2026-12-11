@@ -14,8 +14,7 @@ pub(crate) struct Notification {
 #[gpui::test]
 fn localized_diagnostics_preserve_original_error_details(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext;
-    let editor =
-        cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+    let editor = cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
     editor.update(cx, |editor, cx| {
         let input = cx.new(|cx| {
             let mut input =

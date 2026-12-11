@@ -277,8 +277,7 @@ mod tests {
         use super::*;
 
         let (editor, overlay) = cx.update(|cx| {
-            let editor =
-                cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("text"), false));
+            let editor = cx.new(|cx| EditorView::new_with_mode(cx, true, Some("text"), false));
             let geometry = Rc::new(RefCell::new(CaretGeometrySnapshot {
                 line_diff_selection: Some(Default::default()),
                 ..Default::default()

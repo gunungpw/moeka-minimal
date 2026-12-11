@@ -44,9 +44,8 @@ impl EditorView {
 fn outline_state_follows_the_active_tab(cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext as _, point};
 
-    let editor = cx.update(|cx| {
-        cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("# Test"), false))
-    });
+    let editor =
+        cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some("# Test"), false)));
     editor.update(cx, |editor, cx| {
         let mut second = editor.tab_state.tabs[0].clone();
         second.id = "outline-test-second".to_string();

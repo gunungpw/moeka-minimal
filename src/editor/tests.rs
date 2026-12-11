@@ -237,13 +237,12 @@ use std::path::{Path, PathBuf};
 use super::{
     EditorView, LazyMarkdownDecorations, SparseLineGeometry, classify_file_kind_for_bytes,
     compute_incremental_markdown_decorations, edit_may_change_leading_indent,
-    editor_can_start_content_edit, editor_is_read_only, heading_matches_anchor,
-    line_display_transfer_line_bounds, markdown_plain_structural_edit_is_safe,
-    markdown_syntax_expansion_allowed, markdown_table_cell_from_paste, markdown_table_from_tsv,
-    new_lazy_markdown_decorations, normalize_ordered_list_numbers_in_buffer,
-    normalize_pasted_newlines, ordered_list_near_line, parse_lazy_markdown_range,
-    resolve_markdown_target_path, should_use_lazy_markdown_reparse, split_external_paths,
-    split_markdown_target, text_tab_is_dirty, unique_import_path,
+    editor_can_start_content_edit, heading_matches_anchor, line_display_transfer_line_bounds,
+    markdown_plain_structural_edit_is_safe, markdown_syntax_expansion_allowed,
+    markdown_table_cell_from_paste, markdown_table_from_tsv, new_lazy_markdown_decorations,
+    normalize_ordered_list_numbers_in_buffer, normalize_pasted_newlines, ordered_list_near_line,
+    parse_lazy_markdown_range, resolve_markdown_target_path, should_use_lazy_markdown_reparse,
+    split_external_paths, split_markdown_target, text_tab_is_dirty, unique_import_path,
 };
 use crate::buffer::Buffer;
 use crate::markdown::{BlockType, parse_decorations};
@@ -490,18 +489,11 @@ fn source_markdown_lazy_projection_updates_only_parsed_rows() {
 
 #[test]
 fn reading_mode_is_read_only_and_keeps_markdown_syntax_folded() {
-    assert!(editor_is_read_only(false, true));
-    assert!(!markdown_syntax_expansion_allowed(false, true));
+    assert!(!markdown_syntax_expansion_allowed(true));
+    assert!(markdown_syntax_expansion_allowed(false));
 
-    assert!(editor_is_read_only(true, false));
-    assert!(!markdown_syntax_expansion_allowed(true, false));
-
-    assert!(!editor_is_read_only(false, false));
-    assert!(markdown_syntax_expansion_allowed(false, false));
-
-    assert!(editor_can_start_content_edit(false, true));
-    assert!(!editor_can_start_content_edit(true, true));
-    assert!(!editor_can_start_content_edit(false, false));
+    assert!(editor_can_start_content_edit(true));
+    assert!(!editor_can_start_content_edit(false));
 }
 
 #[test]

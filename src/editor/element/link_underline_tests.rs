@@ -147,7 +147,7 @@ fn expanded_link_underlines_url_but_not_title_and_brightens_only_hovered_link(
     let snapshot = Rc::new(RefCell::new(Snapshot::default()));
     let editor = cx.update(|cx| {
         cx.new(|cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some(source), false);
+            let mut editor = EditorView::new_with_mode(cx, true, Some(source), false);
             editor.reading_mode = false;
             editor
                 .cursor
@@ -281,9 +281,8 @@ fn expanded_link_url_range_excludes_syntax_and_optional_title(cx: &mut gpui::Tes
             "https://a.example/路径(test)",
         ),
     ] {
-        let editor = cx.update(|cx| {
-            cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(source), false))
-        });
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(source), false)));
         let range = cx.update(|cx| {
             let editor = editor.read(cx);
             let decoration = &editor.decorations[0];
@@ -307,8 +306,7 @@ fn modifier_underlines_only_links_on_hovered_line(cx: &mut gpui::TestAppContext)
             let snapshot = Rc::new(RefCell::new(Snapshot::default()));
             let editor = cx.update(|cx| {
                 cx.new(|cx| {
-                    let mut editor =
-                        EditorView::new_with_mode(cx, true, false, Some(source), false);
+                    let mut editor = EditorView::new_with_mode(cx, true, Some(source), false);
                     editor.reading_mode = !expanded;
                     editor
                         .cursor
@@ -495,7 +493,7 @@ fn width_reflow_preserves_viewport_source_row(cx: &mut gpui::TestAppContext) {
         };
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(&source), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(&source), false);
                 if mode == "source" {
                     editor.source_mode = true;
                 } else if mode == "text" {
@@ -577,7 +575,7 @@ fn code_block_fold_icons_reveal_together_and_folded_icon_remains_visible(
     let source = "```rust\nfn main() {\n    run();\n}\nfn other() {\n    other();\n}\n```\nafter";
     let editor = cx.update(|cx| {
         cx.new(|cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some(source), false);
+            let mut editor = EditorView::new_with_mode(cx, true, Some(source), false);
             editor.cursor = Cursor::new();
             editor
         })
@@ -781,7 +779,7 @@ fn local_fold_code_controls_and_table_typing_preserve_viewport(cx: &mut gpui::Te
     );
     let editor = cx.update(|cx| {
         cx.new(|cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some(&source), false);
+            let mut editor = EditorView::new_with_mode(cx, true, Some(&source), false);
             editor.cursor = Cursor::new();
             editor
         })
@@ -985,9 +983,8 @@ fn local_fold_code_controls_and_table_typing_preserve_viewport(cx: &mut gpui::Te
 
 #[gpui::test]
 fn width_reflow_anchor_yields_to_navigation_and_stale_identity(cx: &mut gpui::TestAppContext) {
-    let editor = cx.update(|cx| {
-        cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("one\n\ntwo\n"), false))
-    });
+    let editor = cx
+        .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some("one\n\ntwo\n"), false)));
     cx.update(|cx| {
         editor.update(cx, |editor, _| {
             editor.last_viewport_height = 600.0;

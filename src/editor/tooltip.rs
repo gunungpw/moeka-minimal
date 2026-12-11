@@ -511,9 +511,8 @@ mod tests {
         use super::*;
         use gpui::AppContext;
         let cx = cx.add_empty_window();
-        let editor = cx.update(|_, cx| {
-            cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false))
-        });
+        let editor =
+            cx.update(|_, cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         let title = TooltipTitle {
             text: format!("Title\n/{}note.md", "long-directory/".repeat(20)).into(),
             bold_first_line: true,
@@ -547,9 +546,8 @@ mod tests {
         use super::*;
         use gpui::AppContext;
         let cx = cx.add_empty_window();
-        let editor = cx.update(|_, cx| {
-            cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false))
-        });
+        let editor =
+            cx.update(|_, cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         for scale in [1.0, 1.5, 2.0] {
             cx.update(|_, cx| editor.update(cx, |editor, _| editor.ui_scale = scale));
             for (text, bold, shortcut) in [

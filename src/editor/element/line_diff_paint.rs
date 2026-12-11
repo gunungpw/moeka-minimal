@@ -120,7 +120,7 @@ mod line_diff_feedback_tests {
     ) {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.styles.ui.spec.animations_enabled = false;
                 editor.line_diff = line_diff::TextLineDiff::between("a\nz", "a\nfirst\nsecond\nz");
                 editor
@@ -279,8 +279,7 @@ mod line_diff_feedback_tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor =
-                    EditorView::new_with_mode(cx, true, false, Some("new value\nlast"), false);
-                editor.embedded_editor = false;
+                    EditorView::new_with_mode(cx, true, Some("new value\nlast"), false);
                 editor.app_settings.auto_save = false;
                 editor.styles.ui.spec.animations_enabled = false;
                 let index = editor.active_tab_index().unwrap();
@@ -392,7 +391,7 @@ mod line_diff_feedback_tests {
         let clock = crate::ui::motion::test_clock::Clock::new();
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some("text"), false);
                 editor.styles.ui.spec.animations_enabled = true;
                 editor.styles.line_diff.feedback_duration = Duration::from_millis(200);
                 editor

@@ -24,7 +24,7 @@ mod tests {
         moeka_fs::local::native::create_dir(&target).unwrap();
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = directory.path().to_path_buf();
                 editor.expanded_dirs.insert(editor.sidebar.root.clone());
                 editor.sidebar.selected_paths.insert(source.clone());
@@ -92,7 +92,7 @@ mod tests {
         let local = directory.path().join("same.md");
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
@@ -129,7 +129,7 @@ mod tests {
     ) {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
@@ -228,7 +228,7 @@ mod tests {
         let root = PathBuf::from("workspace");
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
                 editor.sidebar.visible = true;
@@ -305,7 +305,7 @@ mod tests {
         let resource = moeka_fs::path::ResourcePath::local(&root);
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = root.clone();
                 editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
@@ -352,7 +352,7 @@ mod tests {
         }
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = roots[0].clone();
                 editor.expanded_dirs.insert(roots[0].clone());
                 editor.sidebar.visible = true;
@@ -419,7 +419,7 @@ mod tests {
         moeka_fs::local::native::create_dir(&root).unwrap();
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
                 editor.sidebar.visible = true;
@@ -469,7 +469,7 @@ mod tests {
         let child_resource = moeka_fs::path::ResourcePath::local(&child);
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = root.clone();
                 editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
@@ -533,7 +533,7 @@ mod tests {
         moeka_fs::local::native::create_dir(&root).unwrap();
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
                 editor.sidebar.root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
                 editor.sidebar.visible = true;

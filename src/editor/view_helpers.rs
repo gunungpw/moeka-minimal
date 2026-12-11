@@ -482,22 +482,12 @@ fn plain_text_decorations(text: &str) -> Vec<LineDecoration> {
     decorations
 }
 
-pub(super) fn editor_is_read_only(embedded_read_only: bool, reading_mode: bool) -> bool {
-    embedded_read_only || reading_mode
+pub(super) fn editor_can_start_content_edit(supports_text_buffer: bool) -> bool {
+    supports_text_buffer
 }
 
-pub(super) fn editor_can_start_content_edit(
-    embedded_read_only: bool,
-    supports_text_buffer: bool,
-) -> bool {
-    !embedded_read_only && supports_text_buffer
-}
-
-pub(super) fn markdown_syntax_expansion_allowed(
-    embedded_read_only: bool,
-    reading_mode: bool,
-) -> bool {
-    !embedded_read_only && !reading_mode
+pub(super) fn markdown_syntax_expansion_allowed(reading_mode: bool) -> bool {
+    !reading_mode
 }
 
 pub(super) fn edit_may_change_leading_indent(

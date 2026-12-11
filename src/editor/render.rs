@@ -72,8 +72,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
         let (editor, cx) = cx.add_window_view(|_, cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
-            editor.embedded_editor = false;
+            let mut editor = EditorView::new_with_mode(cx, true, Some("text"), false);
             editor.sidebar.root = root;
             editor.sidebar.visible = true;
             editor.styles.ui.spec.animations_enabled = false;
@@ -151,8 +150,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
         let (editor, cx) = cx.add_window_view(|_, cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
-            editor.embedded_editor = false;
+            let mut editor = EditorView::new_with_mode(cx, true, Some("text"), false);
             editor.styles.ui.spec.animations_enabled = false;
             editor.sidebar.root = root.clone();
             editor.sidebar.visible = true;
@@ -174,8 +172,7 @@ mod tests {
         use super::*;
 
         let (editor, cx) = cx.add_window_view(|_, cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-            editor.embedded_editor = false;
+            let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
             editor.ui_language = UiLanguage::English;
             editor.styles.ui.spec.animations_enabled = false;
             editor.tab_state.tabs.clear();
@@ -212,8 +209,7 @@ mod tests {
         use super::*;
 
         let (editor, cx) = cx.add_window_view(|_, cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-            editor.embedded_editor = false;
+            let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
             editor.tab_state.tabs.clear();
             editor.tab_state.active_tab_id = None;
             editor
@@ -811,7 +807,7 @@ impl Render for EditorView {
             root_window_radius
         };
         let editor = cx.entity().clone();
-        let global_mouse_listeners = (!self.embedded_editor).then(|| {
+        let global_mouse_listeners = Some({
             canvas(
                 |_, _, _| (),
                 move |_, _, window, _cx| {
@@ -1577,15 +1573,13 @@ impl Render for EditorView {
                     )
                 }),
         )
-        .when(!self.embedded_editor, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left(px(self.window_controls_leading_inset()))
-                    .top(px(-1.0))
-                    .child(self.render_global_sidebar_button(false, cx)),
-            )
-        })
+        .child(
+            div()
+                .absolute()
+                .left(px(self.window_controls_leading_inset()))
+                .top(px(-1.0))
+                .child(self.render_global_sidebar_button(false, cx)),
+        )
         .when(pointer_dragging, |this| {
             let indicator_line = if self.sidebar.resizing {
                 let iw = self.scaled(self.styles.sidebar.sidebar_resize_active_indicator_width_px);

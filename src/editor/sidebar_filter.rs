@@ -683,8 +683,8 @@ mod tests {
             )])
         });
 
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         let stars: Vec<PathBuf> = [
             "workspace/DESPUÉS.md",
             "workspace/中文.txt",
@@ -851,8 +851,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use gpui::AppContext;
-        let editor = cx
-            .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+        let editor =
+            cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
         let input = editor.update(cx, |editor, cx| {
             editor.sidebar.root = "workspace".into();
             editor.expanded_dirs = HashSet::from([editor.sidebar.root.clone()]);

@@ -167,16 +167,6 @@ pub struct EditorView {
     pub cursor: Cursor,
     pub(crate) extra_cursors: Vec<Cursor>,
     pub(crate) focus_handle: FocusHandle,
-    pub(crate) embedded_editor: bool,
-    /// Layout-accurate content height recorded during element prepaint, used
-    /// by embedded containers so their measured height never
-    /// oscillates between estimated and shaped layouts while typing.
-    pub(crate) embedded_content_height: Cell<f32>,
-    /// Read-only embedded editors follow the newest content
-    /// while the view rests at the bottom; scrolling up detaches, scrolling
-    /// back to the bottom re-attaches.
-    pub(crate) embedded_stick_to_bottom: bool,
-    pub(crate) embedded_read_only: bool,
     pub(crate) theme_kind: ThemeKind,
     pub(crate) editor_theme_mode: EditorThemeMode,
     pub(crate) theme: Theme,
@@ -658,10 +648,8 @@ impl EditorView {
 
 impl Drop for EditorView {
     fn drop(&mut self) {
-        if !self.embedded_editor {
-            self.flush_recovery_files();
-            session_store::flush_session_writes();
-        }
+        self.flush_recovery_files();
+        session_store::flush_session_writes();
         let diagnostics = self.runtime_profile_diagnostics();
         if let Some(profiler) = self.runtime_profiler.take()
             && let Err(error) = profiler.stop_with_diagnostics("drop", Some(diagnostics))
@@ -673,17 +661,16 @@ impl Drop for EditorView {
 
 impl EditorView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self::new_with_mode(cx, false, false, None, true)
+        Self::new_with_mode(cx, false, None, true)
     }
 
     pub(crate) fn new_without_session(cx: &mut Context<Self>) -> Self {
-        Self::new_with_mode(cx, false, false, None, false)
+        Self::new_with_mode(cx, false, None, false)
     }
 
     fn new_with_mode(
         cx: &mut Context<Self>,
-        embedded_editor: bool,
-        embedded_read_only: bool,
+        detached: bool,
         initial_text: Option<&str>,
         restore_session: bool,
     ) -> Self {
@@ -691,7 +678,7 @@ impl EditorView {
         let expanded_dirs = HashSet::new();
         let sidebar_error = None;
         let app_settings = AppSettings::load();
-        let runtime_profiler = if embedded_editor {
+        let runtime_profiler = if detached {
             None
         } else {
             match profiler::RuntimeProfiler::start_from_env() {
@@ -702,7 +689,7 @@ impl EditorView {
                 }
             }
         };
-        if !embedded_editor {
+        if !detached {
             settings_panel::apply_app_icon_to_dock();
         }
         let ui_language = app_settings.ui_language();
@@ -715,15 +702,15 @@ impl EditorView {
         }
         let welcome_file_kind = welcome_tab.file_kind.clone();
         let buffer = Buffer::from_text(&welcome_tab.snapshot.text);
-        // A non-embedded editor immediately restores its session (or opens the
+        // A main editor immediately restores its session (or opens the
         // launch file) and reparses, so parsing the placeholder document here
         // would be thrown away before the first frame.
-        let mut decorations = if embedded_editor {
+        let mut decorations = if detached {
             markdown::parse_decorations(buffer.text())
         } else {
             Vec::new()
         };
-        if embedded_editor {
+        if detached {
             fold::decorate_empty_front_matter(&buffer, &mut decorations);
         }
         let theme_kind = app_settings.theme_kind();
@@ -761,10 +748,9 @@ impl EditorView {
         styles.editor.editor_heading_cjk_font_family = styles.editor.editor_body_cjk_font_family;
         styles.editor.editor_monospace_font_family =
             crate::platform::fonts::intern_family(&app_settings.code_font);
-        if embedded_editor {
-            // Panel-embedded editors (agent transcript/composer) use compact
-            // chrome: tight padding, full-width wrapping, and a smaller body
-            // font tuned for the utility panel.
+        if detached {
+            // Detached test editors use compact chrome: tight padding,
+            // full-width wrapping, and a smaller body font.
             styles.editor.editor_font_size_px = 12.0;
             styles.editor.editor_h1_font_size_px = 15.0;
             styles.editor.editor_h2_font_size_px = 14.0;
@@ -772,18 +758,11 @@ impl EditorView {
             styles.editor.editor_h4_font_size_px = 12.0;
             styles.editor.editor_h5_font_size_px = 12.0;
             styles.editor.editor_h6_font_size_px = 12.0;
-            if embedded_read_only {
-                styles.editor.editor_padding_left_px = 12.0;
-                styles.editor.editor_padding_right_px = 12.0;
-                styles.editor.editor_padding_top_px = 10.0;
-                styles.editor.editor_padding_bottom_px = 12.0;
-            } else {
-                // Composer: compact, equal padding on all four sides.
-                styles.editor.editor_padding_left_px = 8.0;
-                styles.editor.editor_padding_right_px = 8.0;
-                styles.editor.editor_padding_top_px = 8.0;
-                styles.editor.editor_padding_bottom_px = 8.0;
-            }
+            // Composer: compact, equal padding on all four sides.
+            styles.editor.editor_padding_left_px = 8.0;
+            styles.editor.editor_padding_right_px = 8.0;
+            styles.editor.editor_padding_top_px = 8.0;
+            styles.editor.editor_padding_bottom_px = 8.0;
             styles.editor.editor_max_width_px = 4096.0;
             styles.editor.editor_paragraph_line_height_factor = 1.5;
             styles.editor.editor_heading_line_height_factor = 1.4;
@@ -798,10 +777,6 @@ impl EditorView {
             cursor: Cursor::new(),
             extra_cursors: Vec::new(),
             focus_handle: cx.focus_handle(),
-            embedded_editor,
-            embedded_content_height: Cell::new(0.0),
-            embedded_stick_to_bottom: true,
-            embedded_read_only,
             theme_kind,
             editor_theme_mode,
             theme,
@@ -1324,7 +1299,7 @@ impl EditorView {
         this.last_content_left = this.padding_left();
         this.last_text_width =
             (init_max_width - this.padding_left() - this.padding_right()).max(this.scaled(120.0));
-        if !embedded_editor {
+        if !detached {
             session_store::initialize_session_runtime(cx);
             if restore_session {
                 session_store::restore_session(&mut this, cx);
@@ -1340,16 +1315,16 @@ impl EditorView {
             this.cursor.offset = this.buffer.len();
             this.cursor.anchor = this.buffer.len();
         }
-        if !embedded_editor {
+        if !detached {
             this.start_watching(cx);
         }
-        if !embedded_editor {
+        if !detached {
             this.ensure_font_size_editor(cx);
             this.ensure_ui_font_size_editor(cx);
         }
         this.toolbar_opacity = this.desired_toolbar_opacity();
         this.toolbar_opacity_target = this.toolbar_opacity;
-        if !embedded_editor {
+        if !detached {
             let (_, keybinding_warnings) =
                 shortcut::keybinding_overrides(&this.app_settings.keybindings);
             for warning in keybinding_warnings {
@@ -2002,9 +1977,6 @@ impl EditorView {
     }
 
     pub(crate) fn start_watching(&mut self, cx: &mut Context<Self>) {
-        if self.embedded_editor {
-            return;
-        }
         // Workspace switch/close also enters here when the service is running.
         // Abandon only the async waiter/lifetime token, never native state. A
         // local root must not reuse a service still blocked on the old mount.
@@ -4787,14 +4759,11 @@ impl EditorView {
     }
 
     pub(crate) fn active_tab_is_read_only(&self) -> bool {
-        editor_is_read_only(self.embedded_read_only, self.reading_mode)
+        self.reading_mode
     }
 
     pub(crate) fn active_tab_can_start_content_edit(&self) -> bool {
-        editor_can_start_content_edit(
-            self.embedded_read_only,
-            self.active_tab_supports_text_buffer(),
-        )
+        editor_can_start_content_edit(self.active_tab_supports_text_buffer())
     }
 
     pub(crate) fn begin_content_edit(&mut self, cx: &mut Context<Self>) -> bool {
@@ -4814,8 +4783,7 @@ impl EditorView {
     }
 
     pub(crate) fn markdown_syntax_expansion_allowed(&self) -> bool {
-        !self.source_mode
-            && markdown_syntax_expansion_allowed(self.embedded_read_only, self.reading_mode)
+        !self.source_mode && markdown_syntax_expansion_allowed(self.reading_mode)
     }
 
     pub(crate) fn active_image_view_state(&self) -> Option<ImageViewState> {

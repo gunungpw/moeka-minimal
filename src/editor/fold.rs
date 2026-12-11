@@ -2279,7 +2279,6 @@ mod tests {
                 super::EditorView::new_with_mode(
                     cx,
                     true,
-                    false,
                     Some("```rust\nfn main() {\n    run();\n}\nnext();\n```\nafter"),
                     false,
                 )

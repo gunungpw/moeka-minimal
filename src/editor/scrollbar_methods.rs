@@ -148,13 +148,7 @@ impl EditorView {
 
         let track_top = self.editor_scrollbar_track_top();
         let viewport_height = self.editor_scrollbar_track_height();
-        let total_content_height = if self.embedded_editor {
-            self.total_content_height()
-                .max(self.embedded_content_height.get())
-        } else {
-            self.total_content_height()
-        }
-        .max(1.0);
+        let total_content_height = self.total_content_height().max(1.0);
         let max_scroll = self.editor_scrollbar_max_scroll();
         if max_scroll <= 0.0 {
             return None;

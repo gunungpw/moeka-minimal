@@ -222,8 +222,7 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
     };
     let yaml = serde_yaml_ng::to_string(&config).unwrap();
     let config: config_store::SessionsFile = serde_yaml_ng::from_str(&yaml).unwrap();
-    let editor =
-        cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
+    let editor = cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
     editor.update(cx, |editor, cx| {
         restore_session_config(editor, config, cx);
         assert_eq!(editor.sidebar.root, roots[1]);

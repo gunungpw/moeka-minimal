@@ -112,7 +112,7 @@ fn preview_overlay_dispatches_magnify_and_scroll(cx: &mut gpui::TestAppContext) 
     let cx = cx.add_empty_window();
     let editor = cx.update(|_, cx| {
         cx.new(|cx| {
-            let mut editor = EditorView::new_with_mode(cx, true, false, Some("# Test"), false);
+            let mut editor = EditorView::new_with_mode(cx, true, Some("# Test"), false);
             editor.image_cache.insert(
                 "test".into(),
                 Some(Arc::new(gpui::RenderImage::new([image::Frame::new(
