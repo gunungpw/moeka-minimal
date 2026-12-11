@@ -1,6 +1,6 @@
 pub(crate) use moeka_session::app_settings;
 mod assets;
-mod attachments;
+pub(crate) use moeka_attachments as attachments;
 mod auto_save;
 mod caret;
 mod clipboard_methods;

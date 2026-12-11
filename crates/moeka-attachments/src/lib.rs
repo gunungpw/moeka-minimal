@@ -1,14 +1,25 @@
+//! Attachment policies, workspace link indexing/rewriting, and
+//! markdown path encoding. Extracted from the binary crate;
+//! behaviour unchanged.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 
-use crate::markdown::{LocalLinkSyntax, parse_local_link_targets};
+use moeka_fs::search::should_skip_path;
+use moeka_markdown::markdown::{LocalLinkSyntax, parse_local_link_targets};
+use moeka_platform::fs_task;
+use moeka_session::app_settings::AppSettings;
+use moeka_session::atomic_write::atomic_write;
 
-use super::{AppSettings, file_ops, should_skip_path};
+#[cfg(not(target_os = "macos"))]
+use moeka_platform::security_scope::{start_access, stop_access};
+#[cfg(target_os = "macos")]
+use moeka_platform_macos::security_scope::{start_access, stop_access};
 
-pub(crate) const MARKDOWN_PATH_ENCODE_SET: &AsciiSet = &CONTROLS
+pub const MARKDOWN_PATH_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
     .add(b'#')
@@ -28,7 +39,7 @@ pub(crate) const MARKDOWN_PATH_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'}');
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AttachmentLocation {
+pub enum AttachmentLocation {
     CurrentFile,
     WorkspaceRoot,
     WorkspaceFolder,
@@ -49,7 +60,7 @@ impl AttachmentLocation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AttachmentLinkSyntax {
+pub enum AttachmentLinkSyntax {
     Markdown,
     WikiLink,
 }
@@ -64,7 +75,7 @@ impl AttachmentLinkSyntax {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AttachmentPathStyle {
+pub enum AttachmentPathStyle {
     Relative,
     WorkspaceAbsolute,
     Shortest,
@@ -83,7 +94,7 @@ impl AttachmentPathStyle {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AttachmentPolicy {
+pub struct AttachmentPolicy {
     pub location: AttachmentLocation,
     pub folder: String,
     pub folder_template: Option<String>,
@@ -92,13 +103,13 @@ pub(crate) struct AttachmentPolicy {
     pub automatically_update_links: bool,
 }
 
-pub(crate) struct AttachmentPolicyAccess {
+pub struct AttachmentPolicyAccess {
     policy: AttachmentPolicy,
     scoped_path: Option<PathBuf>,
 }
 
 impl AttachmentPolicyAccess {
-    pub(crate) fn policy(&self) -> &AttachmentPolicy {
+    pub fn policy(&self) -> &AttachmentPolicy {
         &self.policy
     }
 }
@@ -106,7 +117,7 @@ impl AttachmentPolicyAccess {
 impl Drop for AttachmentPolicyAccess {
     fn drop(&mut self) {
         if let Some(path) = self.scoped_path.as_deref() {
-            crate::platform::security_scope::stop_access(path);
+            stop_access(path);
         }
     }
 }
@@ -114,7 +125,7 @@ impl Drop for AttachmentPolicyAccess {
 /// Attachment policy for the configured settings (moved from
 /// `AppSettings::attachment_policy` when settings moved to
 /// moeka-session; the policy types stay here).
-pub(crate) fn attachment_policy_for(settings: &AppSettings) -> AttachmentPolicy {
+pub fn attachment_policy_for(settings: &AppSettings) -> AttachmentPolicy {
     let mut policy = AttachmentPolicy::from_settings(
         &settings.attachment_location,
         &settings.attachment_folder,
@@ -129,7 +140,7 @@ pub(crate) fn attachment_policy_for(settings: &AppSettings) -> AttachmentPolicy 
 
 /// Workspace-relative link policy for the configured settings
 /// (moved from `AppSettings::workspace_link_policy`).
-pub(crate) fn workspace_link_policy_for(settings: &AppSettings) -> AttachmentPolicy {
+pub fn workspace_link_policy_for(settings: &AppSettings) -> AttachmentPolicy {
     AttachmentPolicy::from_settings(
         "workspace_folder",
         &settings.attachment_folder,
@@ -140,7 +151,7 @@ pub(crate) fn workspace_link_policy_for(settings: &AppSettings) -> AttachmentPol
     )
 }
 impl AttachmentPolicy {
-    pub(crate) fn from_settings(
+    pub fn from_settings(
         location: &str,
         folder: &str,
         external_folder: &str,
@@ -171,9 +182,9 @@ impl AttachmentPolicy {
         }
     }
 
-    pub(crate) fn access(mut self, bookmark: &str) -> AttachmentPolicyAccess {
+    pub fn access(mut self, bookmark: &str) -> AttachmentPolicyAccess {
         let scoped_path = (self.location == AttachmentLocation::ExternalFolder)
-            .then(|| crate::platform::security_scope::start_access(bookmark))
+            .then(|| start_access(bookmark))
             .flatten();
         if let Some(path) = scoped_path.as_ref() {
             self.folder = path.to_string_lossy().into_owned();
@@ -184,28 +195,20 @@ impl AttachmentPolicy {
         }
     }
 
-    pub(crate) fn target_directory(
-        &self,
-        workspace_root: &Path,
-        current_file: &Path,
-    ) -> Result<PathBuf> {
+    pub fn target_directory(&self, workspace_root: &Path, current_file: &Path) -> Result<PathBuf> {
         let target = self.preview_directory(workspace_root, current_file)?;
         if self.location == AttachmentLocation::ExternalFolder {
             let metadata = moeka_fs::local::native::metadata(&self.folder)
-                .with_context(|| crate::i18n::runtime::rt!(InspectPath, self.folder))?;
+                .with_context(|| moeka_i18n::runtime::rt!(InspectPath, self.folder))?;
             if !metadata.is_dir() {
-                bail!(crate::i18n::runtime::RuntimeText::NotDirectory.to_string());
+                bail!(moeka_i18n::runtime::RuntimeText::NotDirectory.to_string());
             }
         }
         self.validate_directory_boundary(workspace_root, current_file, &target)?;
         Ok(target)
     }
 
-    pub(crate) fn preview_directory(
-        &self,
-        workspace_root: &Path,
-        current_file: &Path,
-    ) -> Result<PathBuf> {
+    pub fn preview_directory(&self, workspace_root: &Path, current_file: &Path) -> Result<PathBuf> {
         let base = self.base_directory(workspace_root, current_file)?;
         let folder = if let Some(template) = self.folder_template.as_deref() {
             expand_attachment_folder_template(template, current_file)?
@@ -223,7 +226,7 @@ impl AttachmentPolicy {
     fn base_directory(&self, workspace_root: &Path, current_file: &Path) -> Result<PathBuf> {
         let current_dir = current_file
             .parent()
-            .ok_or_else(|| anyhow!(crate::i18n::runtime::RuntimeText::ParentMissing.to_string()))?;
+            .ok_or_else(|| anyhow!(moeka_i18n::runtime::RuntimeText::ParentMissing.to_string()))?;
         // No workspace open (standalone file): fall back to the document's
         // folder so imports land next to the note instead of relative to
         // the process working directory, which may not be writable.
@@ -253,14 +256,14 @@ impl AttachmentPolicy {
             AttachmentLocation::ExternalFolder => {
                 let target = PathBuf::from(&self.folder);
                 if !target.is_absolute() {
-                    bail!(crate::i18n::runtime::RuntimeText::AbsolutePathRequired.to_string());
+                    bail!(moeka_i18n::runtime::RuntimeText::AbsolutePathRequired.to_string());
                 }
                 target
             }
         })
     }
 
-    pub(crate) fn validate_directory_boundary(
+    pub fn validate_directory_boundary(
         &self,
         workspace_root: &Path,
         current_file: &Path,
@@ -271,39 +274,37 @@ impl AttachmentPolicy {
         }
         let base = self.base_directory(workspace_root, current_file)?;
         let canonical_base = moeka_fs::local::native::canonicalize(&base)
-            .with_context(|| crate::i18n::runtime::rt!(InspectPath, base.display()))?;
+            .with_context(|| moeka_i18n::runtime::rt!(InspectPath, base.display()))?;
         let relative = target
             .strip_prefix(&base)
-            .context(crate::i18n::runtime::RuntimeText::AttachmentOutsideBase.to_string())?;
+            .context(moeka_i18n::runtime::RuntimeText::AttachmentOutsideBase.to_string())?;
         let mut ancestor = base;
         for component in relative.components() {
-            crate::platform::fs_task::check_deadline()?;
+            fs_task::check_deadline()?;
             ancestor.push(component);
             match moeka_fs::local::native::symlink_metadata(&ancestor) {
                 Ok(_) => {
                     let resolved =
                         moeka_fs::local::native::canonicalize(&ancestor).with_context(|| {
-                            crate::i18n::runtime::rt!(InspectPath, ancestor.display())
+                            moeka_i18n::runtime::rt!(InspectPath, ancestor.display())
                         })?;
                     if !resolved.starts_with(&canonical_base) {
-                        bail!(crate::i18n::runtime::rt!(
+                        bail!(moeka_i18n::runtime::rt!(
                             AttachmentOutsideBase,
                             ancestor.display()
                         ));
                     }
                     if !moeka_fs::local::native::metadata(&resolved)
-                        .with_context(|| {
-                            crate::i18n::runtime::rt!(InspectPath, ancestor.display())
-                        })?
+                        .with_context(|| moeka_i18n::runtime::rt!(InspectPath, ancestor.display()))?
                         .is_dir()
                     {
-                        bail!(crate::i18n::runtime::rt!(NotDirectory, ancestor.display()));
+                        bail!(moeka_i18n::runtime::rt!(NotDirectory, ancestor.display()));
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
                 Err(error) => {
                     return Err(error).with_context(|| {
-                        crate::i18n::runtime::rt!(InspectPath, ancestor.display())
+                        moeka_i18n::runtime::rt!(InspectPath, ancestor.display())
                     });
                 }
             }
@@ -311,7 +312,7 @@ impl AttachmentPolicy {
         Ok(())
     }
 
-    pub(crate) fn reference_for(
+    pub fn reference_for(
         &self,
         workspace_root: &Path,
         source_file: &Path,
@@ -342,7 +343,7 @@ impl AttachmentPolicy {
         })
     }
 
-    pub(crate) fn target_for(
+    pub fn target_for(
         &self,
         workspace_root: &Path,
         source_file: &Path,
@@ -359,14 +360,14 @@ impl AttachmentPolicy {
         let target = match self.path_style {
             AttachmentPathStyle::Relative => {
                 let source_dir = source_file.parent().ok_or_else(|| {
-                    anyhow!(crate::i18n::runtime::RuntimeText::ParentMissing.to_string())
+                    anyhow!(moeka_i18n::runtime::RuntimeText::ParentMissing.to_string())
                 })?;
                 relative_path(source_dir, target_file)
-                    .ok_or_else(|| anyhow!(crate::i18n::runtime::RuntimeText::InvalidPath))?
+                    .ok_or_else(|| anyhow!(moeka_i18n::runtime::RuntimeText::InvalidPath))?
             }
             AttachmentPathStyle::WorkspaceAbsolute => target_file
                 .strip_prefix(effective_root)
-                .context(crate::i18n::runtime::RuntimeText::OutsideWorkspace.to_string())?
+                .context(moeka_i18n::runtime::RuntimeText::OutsideWorkspace.to_string())?
                 .to_path_buf(),
             AttachmentPathStyle::Shortest => index
                 .and_then(|index| index.shortest_unique_path(target_file))
@@ -377,11 +378,11 @@ impl AttachmentPolicy {
                         .map(Path::to_path_buf)
                 })
                 .ok_or_else(|| {
-                    anyhow!(crate::i18n::runtime::RuntimeText::OutsideWorkspace.to_string())
+                    anyhow!(moeka_i18n::runtime::RuntimeText::OutsideWorkspace.to_string())
                 })?,
             AttachmentPathStyle::FileUrl => {
-                return crate::platform::paths::path_to_file_url(target_file).ok_or_else(|| {
-                    anyhow!(crate::i18n::runtime::RuntimeText::AbsolutePathRequired.to_string())
+                return moeka_platform::file_url::path_to_file_url(target_file).ok_or_else(|| {
+                    anyhow!(moeka_i18n::runtime::RuntimeText::AbsolutePathRequired.to_string())
                 });
             }
         };
@@ -402,40 +403,40 @@ impl AttachmentPolicy {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct WorkspaceLinkIndex {
+pub struct WorkspaceLinkIndex {
     root: PathBuf,
     files: Vec<PathBuf>,
     relative_paths: HashMap<PathBuf, PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PathMapping {
+pub struct PathMapping {
     pub old_path: PathBuf,
     pub new_path: PathBuf,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct WorkspaceRewriteContext {
+pub struct WorkspaceRewriteContext {
     root: PathBuf,
     index: WorkspaceLinkIndex,
     documents: Vec<(PathBuf, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct WorkspaceLinkRewrite {
+pub struct WorkspaceLinkRewrite {
     pub old_path: PathBuf,
     pub new_path: PathBuf,
     pub text: String,
 }
 
 impl PathMapping {
-    pub(crate) fn new(old_path: PathBuf, new_path: PathBuf) -> Self {
+    pub fn new(old_path: PathBuf, new_path: PathBuf) -> Self {
         Self { old_path, new_path }
     }
 }
 
 impl WorkspaceRewriteContext {
-    pub(crate) fn plan(
+    pub fn plan(
         &self,
         mappings: &[PathMapping],
         policy: &AttachmentPolicy,
@@ -463,13 +464,13 @@ impl WorkspaceRewriteContext {
     }
 }
 
-pub(crate) fn write_text_atomically(path: &Path, text: &str) -> Result<()> {
-    file_ops::atomic_write(path, text.as_bytes())
-        .with_context(|| crate::i18n::runtime::rt!(WriteFile, path.display()))
+pub fn write_text_atomically(path: &Path, text: &str) -> Result<()> {
+    atomic_write(path, text.as_bytes())
+        .with_context(|| moeka_i18n::runtime::rt!(WriteFile, path.display()))
 }
 
 impl WorkspaceLinkIndex {
-    pub(crate) fn build(root: &Path) -> Self {
+    pub fn build(root: &Path) -> Self {
         let mut files = Vec::new();
         if let Err(error) =
             collect_workspace_files(root, &mut files, &mut HashSet::new(), &mut |error| {
@@ -482,13 +483,13 @@ impl WorkspaceLinkIndex {
         Self::from_files(root, files)
     }
 
-    pub(crate) fn build_checked(root: &Path) -> std::io::Result<Self> {
+    pub fn build_checked(root: &Path) -> std::io::Result<Self> {
         let mut files = Vec::new();
         collect_workspace_files(root, &mut files, &mut HashSet::new(), &mut Err)?;
         Ok(Self::from_files(root, files))
     }
 
-    pub(crate) fn resolve_direct(root: &Path, source: &Path, target: &str) -> Option<PathBuf> {
+    pub fn resolve_direct(root: &Path, source: &Path, target: &str) -> Option<PathBuf> {
         Self {
             root: root.to_path_buf(),
             ..Self::default()
@@ -512,7 +513,7 @@ impl WorkspaceLinkIndex {
         }
     }
 
-    pub(crate) fn shortest_unique_path(&self, target: &Path) -> Option<PathBuf> {
+    pub fn shortest_unique_path(&self, target: &Path) -> Option<PathBuf> {
         let relative = self.relative_paths.get(target)?;
         let components: Vec<_> = relative.components().collect();
         for component_count in 1..=components.len() {
@@ -532,12 +533,12 @@ impl WorkspaceLinkIndex {
         Some(relative.clone())
     }
 
-    pub(crate) fn resolve(&self, source_file: Option<&Path>, raw_target: &str) -> Option<PathBuf> {
+    pub fn resolve(&self, source_file: Option<&Path>, raw_target: &str) -> Option<PathBuf> {
         let raw_path = raw_target
             .split_once('#')
             .map_or(raw_target, |(path, _)| path);
-        if crate::platform::paths::is_file_url(raw_path) {
-            let path = crate::platform::paths::path_from_file_url(raw_path)?;
+        if moeka_platform::file_url::is_file_url(raw_path) {
+            let path = moeka_platform::file_url::path_from_file_url(raw_path)?;
             return moeka_fs::local::native::metadata(&path)
                 .is_ok()
                 .then_some(path);
@@ -614,7 +615,7 @@ impl WorkspaceLinkIndex {
     }
 }
 
-pub(crate) fn rewrite_local_links_for_move(
+pub fn rewrite_local_links_for_move(
     text: &str,
     workspace_root: &Path,
     source_before: &Path,
@@ -722,14 +723,14 @@ fn ensure_file_in_workspace(workspace_root: &Path, current_file: &Path) -> Resul
     if workspace_root.as_os_str().is_empty() || current_file.starts_with(workspace_root) {
         Ok(())
     } else {
-        bail!(crate::i18n::runtime::RuntimeText::OutsideWorkspace)
+        bail!(moeka_i18n::runtime::RuntimeText::OutsideWorkspace)
     }
 }
 
 fn validate_relative_folder(folder: &str) -> Result<PathBuf> {
     let trimmed = folder.trim().trim_matches('/');
     if trimmed.is_empty() {
-        bail!(crate::i18n::runtime::RuntimeText::FolderEmpty.to_string());
+        bail!(moeka_i18n::runtime::RuntimeText::FolderEmpty.to_string());
     }
     let path = Path::new(trimmed);
     let mut normalized = PathBuf::new();
@@ -738,18 +739,18 @@ fn validate_relative_folder(folder: &str) -> Result<PathBuf> {
             Component::Normal(component) => normalized.push(component),
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                bail!(crate::i18n::runtime::RuntimeText::RelativeFolderRequired.to_string())
+                bail!(moeka_i18n::runtime::RuntimeText::RelativeFolderRequired.to_string())
             }
         }
     }
     if normalized.as_os_str().is_empty() {
-        bail!(crate::i18n::runtime::RuntimeText::FolderEmpty.to_string());
+        bail!(moeka_i18n::runtime::RuntimeText::FolderEmpty.to_string());
     }
     Ok(normalized)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AttachmentTemplateError {
+pub enum AttachmentTemplateError {
     Variable,
     Path,
     FileName,
@@ -757,7 +758,7 @@ pub(crate) enum AttachmentTemplateError {
 }
 
 impl AttachmentTemplateError {
-    pub(crate) fn label_key(self) -> &'static str {
+    pub fn label_key(self) -> &'static str {
         match self {
             Self::Variable => "template_error_variable",
             Self::Path => "template_error_path",
@@ -806,7 +807,7 @@ fn valid_template_component(value: &str) -> bool {
         })
 }
 
-pub(crate) fn expand_folder_template(
+pub fn expand_folder_template(
     template: &str,
     mut variable: impl FnMut(&str) -> Result<String, AttachmentTemplateError>,
 ) -> Result<PathBuf, AttachmentTemplateError> {
@@ -844,13 +845,11 @@ pub(crate) fn expand_folder_template(
     Ok(path)
 }
 
-pub(crate) fn validate_attachment_folder_template(
-    template: &str,
-) -> Result<(), AttachmentTemplateError> {
+pub fn validate_attachment_folder_template(template: &str) -> Result<(), AttachmentTemplateError> {
     expand_folder_template(template, |_| Ok("example".to_string())).map(|_| ())
 }
 
-pub(crate) fn expand_attachment_folder_template(
+pub fn expand_attachment_folder_template(
     template: &str,
     current_file: &Path,
 ) -> Result<PathBuf, AttachmentTemplateError> {
@@ -875,7 +874,7 @@ fn collect_workspace_files(
     ancestors: &mut HashSet<PathBuf>,
     on_error: &mut impl FnMut(std::io::Error) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    crate::platform::fs_task::check_deadline()?;
+    fs_task::check_deadline()?;
     let entries = match moeka_fs::local::native::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) => return on_error(error),
@@ -895,7 +894,7 @@ fn collect_workspace_files(
                 continue;
             }
         };
-        crate::platform::fs_task::check_deadline()?;
+        fs_task::check_deadline()?;
         let path = entry.path();
         let kind = match entry.file_type() {
             Ok(kind) => kind,
@@ -914,7 +913,7 @@ fn collect_workspace_files(
                         continue;
                     }
                 });
-        crate::platform::fs_task::check_deadline()?;
+        fs_task::check_deadline()?;
         if should_skip_path(&path, is_directory) {
             continue;
         }
@@ -1217,8 +1216,8 @@ mod tests {
                 .unwrap_err();
             assert!(
                 error.to_string().contains(
-                    crate::i18n::runtime::RuntimeText::AttachmentOutsideBase
-                        .text(crate::i18n::UiLanguage::English)
+                    moeka_i18n::runtime::RuntimeText::AttachmentOutsideBase
+                        .text(moeka_i18n::UiLanguage::English)
                 ),
                 "{error:#}"
             );
@@ -1263,7 +1262,7 @@ mod tests {
                 .unwrap(),
             format!(
                 "![]({})",
-                crate::platform::paths::path_to_file_url(&image).unwrap()
+                moeka_platform::file_url::path_to_file_url(&image).unwrap()
             )
         );
         let wiki_setting = AttachmentPolicy::from_settings(
@@ -1281,7 +1280,7 @@ mod tests {
                 .unwrap(),
             format!(
                 "![]({})",
-                crate::platform::paths::path_to_file_url(&image).unwrap()
+                moeka_platform::file_url::path_to_file_url(&image).unwrap()
             )
         );
     }
@@ -1481,7 +1480,7 @@ mod tests {
 mod attachment_policy_settings_tests {
     use super::*;
 
-    use crate::editor::AppSettings;
+    use moeka_session::app_settings::AppSettings;
 
     #[test]
     fn attachment_policy_respects_link_settings_and_preserves_defaults() {

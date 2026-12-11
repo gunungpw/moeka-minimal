@@ -1,0 +1,24 @@
+[package]
+name = "moeka-attachments"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Attachment policies and workspace link index for Moeka"
+
+[dependencies]
+anyhow = "1"
+moeka-fs = { path = "../moeka-fs" }
+moeka-i18n = { path = "../moeka-i18n" }
+moeka-markdown = { path = "../moeka-markdown" }
+moeka-platform = { path = "../moeka-platform" }
+moeka-session = { path = "../moeka-session" }
+percent-encoding = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+moeka-platform-macos = { path = "../moeka-platform-macos" }
+
+[dev-dependencies]
+serde_yaml_ng = "0.10"
+tempfile = "3"

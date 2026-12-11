@@ -9,6 +9,7 @@ members = [
     "crates/moeka-fold",
     "crates/moeka-search",
     "crates/moeka-watch",
+    "crates/moeka-attachments",
     "crates/moeka-platform",
     "crates/moeka-platform-linux",
     "crates/moeka-platform-macos",
@@ -58,6 +59,7 @@ moeka-session = { path = "crates/moeka-session" }
 moeka-fold = { path = "crates/moeka-fold" }
 moeka-search = { path = "crates/moeka-search" }
 moeka-watch = { path = "crates/moeka-watch" }
+moeka-attachments = { path = "crates/moeka-attachments" }
 moeka-text = { path = "crates/moeka-text" }
 moeka-theme = { path = "crates/moeka-theme" }
 moeka-ui = { path = "crates/moeka-ui" }

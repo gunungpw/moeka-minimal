@@ -4,6 +4,6 @@
 //! use the no-op stub in `moeka-platform`.
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) use moeka_platform::security_scope::{start_access, stop_access};
+pub(crate) use moeka_platform::security_scope::start_access;
 #[cfg(target_os = "macos")]
-pub(crate) use moeka_platform_macos::security_scope::{bookmark_for, start_access, stop_access};
+pub(crate) use moeka_platform_macos::security_scope::{bookmark_for, start_access};
