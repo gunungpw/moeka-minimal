@@ -78,7 +78,7 @@ impl EditorView {
         if let Some(resource) = resource {
             self.export_resource(resource, target, cx);
         } else {
-            let text = if self.active_tab_id.as_deref() == Some(tab_id) {
+            let text = if self.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 self.buffer.text().to_string()
             } else {
                 tab.snapshot.text.clone()
@@ -178,7 +178,7 @@ impl EditorView {
             self.current_file_path.clone(),
             self.buffer.text().to_string(),
             target,
-            self.active_tab_id.clone(),
+            self.tab_state.active_tab_id.clone(),
             cx,
         );
     }
@@ -186,7 +186,7 @@ impl EditorView {
     fn export_copy_identity(&self) -> CopiedExport {
         CopiedExport {
             pane: self.current_pane_id(),
-            tab: self.active_tab_id.clone(),
+            tab: self.tab_state.active_tab_id.clone(),
             path: self.current_file_path.clone(),
         }
     }
@@ -238,7 +238,7 @@ impl EditorView {
         };
         let source_is_active = tab_id.as_ref().map_or_else(
             || source_file_path.is_some() && self.current_file_path == source_file_path,
-            |id| self.active_tab_id.as_ref() == Some(id),
+            |id| self.tab_state.active_tab_id.as_ref() == Some(id),
         );
         let feedback =
             (target == ExportTarget::Clipboard && source_is_active && self.buffer.text() == text)
@@ -413,9 +413,12 @@ mod tests {
             editor.copied_export.as_mut().unwrap().pane += 1;
             assert!(!editor.export_is_copied());
             editor.copied_export = Some(feedback);
-            let tab = editor.active_tab_id.replace("different-tab".into());
+            let tab = editor
+                .tab_state
+                .active_tab_id
+                .replace("different-tab".into());
             assert!(!editor.export_is_copied());
-            editor.active_tab_id = tab;
+            editor.tab_state.active_tab_id = tab;
             editor.current_file_path = Some("different.md".into());
             assert!(!editor.export_is_copied());
             editor.current_file_path = None;

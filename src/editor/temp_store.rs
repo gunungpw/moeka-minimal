@@ -11,22 +11,22 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return;
         };
-        if self.tabs[index].kind != TabKind::Editor {
+        if self.tab_state.tabs[index].kind != TabKind::Editor {
             return;
         }
-        if !self.tabs[index]
+        if !self.tab_state.tabs[index]
             .file_kind
             .as_ref()
             .is_some_and(FileKind::supports_text_buffer)
         {
             return;
         }
-        if !self.tabs[index].is_dirty {
+        if !self.tab_state.tabs[index].is_dirty {
             return;
         }
 
         // Recovery must not depend on a remote auto-save completing successfully.
-        let tab_id = self.tabs[index].id.clone();
+        let tab_id = self.tab_state.tabs[index].id.clone();
         let task_tab_id = tab_id.clone();
         let epoch = self
             .temp_save_epochs
@@ -59,18 +59,18 @@ impl EditorView {
             self.with_pane(owner, |this| this.persist_recovery_for_tab(&tab_id));
             return;
         }
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+        let Some(index) = self.tab_state.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
-        if !self.tabs[index].is_dirty {
+        if !self.tab_state.tabs[index].is_dirty {
             return;
         }
-        let snapshot = if self.active_tab_id.as_deref() == Some(tab_id) {
+        let snapshot = if self.tab_state.active_tab_id.as_deref() == Some(tab_id) {
             self.current_snapshot()
         } else {
-            self.tabs[index].snapshot.clone()
+            self.tab_state.tabs[index].snapshot.clone()
         };
-        update_tab_recovery(&mut self.tabs[index], snapshot);
+        update_tab_recovery(&mut self.tab_state.tabs[index], snapshot);
         session_store::persist_session(self);
     }
 }

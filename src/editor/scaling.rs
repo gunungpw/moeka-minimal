@@ -487,8 +487,8 @@ impl EditorView {
         next_panel: Option<RightUtilityPanel>,
         cx: &mut Context<Self>,
     ) {
-        let previous_panel = self.utility_panel;
-        self.utility_panel = next_panel;
+        let previous_panel = self.right_panel.utility_panel;
+        self.right_panel.utility_panel = next_panel;
 
         if next_panel == Some(RightUtilityPanel::Info) {
             self.invalidate_info_panel_cache();
@@ -499,7 +499,7 @@ impl EditorView {
         let is_type_switch =
             previous_panel.is_some() && next_panel.is_some() && previous_panel != next_panel;
         if is_type_switch {
-            self.displayed_utility_panel = next_panel;
+            self.right_panel.displayed_utility_panel = next_panel;
             self.set_utility_panel_width_immediately(self.utility_panel_target_width());
         } else {
             self.sync_utility_panel_width_animation(cx);
@@ -1159,7 +1159,7 @@ impl EditorView {
                 state.horizontal_offset
             };
             if (desired_offset - state.horizontal_offset).abs() > 0.5 {
-                if let Some(tab_id) = self.active_tab_id.as_ref()
+                if let Some(tab_id) = self.tab_state.active_tab_id.as_ref()
                     && let Some(state) = self
                         .code_block_display_overrides
                         .get_mut(tab_id)
@@ -1332,7 +1332,7 @@ impl EditorView {
         }
         let epoch = self.scroll_anim_epoch;
         let pane_id = self.current_pane_id();
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let cursor_offset = self.cursor.offset;
         cx.notify();
 
@@ -1352,7 +1352,7 @@ impl EditorView {
                         }
                         let mut scroll_changed = false;
                         let keep = this.with_pane_if_alive(pane_id, |editor| {
-                            if editor.active_tab_id != tab_id
+                            if editor.tab_state.active_tab_id != tab_id
                                 || editor.cursor.offset != cursor_offset
                             {
                                 return false;
@@ -1400,8 +1400,8 @@ impl EditorView {
                 }
             }
             let _ = this.update(cx, |this, _| {
-                if this.outline_navigation_epoch == Some(epoch) {
-                    this.outline_navigation_epoch = None;
+                if this.right_panel.navigation_epoch == Some(epoch) {
+                    this.right_panel.navigation_epoch = None;
                 }
             });
         })
@@ -1415,7 +1415,7 @@ impl EditorView {
         // with heading jumps also keeps preview refreshes from cancelling center.
         begin_cursor_center_epoch(
             &mut self.scroll_anim_epoch,
-            &mut self.outline_navigation_epoch,
+            &mut self.right_panel.navigation_epoch,
         );
         self.fold_scroll_guard = None;
         self.pending_preview_reveal = None;
@@ -1480,7 +1480,7 @@ impl EditorView {
             self.embedded_stick_to_bottom = false;
         }
         self.prepare_cursor_center_navigation();
-        self.outline_navigation_epoch = None;
+        self.right_panel.navigation_epoch = None;
         let target = self.cursor_center_layout_scroll_target();
         self.scroll_offset = target;
         self.clamp_scroll();
@@ -1858,7 +1858,7 @@ impl EditorView {
             self.pending_center_cursor_in_view_immediately = false;
             self.center_cursor_confirm_frames = 0;
             self.source_word_wrap = !self.source_word_wrap;
-            if let Some(tab_id) = self.active_tab_id.as_ref() {
+            if let Some(tab_id) = self.tab_state.active_tab_id.as_ref() {
                 self.non_markdown_horizontal_scroll_states.remove(tab_id);
             }
             self.clear_active_tab_layout_cache();
@@ -1875,13 +1875,13 @@ impl EditorView {
         }
         self.editor_left_aligned = !self.editor_left_aligned;
         if !self.editor_left_aligned
-            && let Some(tab_id) = self.active_tab_id.as_ref()
+            && let Some(tab_id) = self.tab_state.active_tab_id.as_ref()
         {
             self.non_markdown_horizontal_scroll_states.remove(tab_id);
         }
         self.layout_dirty = true;
         if let Some(index) = self.active_tab_index() {
-            self.tabs[index].editor_left_aligned = self.editor_left_aligned;
+            self.tab_state.tabs[index].editor_left_aligned = self.editor_left_aligned;
             session_store::persist_session(self);
         }
         cx.notify();
@@ -1919,8 +1919,8 @@ impl EditorView {
         // Keep the saved alignment preference untouched. Source presentation
         // forces left alignment independently and releases it on exit.
         if let Some(index) = self.active_tab_index() {
-            self.tabs[index].reading_mode = self.reading_mode;
-            self.tabs[index].source_mode = self.source_mode;
+            self.tab_state.tabs[index].reading_mode = self.reading_mode;
+            self.tab_state.tabs[index].source_mode = self.source_mode;
         }
         self.table_source = None;
         self.pending_code_fence = None;
@@ -1952,7 +1952,7 @@ impl EditorView {
             .as_ref()
             .is_some_and(|anchor| {
                 anchor.is_current(
-                    self.active_tab_id.as_deref(),
+                    self.tab_state.active_tab_id.as_deref(),
                     self.cursor,
                     self.scroll_anim_epoch,
                 )
@@ -1987,7 +1987,7 @@ impl EditorView {
         if self.last_viewport_height <= 0.0 {
             return None;
         }
-        let tab_id = self.active_tab_id.clone()?;
+        let tab_id = self.tab_state.active_tab_id.clone()?;
         let existing = self
             .document_mode_scroll_anchor
             .as_ref()
@@ -2070,13 +2070,13 @@ impl EditorView {
             || self.fold_scroll_guard.is_some()
             || self.editor_scrollbar_drag.is_some()
             || super::outline::outline_navigation_in_progress(
-                self.outline_navigation_epoch,
+                self.right_panel.navigation_epoch,
                 self.scroll_anim_epoch,
             )
         {
             return;
         }
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
         let (offset, screen_y) = self.document_mode_viewport_anchor();
@@ -2134,7 +2134,7 @@ impl EditorView {
             return false;
         };
         if !anchor.is_current(
-            self.active_tab_id.as_deref(),
+            self.tab_state.active_tab_id.as_deref(),
             self.cursor,
             self.scroll_anim_epoch,
         ) || self.pending_click_anchor.is_some()
@@ -2145,7 +2145,7 @@ impl EditorView {
             || self.fold_scroll_guard.is_some()
             || self.center_cursor_confirm_frames > 0
             || super::outline::outline_navigation_in_progress(
-                self.outline_navigation_epoch,
+                self.right_panel.navigation_epoch,
                 self.scroll_anim_epoch,
             )
         {
@@ -2172,7 +2172,7 @@ impl EditorView {
             return false;
         };
         if !anchor.is_current(
-            self.active_tab_id.as_deref(),
+            self.tab_state.active_tab_id.as_deref(),
             self.cursor,
             self.scroll_anim_epoch,
         ) {
@@ -2215,8 +2215,8 @@ impl EditorView {
         panel: RightUtilityPanel,
         cx: &mut Context<Self>,
     ) {
-        if self.utility_panel == Some(panel) {
-            self.utility_panel_resizing = false;
+        if self.right_panel.utility_panel == Some(panel) {
+            self.right_panel.utility_resizing = false;
             self.set_visible_utility_panel(None, cx);
             return;
         }

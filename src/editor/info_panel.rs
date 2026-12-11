@@ -295,6 +295,7 @@ impl EditorView {
         let (line_display_cached, line_display_estimated_bytes) =
             estimate_line_display_cache(&self.line_display_info);
         let (tab_layout_cached_slots, tab_layout_cached_lines, tab_layout_estimated_bytes) = self
+            .tab_state
             .tab_layout_cache
             .values()
             .fold((0usize, 0usize, 0usize), |acc, (lines, _)| {
@@ -302,7 +303,8 @@ impl EditorView {
                 (acc.0 + lines.len(), acc.1 + cached, acc.2 + bytes)
             });
         let (info_panel_primary_rows, info_panel_reference_items) = self
-            .info_panel_cache_result
+            .right_panel
+            .info_cache_result
             .as_ref()
             .and_then(|result| result.as_ref())
             .map(|data| {
@@ -319,7 +321,7 @@ impl EditorView {
         super::profiler::RuntimeProfileDiagnostics {
             mouse_move_events: self.runtime_profile_mouse_move_events,
             render_frames: self.runtime_profile_render_frames,
-            active_tab_id: self.active_tab_id.clone(),
+            active_tab_id: self.tab_state.active_tab_id.clone(),
             buffer_bytes: self.buffer.len(),
             buffer_lines: self.buffer.line_count(),
             decorations_len: self.decorations.len(),
@@ -328,7 +330,7 @@ impl EditorView {
             line_display_slots: self.line_display_info.len(),
             line_display_cached,
             line_display_estimated_bytes,
-            tab_layout_cached_tabs: self.tab_layout_cache.len(),
+            tab_layout_cached_tabs: self.tab_state.tab_layout_cache.len(),
             tab_layout_cached_slots,
             tab_layout_cached_lines,
             tab_layout_estimated_bytes,
@@ -338,20 +340,20 @@ impl EditorView {
                 .values()
                 .filter(|image| image.is_some())
                 .count(),
-            outline_heading_count: self.outline_headings_cache.borrow().len(),
+            outline_heading_count: self.right_panel.headings_cache.borrow().len(),
             info_panel_primary_rows,
             info_panel_reference_items,
             sidebar_items: self.sidebar.items_cache.len(),
-            file_list_items: self.file_list_items.len(),
+            file_list_items: self.file_list.items.len(),
             open_tabs: self.all_tabs().count(),
         }
     }
 
     pub(crate) fn invalidate_info_panel_cache(&mut self) {
-        self.info_panel_cache_tab_id = None;
-        self.info_panel_cache_result = None;
-        self.info_panel_refresh_epoch = self.info_panel_refresh_epoch.wrapping_add(1);
-        self.info_panel_refresh_task = None;
+        self.right_panel.info_cache_tab_id = None;
+        self.right_panel.info_cache_result = None;
+        self.right_panel.info_refresh_epoch = self.right_panel.info_refresh_epoch.wrapping_add(1);
+        self.right_panel.info_refresh_task = None;
     }
 
     pub(crate) fn invalidate_active_file_panel_caches(&mut self) {
@@ -359,21 +361,23 @@ impl EditorView {
     }
 
     fn cached_info_panel_data(&mut self, cx: &mut Context<Self>) -> Option<Arc<InfoPanelData>> {
-        let current_tab_id = self.active_tab_id.clone();
-        if self.info_panel_cache_tab_id != current_tab_id {
-            self.info_panel_refresh_epoch = self.info_panel_refresh_epoch.wrapping_add(1);
-            self.info_panel_refresh_task = None;
-            self.info_panel_cache_tab_id = current_tab_id.clone();
+        let current_tab_id = self.tab_state.active_tab_id.clone();
+        if self.right_panel.info_cache_tab_id != current_tab_id {
+            self.right_panel.info_refresh_epoch =
+                self.right_panel.info_refresh_epoch.wrapping_add(1);
+            self.right_panel.info_refresh_task = None;
+            self.right_panel.info_cache_tab_id = current_tab_id.clone();
             let defer_expensive = should_defer_info_panel_expensive_work(
                 self.active_tab_supports_text_buffer(),
                 self.buffer.line_count(),
             );
-            self.info_panel_cache_result =
+            self.right_panel.info_cache_result =
                 Some(self.collect_info_panel_data(!defer_expensive).map(Arc::new));
             self.schedule_info_panel_refresh(current_tab_id, defer_expensive, cx);
         }
 
-        self.info_panel_cache_result
+        self.right_panel
+            .info_cache_result
             .as_ref()
             .and_then(|result| result.as_ref().cloned())
     }
@@ -386,8 +390,8 @@ impl EditorView {
     ) {
         let text = count_words.then(|| self.buffer.text().to_string());
         let path = self.current_file_path.clone();
-        let epoch = self.info_panel_refresh_epoch;
-        self.info_panel_refresh_task = Some(cx.spawn(async move |this, cx| {
+        let epoch = self.right_panel.info_refresh_epoch;
+        self.right_panel.info_refresh_task = Some(cx.spawn(async move |this, cx| {
             let word_count = match text {
                 Some(text) => Some(
                     cx.background_executor()
@@ -407,8 +411,8 @@ impl EditorView {
                 None => Ok(None),
             };
             this.update(cx, |editor, cx| {
-                if editor.info_panel_refresh_epoch != epoch
-                    || editor.info_panel_cache_tab_id != tab_id
+                if editor.right_panel.info_refresh_epoch != epoch
+                    || editor.right_panel.info_cache_tab_id != tab_id
                 {
                     return;
                 }
@@ -436,7 +440,7 @@ impl EditorView {
                             format_file_size(metadata.len()),
                         )
                     });
-                if let Some(Some(data)) = editor.info_panel_cache_result.as_mut() {
+                if let Some(Some(data)) = editor.right_panel.info_cache_result.as_mut() {
                     let data = Arc::make_mut(data);
                     if let Some(word_count) = word_count {
                         data.primary_rows[4].value = word_count.to_string();
@@ -450,7 +454,7 @@ impl EditorView {
                 if let Err(error) = metadata {
                     editor.notify_diagnostic(error, cx);
                 }
-                editor.info_panel_refresh_task = None;
+                editor.right_panel.info_refresh_task = None;
                 cx.notify();
             })
             .ok();
@@ -703,7 +707,7 @@ impl EditorView {
 
     fn collect_info_panel_data(&self, include_expensive: bool) -> Option<InfoPanelData> {
         let active_index = self.active_tab_index()?;
-        let tab = self.tabs.get(active_index)?;
+        let tab = self.tab_state.tabs.get(active_index)?;
         let path = tab.path.as_deref();
         let relative_path = path
             .and_then(|path| self.relative_path_for_path(path))
@@ -988,7 +992,7 @@ impl EditorView {
         }
 
         let list_window = super::list_viewport::fixed_list_window(
-            &self.info_panel_scroll_handle,
+            &self.right_panel.info_scroll_handle,
             self.last_window_height,
             *content_y,
             item_height,
@@ -1019,7 +1023,7 @@ impl EditorView {
     }
 
     pub(crate) fn render_utility_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        match self.displayed_utility_panel {
+        match self.right_panel.displayed_utility_panel {
             Some(RightUtilityPanel::Info) => self.render_info_panel(cx),
             Some(RightUtilityPanel::Outline) => {
                 self.render_cached_panel(super::motion::PanelKind::Outline, cx)
@@ -1042,10 +1046,14 @@ impl EditorView {
         let section_title_height = self
             .scaled(ups.utility_panel_section_title_font_size_px + 8.0)
             .max(1.0);
-        let export_height = self.info_panel_export_height.get().unwrap_or_else(|| {
-            self.scaled(ups.utility_panel_button_height_px)
-                .max(item_height)
-        });
+        let export_height = self
+            .right_panel
+            .info_export_height
+            .get()
+            .unwrap_or_else(|| {
+                self.scaled(ups.utility_panel_button_height_px)
+                    .max(item_height)
+            });
         let mut content_y = top_spacer + header_height;
 
         let mut children: Vec<AnyElement> = vec![
@@ -1081,7 +1089,7 @@ impl EditorView {
                     self.scaled(ups.utility_panel_button_gap_px),
                 )
                 .on_children_prepainted({
-                    let height = self.info_panel_export_height.clone();
+                    let height = self.right_panel.info_export_height.clone();
                     let entity_id = cx.entity_id();
                     move |bounds: Vec<Bounds<Pixels>>, _, cx| {
                         if let Some(measured) = export_buttons_height(&bounds)
@@ -1162,8 +1170,8 @@ impl EditorView {
 
         let scrollbar = self.render_scrollbar_for_handle(
             PanelScrollbarKind::Info,
-            &self.info_panel_scroll_handle,
-            f32::from(self.info_panel_scroll_handle.bounds().size.height),
+            &self.right_panel.info_scroll_handle,
+            f32::from(self.right_panel.info_scroll_handle.bounds().size.height),
             0.0,
             self.scaled(self.styles.self_drawn.scrollbar.right_margin_px),
             cx,
@@ -1181,7 +1189,7 @@ impl EditorView {
                     .on_scroll(cx.listener(|this, _, _, cx| {
                         this.reveal_panel_scrollbar(PanelScrollbarKind::Info, cx);
                     }))
-                    .track_scroll(&self.info_panel_scroll_handle)
+                    .track_scroll(&self.right_panel.info_scroll_handle)
                     .flex()
                     .flex_col()
                     .children(children),

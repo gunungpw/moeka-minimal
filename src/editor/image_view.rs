@@ -36,7 +36,7 @@ impl ImageViewElement {
             let editor = self.editor.read(cx);
             let Some(tab) = editor
                 .active_tab_index()
-                .and_then(|index| editor.tabs.get(index))
+                .and_then(|index| editor.tab_state.tabs.get(index))
             else {
                 return ImageViewPrepaintState {
                     hitbox,

@@ -499,7 +499,7 @@ fn width_reflow_preserves_viewport_source_row(cx: &mut gpui::TestAppContext) {
                 if mode == "source" {
                     editor.source_mode = true;
                 } else if mode == "text" {
-                    editor.active_file_kind_cache = Some(FileKind::Text);
+                    editor.tab_state.active_file_kind_cache = Some(FileKind::Text);
                     editor.editor_left_aligned = true;
                     editor.reparse();
                 }
@@ -1002,7 +1002,7 @@ fn width_reflow_anchor_yields_to_navigation_and_stale_identity(cx: &mut gpui::Te
             assert!(!editor.restore_document_mode_scroll_anchor(true));
             assert!(editor.document_mode_scroll_anchor.is_none());
             editor.capture_width_reflow_scroll_anchor(240.0);
-            editor.active_tab_id = Some("different-tab".to_string());
+            editor.tab_state.active_tab_id = Some("different-tab".to_string());
             assert!(!editor.restore_document_mode_scroll_anchor(true));
             assert!(editor.document_mode_scroll_anchor.is_none());
         })

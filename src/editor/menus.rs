@@ -119,8 +119,8 @@ mod filesystem_free_menu_tests {
         });
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.tabs[0].path = Some(local.clone());
-                let id = editor.tabs[0].id.clone();
+                editor.tab_state.tabs[0].path = Some(local.clone());
+                let id = editor.tab_state.tabs[0].id.clone();
                 editor.open_context_menu(
                     ContextMenu {
                         position: gpui::point(px(0.0), px(0.0)),
@@ -218,8 +218,8 @@ mod filesystem_free_menu_tests {
         for path in [None, Some(PathBuf::from("/outside/note.txt"))] {
             cx.update(|_, cx| {
                 editor.update(cx, |editor, cx| {
-                    editor.tabs[0].path = path.clone();
-                    let tab_id = editor.tabs[0].id.clone();
+                    editor.tab_state.tabs[0].path = path.clone();
+                    let tab_id = editor.tab_state.tabs[0].id.clone();
                     editor.open_context_menu(
                         ContextMenu {
                             position: gpui::point(px(100.0), px(100.0)),
@@ -780,7 +780,7 @@ impl EditorView {
         self.format_more_trigger_bounds.set(None);
         self.export_trigger_bounds.set(None);
         // Menus opened from the FileList set this back to true right after.
-        self.file_list_menu_origin = false;
+        self.file_list.menu_origin = false;
         if clear_sidebar_edit {
             self.sidebar.edit = None;
         }
@@ -2181,7 +2181,7 @@ impl EditorView {
             return;
         };
         let pane_id = self.current_pane_id();
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let source_mode = self.source_mode;
         let query = self.buffer.text_for_range(start + 2..query_end).to_string();
         let root = self.sidebar.root.clone();
@@ -2209,7 +2209,7 @@ impl EditorView {
             .await;
             this.update(cx, |editor, cx| {
                 editor.with_pane_if_alive(pane_id, |editor| {
-                    if editor.active_tab_id != tab_id
+                    if editor.tab_state.active_tab_id != tab_id
                         || editor.source_mode != source_mode
                         || editor.active_tab_is_read_only()
                         || editor.wiki_link_start != Some(start)
@@ -4934,10 +4934,10 @@ impl EditorView {
                     ] {
                         items.push(self.render_context_menu_choice_item(
                             self.t(mode.label_key()),
-                            self.file_list_display_mode == mode,
+                            self.file_list.display_mode == mode,
                             cx,
                             move |this, _, cx| {
-                                this.file_list_display_mode = mode;
+                                this.file_list.display_mode = mode;
                                 this.app_settings.set_file_list_display_mode(mode);
                                 this.app_settings.save();
                                 this.context_menu = None;
@@ -5037,6 +5037,7 @@ impl EditorView {
             ContextMenuKind::Tab { tab_id } => {
                 let mut items = Vec::new();
                 let is_pinned = self
+                    .tab_state
                     .tabs
                     .iter()
                     .find(|t| t.id == *tab_id)

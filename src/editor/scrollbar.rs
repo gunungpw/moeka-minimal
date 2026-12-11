@@ -403,17 +403,19 @@ impl EditorView {
                 (metrics, self.last_window_height, 0.0)
             }
             PanelScrollbarKind::Info => {
-                let metrics =
-                    VerticalScrollbarMetrics::from_scroll_handle(&self.info_panel_scroll_handle)?;
-                let track_height_px = f32::from(self.info_panel_scroll_handle.bounds().size.height);
+                let metrics = VerticalScrollbarMetrics::from_scroll_handle(
+                    &self.right_panel.info_scroll_handle,
+                )?;
+                let track_height_px =
+                    f32::from(self.right_panel.info_scroll_handle.bounds().size.height);
                 (metrics, track_height_px, 0.0)
             }
             PanelScrollbarKind::Outline => {
                 let metrics = VerticalScrollbarMetrics::from_scroll_handle(
-                    &self.outline_panel_scroll_handle,
+                    &self.right_panel.panel_scroll_handle,
                 )?;
                 let track_height_px =
-                    f32::from(self.outline_panel_scroll_handle.bounds().size.height);
+                    f32::from(self.right_panel.panel_scroll_handle.bounds().size.height);
                 (metrics, track_height_px, 0.0)
             }
         };
@@ -457,7 +459,7 @@ impl EditorView {
     }
 
     fn active_file_list_scroll_handle(&self) -> &ScrollHandle {
-        &self.file_list_scroll_handle
+        &self.file_list.scroll_handle
     }
 
     pub(crate) fn sidebar_scrollbar_track_height(&self) -> f32 {
@@ -469,8 +471,8 @@ impl EditorView {
             PanelScrollbarKind::Sidebar => Some(self.active_sidebar_scrollbar_handle()),
             PanelScrollbarKind::WorkspaceSearch => Some(&self.workspace_search_scroll_handle),
             PanelScrollbarKind::FileList => Some(self.active_file_list_scroll_handle()),
-            PanelScrollbarKind::Info => Some(&self.info_panel_scroll_handle),
-            PanelScrollbarKind::Outline => Some(&self.outline_panel_scroll_handle),
+            PanelScrollbarKind::Info => Some(&self.right_panel.info_scroll_handle),
+            PanelScrollbarKind::Outline => Some(&self.right_panel.panel_scroll_handle),
         }
     }
 

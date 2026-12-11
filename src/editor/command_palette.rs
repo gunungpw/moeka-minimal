@@ -156,7 +156,7 @@ impl EditorView {
         if spec.id == super::shortcut::CommandId::PinTab
             && self
                 .active_tab_index()
-                .is_some_and(|index| self.tabs[index].is_pinned)
+                .is_some_and(|index| self.tab_state.tabs[index].is_pinned)
         {
             return self.t(TextKey::UnpinTab).into();
         }

@@ -96,7 +96,7 @@ impl EditorView {
         } else {
             SidebarEditMode::Rename { path, editor }
         });
-        self.sidebar.edit_in_file_list = !starred_surface && self.file_list_menu_origin;
+        self.sidebar.edit_in_file_list = !starred_surface && self.file_list.menu_origin;
         self.sidebar.edit_blur_sub = Some(blur_sub);
         self.context_menu = None;
         cx.notify();
@@ -262,17 +262,18 @@ impl EditorView {
         self.invalidate_sidebar_items_cache();
         for pane_id in self.pane_ids() {
             self.with_pane(pane_id, |this| {
-                this.tabs.retain(|tab| {
+                this.tab_state.tabs.retain(|tab| {
                     tab.path.as_ref().is_none_or(|candidate| {
                         !deleted.iter().any(|path| candidate.starts_with(path))
                     })
                 });
-                this.active_tab_index_cache.set(None);
-                if !this.tabs.is_empty() {
+                this.tab_state.active_tab_index_cache.set(None);
+                if !this.tab_state.tabs.is_empty() {
                     let active_still_exists = this
+                        .tab_state
                         .active_tab_id
                         .as_ref()
-                        .is_some_and(|id| this.tabs.iter().any(|tab| &tab.id == id));
+                        .is_some_and(|id| this.tab_state.tabs.iter().any(|tab| &tab.id == id));
                     if !active_still_exists {
                         this.activate_tab_by_index_without_persist(0, cx);
                     }
@@ -300,7 +301,7 @@ impl EditorView {
             self.sidebar.selection_anchor = None;
         }
 
-        if self.tabs.is_empty() {
+        if self.tab_state.tabs.is_empty() {
             self.create_scratch_tab(cx);
             return;
         }
@@ -336,13 +337,14 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let create_in_file_list = self.file_list_menu_origin;
+        let create_in_file_list = self.file_list.menu_origin;
         if create_in_file_list {
-            self.file_list_pending_reveal_path = None;
+            self.file_list.pending_reveal_path = None;
             // The filename input row renders at the top of the FileList.
-            self.pending_file_list_scroll_top.set(None);
-            let offset = self.file_list_scroll_handle.offset();
-            self.file_list_scroll_handle
+            self.file_list.pending_scroll_top.set(None);
+            let offset = self.file_list.scroll_handle.offset();
+            self.file_list
+                .scroll_handle
                 .set_offset(gpui::point(offset.x, gpui::px(0.0)));
         } else {
             let expanded_changed = self.expanded_dirs.insert(parent.clone());
@@ -376,7 +378,7 @@ impl EditorView {
             editor,
         });
         self.sidebar.edit_in_file_list = create_in_file_list;
-        self.file_list_menu_origin = false;
+        self.file_list.menu_origin = false;
         self.sidebar.edit_blur_sub = Some(blur_sub);
         self.context_menu = None;
         if !create_in_file_list {
@@ -565,7 +567,7 @@ impl EditorView {
         self.quick_open_index_root = None;
         self.quick_open_file_index.clear();
         if self.file_list_effective_dir() == parent {
-            self.file_list_dirty = true;
+            self.file_list.dirty = true;
         }
         self.set_file_list_dir_for_path(&new_path, cx);
         self.sidebar.selected_paths.clear();
@@ -837,8 +839,8 @@ impl EditorView {
         if let Some(reveal_path) = copied_paths.first().cloned() {
             self.reveal_path_in_sidebar(reveal_path.clone(), cx);
             if self.file_list_effective_dir() == target_dir {
-                self.file_list_pending_reveal_path = Some(reveal_path.clone());
-                self.file_list_dirty = true;
+                self.file_list.pending_reveal_path = Some(reveal_path.clone());
+                self.file_list.dirty = true;
             }
             self.sidebar.selected_paths = copied_paths.into_iter().collect();
             self.sidebar.focused_path = Some(reveal_path.clone());
@@ -997,8 +999,8 @@ impl EditorView {
         if let Some(reveal_path) = pasted_paths.first().cloned() {
             self.reveal_path_in_sidebar(reveal_path.clone(), cx);
             if self.file_list_effective_dir() == target_dir {
-                self.file_list_pending_reveal_path = Some(reveal_path.clone());
-                self.file_list_dirty = true;
+                self.file_list.pending_reveal_path = Some(reveal_path.clone());
+                self.file_list.dirty = true;
             }
             self.sidebar.selected_paths = pasted_paths.into_iter().collect();
             self.sidebar.focused_path = Some(reveal_path.clone());
@@ -1081,8 +1083,8 @@ impl EditorView {
         fs_task::register_workspace_root(&path);
         self.sidebar.root = path.clone();
         self.reset_sidebar_filter(cx);
-        self.file_list_dir = path.clone();
-        self.file_list_loaded_dir = None;
+        self.file_list.dir = path.clone();
+        self.file_list.loaded_dir = None;
         self.sidebar.visible = true;
         self.sidebar.resizing = false;
         self.workspace_search_visible = false;
@@ -1119,11 +1121,12 @@ impl EditorView {
         self.invalidate_sidebar_items_cache();
         self.sidebar.pending_scroll_top.set(None);
         self.sidebar.pending_scroll_anchor = None;
-        self.pending_file_list_scroll_top.set(None);
+        self.file_list.pending_scroll_top.set(None);
         self.sidebar
             .scroll_handle
             .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
-        self.file_list_scroll_handle
+        self.file_list
+            .scroll_handle
             .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         self.context_menu = None;
         self.start_watching(cx);

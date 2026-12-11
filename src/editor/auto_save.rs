@@ -27,7 +27,7 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return false;
         };
-        let tab = &self.tabs[index];
+        let tab = &self.tab_state.tabs[index];
         should_auto_save(
             self.app_settings.auto_save,
             tab.kind == TabKind::Editor,
@@ -46,9 +46,9 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return;
         };
-        let tab_id = self.tabs[index].id.clone();
+        let tab_id = self.tab_state.tabs[index].id.clone();
         self.schedule_temp_save_for_active_tab(cx);
-        if self.tabs[index]
+        if self.tab_state.tabs[index]
             .path
             .as_deref()
             .is_some_and(|path| !file_ops::DocumentSave::auto_save_allowed(path))
@@ -121,7 +121,8 @@ impl EditorView {
                     if token.is_latest() {
                         editor.finish_auto_save(&task_tab_id, epoch, path, snapshot, result, cx);
                     }
-                    if confirmed && editor.active_tab_id.as_deref() == Some(&task_tab_id) {
+                    if confirmed && editor.tab_state.active_tab_id.as_deref() == Some(&task_tab_id)
+                    {
                         // Edits made while a known-successful write was running
                         // can be saved next. Uncertain outcomes never reschedule.
                         editor.schedule_auto_save_for_active_tab(cx);
@@ -145,8 +146,12 @@ impl EditorView {
         }
         let owner = self.pane_id_for_tab(tab_id)?;
         self.with_pane(owner, |editor| {
-            let index = editor.tabs.iter().position(|tab| tab.id == tab_id)?;
-            let tab = &editor.tabs[index];
+            let index = editor
+                .tab_state
+                .tabs
+                .iter()
+                .position(|tab| tab.id == tab_id)?;
+            let tab = &editor.tab_state.tabs[index];
             if !should_auto_save(
                 editor.app_settings.auto_save,
                 tab.kind == TabKind::Editor,
@@ -162,7 +167,7 @@ impl EditorView {
             if !file_ops::DocumentSave::auto_save_allowed(&path) {
                 return None;
             }
-            let snapshot = if editor.active_tab_id.as_deref() == Some(tab_id) {
+            let snapshot = if editor.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 editor.current_snapshot()
             } else {
                 tab.snapshot.clone()
@@ -201,29 +206,34 @@ impl EditorView {
             return;
         };
         let saved = self.with_pane(owner, |editor| {
-            let Some(index) = editor.tabs.iter().position(|tab| tab.id == tab_id) else {
+            let Some(index) = editor
+                .tab_state
+                .tabs
+                .iter()
+                .position(|tab| tab.id == tab_id)
+            else {
                 return false;
             };
             if !editor.app_settings.auto_save
-                || !editor.tabs[index].is_dirty
-                || editor.tabs[index].path.as_ref() != Some(&path)
+                || !editor.tab_state.tabs[index].is_dirty
+                || editor.tab_state.tabs[index].path.as_ref() != Some(&path)
             {
                 return false;
             }
-            editor.tabs[index].history.saved_text = Some(snapshot.text.clone());
+            editor.tab_state.tabs[index].history.saved_text = Some(snapshot.text.clone());
             editor.refresh_line_diff();
-            let current_text = if editor.active_tab_id.as_deref() == Some(tab_id) {
+            let current_text = if editor.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 editor.buffer.text()
             } else {
-                &editor.tabs[index].snapshot.text
+                &editor.tab_state.tabs[index].snapshot.text
             };
             if current_text != snapshot.text {
-                editor.tabs[index].recovery.source_content_hash =
+                editor.tab_state.tabs[index].recovery.source_content_hash =
                     Some(file_ops::content_hash(snapshot.text.as_bytes()));
                 return false;
             }
-            editor.tabs[index].is_dirty = false;
-            editor.tabs[index].set_snapshot(snapshot);
+            editor.tab_state.tabs[index].is_dirty = false;
+            editor.tab_state.tabs[index].set_snapshot(snapshot);
             editor.clear_temp_recovery_for_tab(tab_id);
             true
         });

@@ -660,7 +660,7 @@ impl EditorView {
         // clear after a possible workspace switch, which invalidates caches.
         self.sidebar.pending_scroll_top.set(None);
         self.sidebar.pending_scroll_anchor = None;
-        self.pending_file_list_scroll_top.set(None);
+        self.file_list.pending_scroll_top.set(None);
         self.sidebar.pending_reveal_path = Some(path.clone());
 
         let mut expanded_changed = switched_workspace;
@@ -682,7 +682,7 @@ impl EditorView {
 
         self.set_file_list_dir_for_path(&path, cx);
         if centered {
-            self.file_list_pending_reveal_centered = true;
+            self.file_list.pending_reveal_centered = true;
         }
         self.sidebar.selected_paths.clear();
         self.sidebar.selected_paths.insert(path.clone());

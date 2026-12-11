@@ -2378,6 +2378,18 @@ mod tests {
     };
 
     #[test]
+    fn svg_bytes_rasterize_rect_fill() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"><rect width="4" height="3" fill="#ff0000"/></svg>"##;
+        let image = super::load_render_image_from_bytes(svg, Some("svg")).unwrap();
+        let size = image.size(0);
+        assert_eq!((size.width.0, size.height.0), (4, 3));
+        // Rendered frames are stored BGRA, so opaque red reads as 0,0,255,255.
+        let bytes = image.as_bytes(0).unwrap();
+        assert!(bytes.chunks_exact(4).all(|px| px == [0, 0, 255, 255]));
+        assert!(super::load_render_image_from_bytes(b"not svg", Some("svg")).is_err());
+    }
+
+    #[test]
     fn image_preview_respects_intrinsic_width_and_fit_width_toggle() {
         assert_eq!(
             compute_image_preview_size(200.0, 100.0, 400.0, 1.0, false),

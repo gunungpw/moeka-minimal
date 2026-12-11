@@ -327,7 +327,7 @@ pub(super) struct CommandOrigin {
 impl CommandOrigin {
     fn is_current(&self, editor: &EditorView) -> bool {
         self.pane == editor.current_pane_id()
-            && self.tab == editor.active_tab_id
+            && self.tab == editor.tab_state.active_tab_id
             && self
                 .focus
                 .as_ref()
@@ -425,7 +425,7 @@ impl EditorView {
         let entity = cx.entity();
         let pinned = self
             .active_tab_index()
-            .is_some_and(|index| self.tabs[index].is_pinned);
+            .is_some_and(|index| self.tab_state.tabs[index].is_pinned);
         let signature = MenuSignature {
             editor: cx.entity_id(),
             language: self.ui_language,
@@ -478,7 +478,7 @@ impl EditorView {
                 .is_some_and(|focus| focus != &self.focus_handle),
             focus: focus.map(|focus| focus.downgrade()),
             pane: self.current_pane_id(),
-            tab: self.active_tab_id.clone(),
+            tab: self.tab_state.active_tab_id.clone(),
             shortcuts,
         });
     }
@@ -526,7 +526,7 @@ impl EditorView {
             .as_ref()
             .map(|origin| origin.text_input)
             .unwrap_or(self.command_focus_is_text_input);
-        let has_tab = self.active_tab_id.is_some();
+        let has_tab = self.tab_state.active_tab_id.is_some();
         let text = self.active_tab_supports_text_buffer();
         let markdown = self.active_tab_uses_markdown_editor();
         let writable =
@@ -570,7 +570,9 @@ impl EditorView {
                 require(self.active_tab_supports_persistent_save(), "requires_text")
             }
             C::CloseTab | C::PinTab => require(has_tab, "requires_document"),
-            C::NextTab | C::PreviousTab => require(self.tabs.len() > 1, "requires_other_tab"),
+            C::NextTab | C::PreviousTab => {
+                require(self.tab_state.tabs.len() > 1, "requires_other_tab")
+            }
             C::Find => require(text, "requires_text"),
             C::Bold
             | C::Italic
@@ -600,21 +602,22 @@ impl EditorView {
                     || (writable
                         && (self.pending_history_transaction.is_some()
                             || self.active_tab_index().is_some_and(|index| {
-                                !self.tabs[index].history.undo_stack.is_empty()
+                                !self.tab_state.tabs[index].history.undo_stack.is_empty()
                             }))),
                 "command_unavailable",
             ),
             C::Redo => require(
                 !input
                     && writable
-                    && self
-                        .active_tab_index()
-                        .is_some_and(|index| !self.tabs[index].history.redo_stack.is_empty()),
+                    && self.active_tab_index().is_some_and(|index| {
+                        !self.tab_state.tabs[index].history.redo_stack.is_empty()
+                    }),
                 "command_unavailable",
             ),
-            C::ReopenClosedTab => {
-                require(!self.recently_closed_tabs.is_empty(), "command_unavailable")
-            }
+            C::ReopenClosedTab => require(
+                !self.tab_state.recently_closed_tabs.is_empty(),
+                "command_unavailable",
+            ),
             C::SelectAll => require(input || text, "requires_text"),
             C::SelectNextOccurrence
             | C::SelectAllOccurrences
@@ -720,7 +723,7 @@ impl EditorView {
                     }
                     E::CloseOthers | E::CloseLeft | E::CloseRight => require(
                         self.active_tab_index().is_some_and(|active| {
-                            self.tabs.iter().enumerate().any(|(index, tab)| {
+                            self.tab_state.tabs.iter().enumerate().any(|(index, tab)| {
                                 !tab.is_pinned
                                     && match extra {
                                         E::CloseLeft => index < active,
@@ -732,14 +735,14 @@ impl EditorView {
                         "requires_other_tab",
                     ),
                     E::CloseSaved => require(
-                        self.tabs.iter().any(|tab| {
-                            !tab.is_dirty && self.active_tab_id.as_ref() != Some(&tab.id)
+                        self.tab_state.tabs.iter().any(|tab| {
+                            !tab.is_dirty && self.tab_state.active_tab_id.as_ref() != Some(&tab.id)
                         }),
                         "command_unavailable",
                     ),
                     E::KeepTab => require(
                         self.active_tab_index()
-                            .is_some_and(|index| self.tabs[index].is_preview),
+                            .is_some_and(|index| self.tab_state.tabs[index].is_preview),
                         "command_unavailable",
                     ),
                     E::DailyNote => {}
@@ -759,10 +762,10 @@ impl EditorView {
         state.checked = match id {
             C::PinTab => self
                 .active_tab_index()
-                .map(|index| self.tabs[index].is_pinned),
+                .map(|index| self.tab_state.tabs[index].is_pinned),
             C::ToggleSidebar => Some(self.sidebar.visible),
-            C::ToggleInfo => Some(self.utility_panel == Some(RightUtilityPanel::Info)),
-            C::ToggleOutline => Some(self.outline_rail_visible),
+            C::ToggleInfo => Some(self.right_panel.utility_panel == Some(RightUtilityPanel::Info)),
+            C::ToggleOutline => Some(self.right_panel.rail_visible),
             C::Extra(E::EditMode) => Some(self.document_mode() == scaling::DocumentMode::Edit),
             C::Extra(E::ReadingMode) => {
                 Some(self.document_mode() == scaling::DocumentMode::Reading)
@@ -773,7 +776,7 @@ impl EditorView {
             C::Extra(E::HighlightLine) => Some(self.app_settings.highlight_line_background),
             C::Extra(E::SimpleMode) => Some(self.app_settings.simple_mode),
             C::Extra(E::DarkSidebar) => Some(self.app_settings.sidebar_always_dark),
-            C::Extra(E::FileList) => Some(self.file_list_visible),
+            C::Extra(E::FileList) => Some(self.file_list.visible),
             C::Extra(E::StarredSection) => Some(!self.sidebar.starred_collapsed),
             C::Extra(E::SearchCase) => Some(self.search_case_sensitive),
             C::Extra(E::SearchWord) => Some(self.search_whole_word),
@@ -783,7 +786,7 @@ impl EditorView {
             C::Extra(E::WorkspaceRegex) => Some(self.workspace_search_use_regex),
             C::Extra(E::WorkspaceFilters) => Some(self.workspace_search_filters_visible),
             C::Extra(E::OutlinePanel) => {
-                Some(self.utility_panel == Some(RightUtilityPanel::Outline))
+                Some(self.right_panel.utility_panel == Some(RightUtilityPanel::Outline))
             }
             C::Extra(E::ThemeAuto) => {
                 Some(self.app_settings.theme_mode() == app_settings::ThemeMode::Auto)
@@ -846,7 +849,7 @@ impl EditorView {
         }
         self.restore_command_focus(window, cx);
         if id == CommandId::PinTab {
-            if let Some(tab) = self.active_tab_id.clone() {
+            if let Some(tab) = self.tab_state.active_tab_id.clone() {
                 self.toggle_pin_tab(&tab, cx);
             }
             return;
@@ -1012,7 +1015,7 @@ impl EditorView {
             E::FilterFiles => self.focus_sidebar_filter(window, cx),
             E::FileSort => self.open_sidebar_sort_menu(anchor, cx),
             E::CloseOthers | E::CloseLeft | E::CloseRight | E::KeepTab => {
-                if let Some(tab) = self.active_tab_id.clone() {
+                if let Some(tab) = self.tab_state.active_tab_id.clone() {
                     match command {
                         E::CloseOthers => self.close_other_tabs(&tab, cx),
                         E::CloseLeft => self.close_left_tabs(&tab, cx),
@@ -1515,7 +1518,7 @@ mod tests {
                         }
                         editor.commit_history_transaction();
                         assert!(
-                            !editor.tabs[editor.active_tab_index().unwrap()]
+                            !editor.tab_state.tabs[editor.active_tab_index().unwrap()]
                                 .history
                                 .undo_stack
                                 .is_empty()
@@ -1848,7 +1851,7 @@ mod tests {
                         window,
                         cx,
                     );
-                    assert!(editor.tabs[editor.active_tab_index().unwrap()].is_pinned);
+                    assert!(editor.tab_state.tabs[editor.active_tab_index().unwrap()].is_pinned);
                     editor.on_run_command(
                         &RunCommand {
                             id: "reading_mode".into(),
@@ -1874,7 +1877,7 @@ mod tests {
                         window,
                         cx,
                     );
-                    assert!(editor.tabs[editor.active_tab_index().unwrap()].is_pinned);
+                    assert!(editor.tab_state.tabs[editor.active_tab_index().unwrap()].is_pinned);
                     assert!(!editor.notifications.is_empty());
                 });
             });
@@ -1931,10 +1934,10 @@ mod tests {
                         .command_state(CommandId::Extra(ExtraCommand::CloseSaved))
                         .enabled
                 );
-                let mut other = editor.tabs[0].clone();
+                let mut other = editor.tab_state.tabs[0].clone();
                 other.id = "command-test-second".into();
                 other.is_pinned = false;
-                editor.tabs.push(other);
+                editor.tab_state.tabs.push(other);
                 assert!(
                     !editor
                         .command_state(CommandId::Extra(ExtraCommand::CloseLeft))
@@ -1950,7 +1953,7 @@ mod tests {
                         .command_state(CommandId::Extra(ExtraCommand::CloseSaved))
                         .enabled
                 );
-                editor.active_file_kind_cache = Some(FileKind::Image);
+                editor.tab_state.active_file_kind_cache = Some(FileKind::Image);
                 for command in export_commands {
                     assert!(!editor.command_state(CommandId::Extra(command)).enabled);
                 }

@@ -113,10 +113,10 @@ mod resource_menu_tests {
         let editor = cx
             .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
         editor.update(cx, |editor, _| {
-            editor.file_list_visible = true;
+            editor.file_list.visible = true;
             editor.sidebar.items_cache = Rc::new(Vec::new());
             editor.sidebar.items_dirty = false;
-            editor.file_list_items = ["first.md", "second.md", "third.md"]
+            editor.file_list.items = ["first.md", "second.md", "third.md"]
                 .into_iter()
                 .map(|name| FileListItem {
                     path: PathBuf::from(name),
@@ -271,7 +271,8 @@ impl EditorView {
     ) {
         if let Ok(path) = resource.local_path() {
             let visible = self
-                .file_list_items
+                .file_list
+                .items
                 .iter()
                 .map(|item| item.path.clone())
                 .collect::<Vec<_>>();

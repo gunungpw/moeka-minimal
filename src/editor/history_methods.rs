@@ -6,7 +6,9 @@ impl EditorView {
     pub(crate) fn push_undo_snapshot(&mut self, snapshot: EditorSnapshot) {
         self.commit_history_transaction();
         if let Some(index) = self.active_tab_index() {
-            self.tabs[index].history.push_undo_snapshot(snapshot);
+            self.tab_state.tabs[index]
+                .history
+                .push_undo_snapshot(snapshot);
         }
         self.mark_active_tab_dirty();
     }
@@ -95,7 +97,7 @@ impl EditorView {
         }
         let after_view = self.current_history_view();
         if let Some(index) = self.active_tab_index() {
-            self.tabs[index].history.push_undo_transaction(
+            self.tab_state.tabs[index].history.push_undo_transaction(
                 edits,
                 transaction.before_view,
                 after_view,

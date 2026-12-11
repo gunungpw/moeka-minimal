@@ -66,11 +66,11 @@ impl EditorView {
             .iter()
             .map(|path| Self::rewrite_moved_path(path, &from, &to).unwrap_or_else(|| path.clone()))
             .collect();
-        if !self.file_list_dir.as_os_str().is_empty()
-            && let Some(new_dir) = Self::rewrite_moved_path(&self.file_list_dir, &from, &to)
+        if !self.file_list.dir.as_os_str().is_empty()
+            && let Some(new_dir) = Self::rewrite_moved_path(&self.file_list.dir, &from, &to)
         {
-            self.file_list_dir = new_dir;
-            self.file_list_dirty = true;
+            self.file_list.dir = new_dir;
+            self.file_list.dirty = true;
         }
         if self.app_settings.rename_starred_prefix(&from, &to) {
             self.app_settings.save();
@@ -278,8 +278,8 @@ impl EditorView {
             }
             self.reveal_path_in_sidebar(reveal_path.clone(), cx);
             if self.file_list_effective_dir() == target_dir {
-                self.file_list_pending_reveal_path = Some(reveal_path.clone());
-                self.file_list_dirty = true;
+                self.file_list.pending_reveal_path = Some(reveal_path.clone());
+                self.file_list.dirty = true;
             }
             self.sidebar.selected_paths = moved_selection;
             self.sidebar.focused_path = Some(reveal_path.clone());

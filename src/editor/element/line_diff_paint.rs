@@ -36,7 +36,7 @@ pub(super) fn line_diff_feedback(
             format!(
                 "line-diff-{role}-{}-{}-{hunk_index}",
                 editor.current_pane_id(),
-                editor.active_tab_id.as_deref().unwrap_or("")
+                editor.tab_state.active_tab_id.as_deref().unwrap_or("")
             )
             .into(),
         ),
@@ -284,7 +284,7 @@ mod line_diff_feedback_tests {
                 editor.app_settings.auto_save = false;
                 editor.styles.ui.spec.animations_enabled = false;
                 let index = editor.active_tab_index().unwrap();
-                editor.tabs[index].history.saved_text = Some("old value\nlast".into());
+                editor.tab_state.tabs[index].history.saved_text = Some("old value\nlast".into());
                 editor.refresh_line_diff();
                 editor.toggle_line_diff_hunk(0, cx);
                 editor.styles.ui.spec.animations_enabled = true;

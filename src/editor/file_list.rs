@@ -698,22 +698,23 @@ impl EditorView {
     // ── Width / layout ──────────────────────────────────────────────
 
     pub(crate) fn file_list_target_width(&self) -> f32 {
-        self.file_list_custom_width
+        self.file_list
+            .custom_width
             .unwrap_or_else(|| self.scaled(self.styles.sidebar.file_list_width_px))
     }
 
     pub(crate) fn toggle_file_list_visible(&mut self, cx: &mut Context<Self>) {
         let reveal_dir = self.file_list_effective_dir();
-        self.file_list_visible = !self.file_list_visible;
-        self.file_list_resizing = false;
-        self.app_settings.file_list_visible = self.file_list_visible;
+        self.file_list.visible = !self.file_list.visible;
+        self.file_list.resizing = false;
+        self.app_settings.file_list_visible = self.file_list.visible;
         self.save_settings_in_background(cx);
         self.invalidate_sidebar_flattened_items();
         self.reveal_file_list_dir_in_sidebar(&reveal_dir, cx);
-        if self.file_list_visible {
-            self.file_list_dirty = true;
+        if self.file_list.visible {
+            self.file_list.dirty = true;
         } else {
-            self.file_list_pending_reveal_path = None;
+            self.file_list.pending_reveal_path = None;
         }
         self.sync_file_list_width_animation(cx);
         cx.notify();
@@ -786,48 +787,48 @@ impl EditorView {
     }
 
     pub(crate) fn file_list_layout_width(&self) -> f32 {
-        if self.file_list_resizing {
-            self.file_list_display_width.max(0.0)
-        } else if self.file_list_width_task.is_some() {
-            self.file_list_layout_width.max(0.0)
+        if self.file_list.resizing {
+            self.file_list.display_width.max(0.0)
+        } else if self.file_list.width_task.is_some() {
+            self.file_list.layout_width.max(0.0)
         } else {
-            self.file_list_display_width.max(0.0)
+            self.file_list.display_width.max(0.0)
         }
     }
 
     pub(crate) fn sync_file_list_width_animation(&mut self, cx: &mut Context<Self>) {
         if !self.animations_enabled() {
-            self.file_list_width_epoch = self.file_list_width_epoch.wrapping_add(1);
-            self.file_list_width_task = None;
-            self.file_list_display_width = if self.file_list_visible {
+            self.file_list.width_epoch = self.file_list.width_epoch.wrapping_add(1);
+            self.file_list.width_task = None;
+            self.file_list.display_width = if self.file_list.visible {
                 self.file_list_target_width()
             } else {
                 0.0
             };
-            self.file_list_layout_width = self.file_list_display_width;
-            self.file_list_width_target = self.file_list_display_width;
+            self.file_list.layout_width = self.file_list.display_width;
+            self.file_list.width_target = self.file_list.display_width;
             return;
         }
-        let target = if self.file_list_visible {
+        let target = if self.file_list.visible {
             self.file_list_target_width()
         } else {
             0.0
         };
-        if (self.file_list_display_width - target).abs() <= 0.01
-            && (self.file_list_width_target - target).abs() <= 0.01
+        if (self.file_list.display_width - target).abs() <= 0.01
+            && (self.file_list.width_target - target).abs() <= 0.01
         {
-            self.file_list_display_width = target;
-            self.file_list_width_target = target;
+            self.file_list.display_width = target;
+            self.file_list.width_target = target;
             return;
         }
 
-        let start = self.file_list_display_width;
-        self.file_list_width_target = target;
-        self.file_list_layout_width = if target > start { target } else { start };
-        self.file_list_width_epoch = self.file_list_width_epoch.wrapping_add(1);
-        let epoch = self.file_list_width_epoch;
+        let start = self.file_list.display_width;
+        self.file_list.width_target = target;
+        self.file_list.layout_width = if target > start { target } else { start };
+        self.file_list.width_epoch = self.file_list.width_epoch.wrapping_add(1);
+        let epoch = self.file_list.width_epoch;
         let duration_ms = self.styles.sidebar.sidebar_visibility_animation_ms.max(1);
-        self.file_list_width_task = Some(cx.spawn(async move |this, cx| {
+        self.file_list.width_task = Some(cx.spawn(async move |this, cx| {
             let started_at = std::time::Instant::now();
             loop {
                 let t = (started_at.elapsed().as_secs_f32() * 1000.0 / duration_ms as f32)
@@ -835,14 +836,14 @@ impl EditorView {
                 let ease = ease_in_out_cubic(t);
                 let done = this
                     .update(cx, |this, cx| {
-                        if this.file_list_width_epoch != epoch {
+                        if this.file_list.width_epoch != epoch {
                             return true;
                         }
 
-                        this.file_list_display_width = start + (target - start) * ease;
+                        this.file_list.display_width = start + (target - start) * ease;
                         if t >= 1.0 {
-                            this.file_list_display_width = target;
-                            this.file_list_width_task = None;
+                            this.file_list.display_width = target;
+                            this.file_list.width_task = None;
                             this.notify_panel_presentation(cx);
                             return true;
                         }
@@ -872,16 +873,16 @@ impl EditorView {
             return 0.0;
         }
         let ratio = (self.sidebar_width() / sidebar_target).clamp(0.0, 1.0);
-        self.file_list_display_width.max(0.0) * ratio
+        self.file_list.display_width.max(0.0) * ratio
     }
 
     pub(crate) fn finish_file_list_resize(&mut self, cx: &mut Context<Self>) {
-        if !self.file_list_resizing {
+        if !self.file_list.resizing {
             return;
         }
-        self.file_list_resizing = false;
-        self.file_list_resize_grab_offset_x = 0.0;
-        self.app_settings.file_list_width = self.file_list_custom_width;
+        self.file_list.resizing = false;
+        self.file_list.resize_grab_offset_x = 0.0;
+        self.app_settings.file_list_width = self.file_list.custom_width;
         self.save_settings_in_background(cx);
         cx.notify();
     }
@@ -891,7 +892,7 @@ impl EditorView {
     /// Lexically constrain selection to the workspace. The asynchronous load
     /// validates availability; render must not stat a network mount.
     pub(crate) fn file_list_effective_dir(&self) -> PathBuf {
-        effective_file_list_dir(&self.sidebar.root, &self.file_list_dir)
+        effective_file_list_dir(&self.sidebar.root, &self.file_list.dir)
     }
 
     /// Points the FileList at `path` (a directory, or the parent when given a
@@ -913,17 +914,18 @@ impl EditorView {
     ) {
         let dir = file_list_dir_for_entry(&self.sidebar.root, path, is_dir);
         if !is_dir && is_markdown_file(path) {
-            self.pending_file_list_scroll_top.set(None);
-            self.file_list_pending_reveal_path = Some(path.to_path_buf());
+            self.file_list.pending_scroll_top.set(None);
+            self.file_list.pending_reveal_path = Some(path.to_path_buf());
         }
-        if self.file_list_dir == dir {
+        if self.file_list.dir == dir {
             cx.notify();
             return;
         }
-        self.file_list_dir = dir;
-        self.file_list_dirty = true;
-        self.pending_file_list_scroll_top.set(None);
-        self.file_list_scroll_handle
+        self.file_list.dir = dir;
+        self.file_list.dirty = true;
+        self.file_list.pending_scroll_top.set(None);
+        self.file_list
+            .scroll_handle
             .set_offset(gpui::point(px(0.0), px(0.0)));
         cx.notify();
     }
@@ -935,24 +937,24 @@ impl EditorView {
         if dir.as_os_str().is_empty() {
             return;
         }
-        if !self.file_list_dirty
-            && (self.file_list_task.is_some()
-                || self.file_list_loaded_dir.as_deref() == Some(dir.as_path())
+        if !self.file_list.dirty
+            && (self.file_list.task.is_some()
+                || self.file_list.loaded_dir.as_deref() == Some(dir.as_path())
                 || self.sidebar.error.is_some())
         {
             return;
         }
-        if self.pending_file_list_scroll_top.get().is_none() {
-            self.pending_file_list_scroll_top.set(Some(
-                (-f32::from(self.file_list_scroll_handle.offset().y)).max(0.0),
+        if self.file_list.pending_scroll_top.get().is_none() {
+            self.file_list.pending_scroll_top.set(Some(
+                (-f32::from(self.file_list.scroll_handle.offset().y)).max(0.0),
             ));
         }
-        self.file_list_dirty = false;
-        self.file_list_epoch = self.file_list_epoch.wrapping_add(1);
-        self.file_list_link_index = Arc::default();
-        self.file_list_images.retain(|_, image| image.is_some());
-        self.file_list_detail_task = None;
-        let epoch = self.file_list_epoch;
+        self.file_list.dirty = false;
+        self.file_list.epoch = self.file_list.epoch.wrapping_add(1);
+        self.file_list.link_index = Arc::default();
+        self.file_list.images.retain(|_, image| image.is_some());
+        self.file_list.detail_task = None;
+        let epoch = self.file_list.epoch;
         let sort_mode = self.sidebar.sort_mode;
         let loaded_dir = dir.clone();
         let root = self.sidebar.root.clone();
@@ -965,28 +967,29 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.file_list_epoch != epoch || this.sidebar.root != root {
+                if this.file_list.epoch != epoch || this.sidebar.root != root {
                     return;
                 }
-                this.file_list_task = None;
+                this.file_list.task = None;
                 if this.file_list_effective_dir() != loaded_dir {
-                    this.file_list_dirty = true;
+                    this.file_list.dirty = true;
                     cx.notify();
                     return;
                 }
-                match apply_file_list_snapshot(&mut this.file_list_items, items) {
+                match apply_file_list_snapshot(&mut this.file_list.items, items) {
                     Ok(()) => {
                         this.retired_images.extend(prune_thumbnail_cache(
-                            &mut this.file_list_images,
+                            &mut this.file_list.images,
                             &root,
-                            &this.file_list_items,
+                            &this.file_list.items,
                         ));
                         this.clear_sidebar_fs_error("Read file list directory", &loaded_dir);
-                        this.file_list_loaded_dir = Some(loaded_dir.clone());
-                        if this.file_list_items.is_empty() {
-                            this.pending_file_list_scroll_top.set(None);
-                            let offset = this.file_list_scroll_handle.offset();
-                            this.file_list_scroll_handle
+                        this.file_list.loaded_dir = Some(loaded_dir.clone());
+                        if this.file_list.items.is_empty() {
+                            this.file_list.pending_scroll_top.set(None);
+                            let offset = this.file_list.scroll_handle.offset();
+                            this.file_list
+                                .scroll_handle
                                 .set_offset(gpui::point(offset.x, px(0.0)));
                         }
                     }
@@ -1003,7 +1006,7 @@ impl EditorView {
             })
             .ok();
         });
-        self.file_list_task = Some(task);
+        self.file_list.task = Some(task);
     }
 
     pub(crate) fn refresh_file_list_content_paths(
@@ -1012,7 +1015,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let paths = self
-            .file_list_items
+            .file_list
+            .items
             .iter()
             .filter(|item| changed_paths.contains(&item.path))
             .map(|item| item.path.clone())
@@ -1021,10 +1025,10 @@ impl EditorView {
             return;
         }
 
-        let epoch = self.file_list_epoch;
+        let epoch = self.file_list.epoch;
         let root = self.sidebar.root.clone();
         let dir = self.file_list_effective_dir();
-        self.file_list_detail_task = Some(cx.spawn(async move |this, cx| {
+        self.file_list.detail_task = Some(cx.spawn(async move |this, cx| {
             let details = crate::platform::fs_task::run_background(
                 "Refresh file list previews",
                 dir.clone(),
@@ -1048,10 +1052,10 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.file_list_epoch != epoch || this.sidebar.root != root {
+                if this.file_list.epoch != epoch || this.sidebar.root != root {
                     return;
                 }
-                this.file_list_detail_task = None;
+                this.file_list.detail_task = None;
                 let details = match details {
                     Ok(details) => {
                         this.clear_sidebar_fs_error("Refresh file list previews", &dir);
@@ -1082,7 +1086,8 @@ impl EditorView {
                         }
                     };
                     if let Some(item) = this
-                        .file_list_items
+                        .file_list
+                        .items
                         .iter_mut()
                         .find(|item| item.path == path)
                     {
@@ -1091,11 +1096,11 @@ impl EditorView {
                     }
                 }
                 this.retired_images.extend(prune_thumbnail_cache(
-                    &mut this.file_list_images,
+                    &mut this.file_list.images,
                     &root,
-                    &this.file_list_items,
+                    &this.file_list.items,
                 ));
-                this.file_list_detail_task = None;
+                this.file_list.detail_task = None;
                 cx.notify();
             })
             .ok();
@@ -1107,7 +1112,7 @@ impl EditorView {
         range: std::ops::Range<usize>,
         cx: &mut Context<Self>,
     ) {
-        if self.file_list_detail_task.is_some()
+        if self.file_list.detail_task.is_some()
             || range.is_empty()
             || file_watch::operation_suppressed(
                 "Read file list previews",
@@ -1116,7 +1121,7 @@ impl EditorView {
         {
             return;
         }
-        let pending = self.file_list_items[range]
+        let pending = self.file_list.items[range]
             .iter()
             .filter(|item| item.details.is_none())
             .filter(|item| !file_watch::operation_suppressed("Read file list preview", &item.path))
@@ -1126,10 +1131,10 @@ impl EditorView {
             return;
         }
 
-        let epoch = self.file_list_epoch;
+        let epoch = self.file_list.epoch;
         let root = self.sidebar.root.clone();
         let dir = self.file_list_effective_dir();
-        self.file_list_detail_task = Some(cx.spawn(async move |this, cx| {
+        self.file_list.detail_task = Some(cx.spawn(async move |this, cx| {
             let details = crate::platform::fs_task::run_background(
                 "Read file list previews",
                 dir.clone(),
@@ -1137,10 +1142,10 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.file_list_epoch != epoch || this.sidebar.root != root {
+                if this.file_list.epoch != epoch || this.sidebar.root != root {
                     return;
                 }
-                this.file_list_detail_task = None;
+                this.file_list.detail_task = None;
                 let details = match details {
                     Ok(details) => details,
                     Err(error) => {
@@ -1163,14 +1168,15 @@ impl EditorView {
                         }
                     };
                     if let Some(item) = this
-                        .file_list_items
+                        .file_list
+                        .items
                         .iter_mut()
                         .find(|item| item.path == path && item.modified == modified)
                     {
                         item.details = Some(detail);
                     }
                 }
-                this.file_list_detail_task = None;
+                this.file_list.detail_task = None;
                 cx.notify();
             })
             .ok();
@@ -1183,7 +1189,7 @@ impl EditorView {
         self.render_resource_file_list_header(
             moeka_fs::path::ResourcePath::local(dir),
             dir == self.sidebar.root.as_path(),
-            self.file_list_items.len(),
+            self.file_list.items.len(),
             cx,
         )
     }
@@ -1261,7 +1267,7 @@ impl EditorView {
                     None,
                     cx,
                     move |this, _event, window, cx| {
-                        this.file_list_menu_origin = true;
+                        this.file_list.menu_origin = true;
                         if let Ok(path) = create_parent.local_path() {
                             this.start_create_file(path, window, cx);
                         }
@@ -1303,7 +1309,7 @@ impl EditorView {
 
         for image_path in &details.image_paths {
             let cache_key = FileListImageKey::new(&self.sidebar.root, item, image_path);
-            match self.file_list_images.get(&cache_key) {
+            match self.file_list.images.get(&cache_key) {
                 Some(Some(image)) => {
                     let image_size = self.scaled(self.file_list_item_content_height_px());
                     let image_radius = self.scaled(self.styles.file_thumbnail().radius_px);
@@ -1343,25 +1349,25 @@ impl EditorView {
         cache_key: FileListImageKey,
         cx: &mut Context<Self>,
     ) {
-        if self.file_list_images.contains_key(&cache_key) {
+        if self.file_list.images.contains_key(&cache_key) {
             return;
         }
 
-        self.file_list_images.insert(cache_key.clone(), None);
+        self.file_list.images.insert(cache_key.clone(), None);
         let workspace_root = self.sidebar.root.clone();
         let workspaces = if workspace_root.as_os_str().is_empty() {
             Vec::new()
         } else {
             vec![workspace_root.clone()]
         };
-        let index = self.file_list_link_index.clone();
-        let epoch = self.file_list_epoch;
+        let index = self.file_list.link_index.clone();
+        let epoch = self.file_list.epoch;
         cx.spawn(async move |this, cx| {
             let mut attempt = 0;
             let maybe_image = loop {
                 if !this
                     .update(cx, |editor, _| {
-                        editor.sidebar.root == workspace_root && editor.file_list_epoch == epoch
+                        editor.sidebar.root == workspace_root && editor.file_list.epoch == epoch
                     })
                     .unwrap_or(false)
                 {
@@ -1418,9 +1424,10 @@ impl EditorView {
 
             this.update(cx, |this, cx| {
                 if this.sidebar.root != workspace_root
-                    || this.file_list_epoch != epoch
+                    || this.file_list.epoch != epoch
                     || !this
-                        .file_list_items
+                        .file_list
+                        .items
                         .iter()
                         .any(|item| cache_key.matches(&workspace_root, item))
                 {
@@ -1428,7 +1435,7 @@ impl EditorView {
                 }
                 match maybe_image {
                     Ok(image) => {
-                        this.file_list_images.insert(cache_key, Some(image));
+                        this.file_list.images.insert(cache_key, Some(image));
                     }
                     Err(error) => {
                         this.report_optional_fs_error(
@@ -1458,7 +1465,7 @@ impl EditorView {
             ss.file_list_item_title_color
         };
         let (title, title_suffix) =
-            if self.file_list_display_mode == super::FileListDisplayMode::FileName {
+            if self.file_list.display_mode == super::FileListDisplayMode::FileName {
                 let (base, suffix) = split_file_name_for_display(item.name);
                 (base.to_string(), suffix.map(str::to_string))
             } else {
@@ -1495,7 +1502,7 @@ impl EditorView {
             ss.file_row(),
             self.file_list_item_height_px(),
             item.selected,
-            self.sidebar.resizing || self.file_list_resizing,
+            self.sidebar.resizing || self.file_list.resizing,
             self.ui_scale,
         )
         .child(
@@ -1668,10 +1675,10 @@ impl EditorView {
                     window,
                     cx,
                 );
-                this.file_list_menu_origin = true;
+                this.file_list.menu_origin = true;
             }),
         )
-        .when(!self.sidebar.resizing && !self.file_list_resizing, |this| {
+        .when(!self.sidebar.resizing && !self.file_list.resizing, |this| {
             let ghost_style = self.styles.drag_preview(false, self.ui_scale);
             this.on_drag(
                 DraggedSidebarItems { paths: drag_paths },
@@ -1714,11 +1721,11 @@ impl EditorView {
             0.0
         };
         let list_window = super::list_viewport::fixed_list_window(
-            &self.file_list_scroll_handle,
+            &self.file_list.scroll_handle,
             self.last_window_height,
             prefix_height,
             item_height,
-            self.file_list_items.len(),
+            self.file_list.items.len(),
             8,
             16,
         );
@@ -1733,7 +1740,7 @@ impl EditorView {
             );
         }
         for idx in list_window.render.clone() {
-            let item = self.file_list_items[idx].clone();
+            let item = self.file_list.items[idx].clone();
             list_children.push(self.render_file_list_item(&item, cx));
         }
         if list_window.bottom_spacer_px > 0.0 {
@@ -1748,29 +1755,30 @@ impl EditorView {
 
         // Virtualized children contain spacers, so their child index does not
         // match the backing item index. Reveal by content geometry instead.
-        if let Some(reveal_path) = self.file_list_pending_reveal_path.clone()
-            && !self.file_list_dirty
-            && self.file_list_task.is_none()
-            && self.file_list_loaded_dir.as_deref() == Some(dir.as_path())
+        if let Some(reveal_path) = self.file_list.pending_reveal_path.clone()
+            && !self.file_list.dirty
+            && self.file_list.task.is_none()
+            && self.file_list.loaded_dir.as_deref() == Some(dir.as_path())
         {
             if let Some(index) = self
-                .file_list_items
+                .file_list
+                .items
                 .iter()
                 .position(|item| item.path == reveal_path)
             {
-                self.file_list_pending_reveal_path = None;
-                let centered = self.file_list_pending_reveal_centered;
-                self.file_list_pending_reveal_centered = false;
-                let viewport_height = f32::from(self.file_list_scroll_handle.bounds().size.height);
+                self.file_list.pending_reveal_path = None;
+                let centered = self.file_list.pending_reveal_centered;
+                self.file_list.pending_reveal_centered = false;
+                let viewport_height = f32::from(self.file_list.scroll_handle.bounds().size.height);
                 let current_scroll_y =
-                    (-f32::from(self.file_list_scroll_handle.offset().y)).max(0.0);
+                    (-f32::from(self.file_list.scroll_handle.offset().y)).max(0.0);
                 let next_scroll_y = if centered {
                     centered_scroll_y_for_uniform_item(
                         viewport_height,
                         prefix_height,
                         item_height,
                         index,
-                        self.file_list_items.len(),
+                        self.file_list.items.len(),
                     )
                 } else {
                     scroll_y_to_center_uniform_item(
@@ -1779,12 +1787,13 @@ impl EditorView {
                         prefix_height,
                         item_height,
                         index,
-                        self.file_list_items.len(),
+                        self.file_list.items.len(),
                     )
                 };
                 if let Some(next_scroll_y) = next_scroll_y {
-                    let offset = self.file_list_scroll_handle.offset();
-                    self.file_list_scroll_handle
+                    let offset = self.file_list.scroll_handle.offset();
+                    self.file_list
+                        .scroll_handle
                         .set_offset(gpui::point(offset.x, px(-next_scroll_y)));
                 }
             }
@@ -1793,17 +1802,17 @@ impl EditorView {
         let is_empty = list_children.is_empty();
         let file_list_scrollbar = self.render_scrollbar_for_handle(
             PanelScrollbarKind::FileList,
-            &self.file_list_scroll_handle,
+            &self.file_list.scroll_handle,
             self.last_window_height,
             0.0,
             self.scaled(self.styles.self_drawn.scrollbar.right_margin_px),
             cx,
         );
-        let refresh_ready = !self.file_list_dirty
-            && self.file_list_task.is_none()
-            && self.file_list_loaded_dir.as_deref() == Some(dir.as_path());
-        let pending_scroll_top = self.pending_file_list_scroll_top.clone();
-        let file_list_scroll_handle = self.file_list_scroll_handle.clone();
+        let refresh_ready = !self.file_list.dirty
+            && self.file_list.task.is_none()
+            && self.file_list.loaded_dir.as_deref() == Some(dir.as_path());
+        let pending_scroll_top = self.file_list.pending_scroll_top.clone();
+        let file_list_scroll_handle = self.file_list.scroll_handle.clone();
 
         div()
             .id("file-list")
@@ -1843,7 +1852,7 @@ impl EditorView {
                             window,
                             cx,
                         );
-                        this.file_list_menu_origin = true;
+                        this.file_list.menu_origin = true;
                     }),
                 )
                 .into_any_element()
@@ -1868,9 +1877,9 @@ impl EditorView {
                             .id("file-list-scroll")
                             .size_full()
                             .overflow_y_scroll()
-                            .track_scroll(&self.file_list_scroll_handle)
+                            .track_scroll(&self.file_list.scroll_handle)
                             .on_scroll(cx.listener(|this, _, _, cx| {
-                                this.pending_file_list_scroll_top.set(None);
+                                this.file_list.pending_scroll_top.set(None);
                                 this.reveal_panel_scrollbar(PanelScrollbarKind::FileList, cx);
                             }))
                             .on_mouse_down(
@@ -1885,7 +1894,7 @@ impl EditorView {
                                         window,
                                         cx,
                                     );
-                                    this.file_list_menu_origin = true;
+                                    this.file_list.menu_origin = true;
                                 }),
                             )
                             .children(list_children)

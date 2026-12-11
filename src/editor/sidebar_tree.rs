@@ -338,9 +338,9 @@ impl EditorView {
                 });
             }
         }
-        if self.pending_file_list_scroll_top.get().is_none() {
-            self.pending_file_list_scroll_top.set(Some(
-                (-f32::from(self.file_list_scroll_handle.offset().y)).max(0.0),
+        if self.file_list.pending_scroll_top.get().is_none() {
+            self.file_list.pending_scroll_top.set(Some(
+                (-f32::from(self.file_list.scroll_handle.offset().y)).max(0.0),
             ));
         }
     }
@@ -358,7 +358,7 @@ impl EditorView {
         self.sidebar.directory_refresh_pending = true;
         self.quick_open_index_root = None;
         self.quick_open_file_index.clear();
-        self.file_list_dirty = true;
+        self.file_list.dirty = true;
     }
 
     pub(crate) fn refresh_sidebar_directories_if_needed(&mut self, cx: &mut Context<Self>) {
@@ -572,7 +572,7 @@ impl EditorView {
         };
 
         for entry in entries {
-            if self.file_list_visible && !entry.is_dir {
+            if self.file_list.visible && !entry.is_dir {
                 continue;
             }
             let is_expanded = entry.is_dir && self.expanded_dirs.contains(&entry.path);

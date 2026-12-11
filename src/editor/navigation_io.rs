@@ -53,7 +53,7 @@ impl DocumentContext {
     pub(super) fn capture(editor: &EditorView) -> Self {
         Self {
             pane_id: editor.current_pane_id(),
-            tab_id: editor.active_tab_id.clone(),
+            tab_id: editor.tab_state.active_tab_id.clone(),
             file: editor.current_file_path.clone(),
             root: editor.sidebar.root.clone(),
         }
@@ -457,8 +457,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let source = DocumentContext::capture(self);
-        self.preview_open_epoch = self.preview_open_epoch.wrapping_add(1);
-        let epoch = self.preview_open_epoch;
+        self.tab_state.preview_open_epoch = self.tab_state.preview_open_epoch.wrapping_add(1);
+        let epoch = self.tab_state.preview_open_epoch;
         let request = source.clone();
         let anchor = split_markdown_target(&target)
             .1
@@ -481,7 +481,7 @@ impl EditorView {
                                 &source,
                                 &DocumentContext::capture(editor),
                                 epoch,
-                                editor.preview_open_epoch,
+                                editor.tab_state.preview_open_epoch,
                             ) {
                                 return None;
                             }
@@ -495,9 +495,9 @@ impl EditorView {
                                     Some((
                                         path,
                                         editor.current_pane_id(),
-                                        editor.preview_open_epoch,
+                                        editor.tab_state.preview_open_epoch,
                                         editor.sidebar.root.clone(),
-                                        editor.active_tab_id.clone(),
+                                        editor.tab_state.active_tab_id.clone(),
                                     ))
                                 }
                                 Err(error) => {
@@ -525,7 +525,7 @@ impl EditorView {
                         }
                         editor
                             .with_pane_if_alive(pane_id, |editor| {
-                                if editor.preview_open_epoch != open_epoch
+                                if editor.tab_state.preview_open_epoch != open_epoch
                                     || editor.sidebar.root != root
                                 {
                                     return false;
@@ -533,7 +533,7 @@ impl EditorView {
                                 if editor.current_file_path.as_ref() != Some(&path)
                                     || !editor.active_tab_supports_text_buffer()
                                 {
-                                    return editor.active_tab_id == waiting_tab_id;
+                                    return editor.tab_state.active_tab_id == waiting_tab_id;
                                 }
                                 match editor.find_anchor_line_in_current_buffer(&anchor) {
                                     Some(line) => editor.reveal_line_in_current_buffer(line, cx),

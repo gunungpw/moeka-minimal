@@ -148,9 +148,10 @@ pub(crate) fn persist_session(editor: &EditorView) {
 
 fn workspace_session_record(editor: &EditorView) -> SessionConfig {
     SessionConfig {
-        active_tab_id: editor.active_tab_id.clone(),
-        next_tab_id: Some(editor.next_tab_id),
+        active_tab_id: editor.tab_state.active_tab_id.clone(),
+        next_tab_id: Some(editor.tab_state.next_tab_id),
         tabs: editor
+            .tab_state
             .tabs
             .iter()
             .map(|tab| session_tab_to_record(editor, tab))
@@ -228,12 +229,12 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
         assert_eq!(editor.sidebar.root, roots[1]);
         assert_eq!(editor.visible_pane_ids().len(), 1);
         assert_eq!(editor.pane_ids().len(), 1);
-        assert_eq!(editor.active_tab_id.as_deref(), Some("tab-4"));
+        assert_eq!(editor.tab_state.active_tab_id.as_deref(), Some("tab-4"));
         assert_eq!(editor.buffer.text(), "draft-1-1");
         assert!(editor.session_restore.pending.contains_key("tab-3"));
         assert!(editor.session_restore.pending.contains_key("tab-4"));
         assert!(!editor.session_restore.pending.contains_key("tab-1"));
-        assert!(editor.next_tab_id >= 5);
+        assert!(editor.tab_state.next_tab_id >= 5);
     });
 }
 
@@ -417,18 +418,17 @@ fn restore_session_config(
         .filter_map(|record| restore_tab_metadata(record, editor.ui_language))
         .collect::<Vec<_>>();
     if !tabs.is_empty() {
-        editor.tabs = tabs;
-        editor.active_tab_id = active_tab_id
-            .filter(|id| editor.tabs.iter().any(|tab| &tab.id == id))
-            .or_else(|| editor.tabs.first().map(|tab| tab.id.clone()));
-        editor.next_tab_id = config
-            .sessions
-            .next_tab_id
-            .unwrap_or_else(|| infer_next_tab_id(&editor.tabs, editor.next_tab_id));
-        editor.active_tab_index_cache.set(None);
+        editor.tab_state.tabs = tabs;
+        editor.tab_state.active_tab_id = active_tab_id
+            .filter(|id| editor.tab_state.tabs.iter().any(|tab| &tab.id == id))
+            .or_else(|| editor.tab_state.tabs.first().map(|tab| tab.id.clone()));
+        editor.tab_state.next_tab_id = config.sessions.next_tab_id.unwrap_or_else(|| {
+            infer_next_tab_id(&editor.tab_state.tabs, editor.tab_state.next_tab_id)
+        });
+        editor.tab_state.active_tab_index_cache.set(None);
         hydrate_active_tab_state(editor);
     }
-    editor.next_tab_id = editor.next_tab_id.max(
+    editor.tab_state.next_tab_id = editor.tab_state.next_tab_id.max(
         editor
             .all_tabs()
             .filter_map(|tab| tab.id.strip_prefix("tab-")?.parse::<usize>().ok())
@@ -521,7 +521,7 @@ fn schedule_pending_restores(
         })
         .map(|tab| tab.id.clone())
         .collect::<Vec<_>>();
-    ids.sort_by_key(|id| editor.active_tab_id.as_ref() != Some(id));
+    ids.sort_by_key(|id| editor.tab_state.active_tab_id.as_ref() != Some(id));
     for id in ids {
         schedule_tab_restore(editor, &id, cx);
     }
@@ -654,7 +654,7 @@ fn relocate_restoring_workspace(
     }
     if editor.sidebar.root == from {
         editor.sidebar.root = to.to_path_buf();
-        editor.file_list_dir = to.to_path_buf();
+        editor.file_list.dir = to.to_path_buf();
         editor.expanded_dirs = HashSet::from([to.to_path_buf()]);
         editor.invalidate_sidebar_items_cache();
         editor.start_watching(cx);
@@ -821,17 +821,22 @@ fn finish_tab_restore(
         }
     };
     editor.with_pane_if_alive(owner, |editor| {
-        let Some(index) = editor.tabs.iter().position(|tab| tab.id == record.id) else {
+        let Some(index) = editor
+            .tab_state
+            .tabs
+            .iter()
+            .position(|tab| tab.id == record.id)
+        else {
             return;
         };
-        let active = editor.active_tab_id.as_deref() == Some(record.id.as_str());
+        let active = editor.tab_state.active_tab_id.as_deref() == Some(record.id.as_str());
         let current_text = if active {
             editor.buffer.text()
         } else {
-            &editor.tabs[index].snapshot.text
+            &editor.tab_state.tabs[index].snapshot.text
         };
         if (active && editor.pending_history_transaction.is_some())
-            || !restore_can_apply(&editor.tabs[index], current_text, initial_text)
+            || !restore_can_apply(&editor.tab_state.tabs[index], current_text, initial_text)
         {
             // Persist the live edit, not the stale snapshot that preceded this read.
             if active {
@@ -843,14 +848,14 @@ fn finish_tab_restore(
             let current = if active {
                 editor.current_snapshot()
             } else {
-                editor.tabs[index].snapshot.clone()
+                editor.tab_state.tabs[index].snapshot.clone()
             };
             loaded.snapshot.cursor_offset = current.cursor_offset;
             loaded.snapshot.cursor_anchor = current.cursor_anchor;
             loaded.snapshot.scroll_offset = current.scroll_offset;
             loaded.snapshot.extra_cursors = current.extra_cursors;
         }
-        apply_restored_tab(&mut editor.tabs[index], loaded);
+        apply_restored_tab(&mut editor.tab_state.tabs[index], loaded);
         editor.session_restore.pending.remove(&record.id);
         if active {
             editor.discard_history_transaction();
@@ -866,7 +871,7 @@ fn hydrate_active_tab_state(editor: &mut EditorView) {
     let Some(index) = editor.active_tab_index() else {
         return;
     };
-    let active_tab = editor.tabs[index].clone();
+    let active_tab = editor.tab_state.tabs[index].clone();
     editor.current_file_path = active_tab.path.clone();
     editor.editor_left_aligned = active_tab.editor_left_aligned;
     editor.reading_mode = active_tab.reading_mode && !active_tab.source_mode;
@@ -874,7 +879,7 @@ fn hydrate_active_tab_state(editor: &mut EditorView) {
     editor.source_word_wrap = active_tab.source_word_wrap;
     // Keep the file-kind cache in sync so the status bar (language label)
     // and file-kind-dependent paths work right after session restore.
-    editor.active_file_kind_cache = active_tab.file_kind.clone();
+    editor.tab_state.active_file_kind_cache = active_tab.file_kind.clone();
     if active_tab.kind == TabKind::Editor {
         if active_tab
             .file_kind

@@ -315,7 +315,7 @@ impl EditorView {
         {
             return;
         }
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
         self.line_drop_flash = None;
@@ -366,7 +366,7 @@ impl EditorView {
 
     fn line_drag_valid(&self) -> bool {
         self.line_drag.as_ref().is_some_and(|drag| {
-            self.active_tab_id.as_deref() == Some(drag.tab_id.as_str())
+            self.tab_state.active_tab_id.as_deref() == Some(drag.tab_id.as_str())
                 && self.active_tab_is_markdown()
                 && !self.active_tab_is_read_only()
         })
@@ -634,7 +634,7 @@ impl EditorView {
     }
 
     fn flash_dropped_lines(&mut self, lines: Range<usize>, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
         let pane_id = self.current_pane_id();
@@ -657,7 +657,7 @@ impl EditorView {
                 let keep = this
                     .update(cx, |this, cx| {
                         this.with_pane_if_alive(pane_id, |this| {
-                            if this.active_tab_id.as_ref() != Some(&tab_id) {
+                            if this.tab_state.active_tab_id.as_ref() != Some(&tab_id) {
                                 return false;
                             }
                             let Some(flash) = this.line_drop_flash.as_mut() else {
@@ -688,7 +688,9 @@ impl EditorView {
         let dimmed = self
             .line_drag
             .as_ref()
-            .filter(|drag| drag.active && self.active_tab_id.as_ref() == Some(&drag.tab_id))
+            .filter(|drag| {
+                drag.active && self.tab_state.active_tab_id.as_ref() == Some(&drag.tab_id)
+            })
             .map(|drag| {
                 (
                     &drag.source,
@@ -699,7 +701,9 @@ impl EditorView {
         let flashed = self
             .line_drop_flash
             .as_ref()
-            .filter(|flash| flash.visible && self.active_tab_id.as_ref() == Some(&flash.tab_id))
+            .filter(|flash| {
+                flash.visible && self.tab_state.active_tab_id.as_ref() == Some(&flash.tab_id)
+            })
             .map(|flash| {
                 (
                     &flash.lines,

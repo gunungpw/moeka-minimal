@@ -17,6 +17,7 @@ mod edit_plans;
 mod element;
 pub(crate) mod export;
 mod file_list;
+mod file_list_state;
 pub(crate) mod file_ops;
 mod file_tree;
 mod file_watch;
@@ -47,6 +48,7 @@ mod profiler;
 mod quick_open;
 mod render;
 mod render_pane;
+mod right_panel_state;
 mod scaling;
 mod scrollbar;
 mod scrollbar_methods;
@@ -72,6 +74,7 @@ mod table_cell_render;
 mod table_column_widths;
 mod table_source;
 mod tabs;
+mod tabs_state;
 mod temp_store;
 mod text_layout;
 mod tooltip;
@@ -271,13 +274,7 @@ pub struct EditorView {
     pub(crate) sidebar: sidebar_state::SidebarState,
     pub(crate) expanded_dirs: HashSet<PathBuf>,
     pub(crate) current_file_path: Option<PathBuf>,
-    pub(crate) tabs: Vec<OpenTab>,
-    pub(crate) tab_layout_cache: HashMap<String, (LineDisplayCache, f32)>,
-    pub(crate) active_tab_id: Option<String>,
-    pub(crate) active_tab_index_cache: Cell<Option<usize>>,
-    pub(crate) active_file_kind_cache: Option<FileKind>,
-    pub(crate) next_tab_id: usize,
-    pub(crate) preview_open_epoch: usize,
+    pub(crate) tab_state: tabs_state::TabsState,
     // ── Single pane ─────────────────────────────────────────────────
     // Split panes were removed: one pane owns the root document fields.
     // `focused_pane_id` is retained (always the sole pane) because async
@@ -418,101 +415,24 @@ pub struct EditorView {
     pub(crate) source_mode: bool,
     pub(crate) source_word_wrap: bool,
     pub(crate) indent_settings: IndentSettings,
-    pub(crate) tab_drag_candidate_id: Option<String>,
-    pub(crate) tab_drag_press_position: Option<gpui::Point<gpui::Pixels>>,
-    pub(crate) tab_dragging_id: Option<String>,
-    pub(crate) recently_closed_tabs: Vec<OpenTab>,
-    pub(crate) tab_navigation_history: Vec<TabNavigationTarget>,
-    pub(crate) tab_navigation_index: usize,
-    pub(crate) tab_navigation_suspended: bool,
     pub(crate) dialog: Option<Dialog>,
     pub(crate) notifications: Vec<notifications::Notification>,
     pub(crate) next_notification_id: usize,
     pub(crate) session_restore: session_store::SessionRestoreState,
-    pub(crate) pending_close_tab_ids: Vec<String>,
-    pub(crate) close_tab_return_to: Option<String>,
-    pub(crate) file_list_display_mode: FileListDisplayMode,
+    pub(crate) file_list: file_list_state::FileListState,
     pub(crate) focused_starred_path: Option<PathBuf>,
     /// Keyboard focus on the notes-folder header row (the one folder root).
     pub(crate) focused_workspace_root: Option<PathBuf>,
     pub(crate) selection_drag_scroll_task: Option<Task<()>>,
     pub(crate) selection_drag_position: Option<Point<Pixels>>,
     pub(crate) suppress_fold_for_empty_selection_drag: bool,
-    pub(crate) tab_bar_scroll_handle: ScrollHandle,
-    /// FileList pane (right of the file tree): current directory and cached items.
-    pub(crate) file_list_dir: PathBuf,
-    pub(crate) file_list_items: Vec<FileListItem>,
-    pub(crate) file_list_dirty: bool,
-    pub(crate) file_list_loaded_dir: Option<PathBuf>,
-    pub(crate) file_list_epoch: usize,
-    pub(crate) file_list_task: Option<Task<()>>,
-    pub(crate) file_list_detail_task: Option<Task<()>>,
-    pub(crate) file_list_images: HashMap<file_list::FileListImageKey, Option<Arc<RenderImage>>>,
-    pub(crate) file_list_link_index: Arc<std::sync::Mutex<Option<attachments::WorkspaceLinkIndex>>>,
-    pub(crate) file_list_scroll_handle: ScrollHandle,
-    pub(crate) pending_file_list_scroll_top: Rc<Cell<Option<f32>>>,
-    pub(crate) file_list_custom_width: Option<f32>,
-    pub(crate) file_list_visible: bool,
-    pub(crate) file_list_display_width: f32,
-    pub(crate) file_list_layout_width: f32,
-    pub(crate) file_list_width_target: f32,
-    pub(crate) file_list_width_epoch: usize,
-    pub(crate) file_list_width_task: Option<Task<()>>,
-    pub(crate) file_list_resizing: bool,
-    pub(crate) file_list_resize_grab_offset_x: f32,
-    /// A markdown file whose FileList item should be scrolled into view once
-    /// the current directory's items finish loading (tab/FileTree linkage).
-    pub(crate) file_list_pending_reveal_path: Option<PathBuf>,
-    /// When set, the pending FileList reveal centers the row instead of only
-    /// bringing it minimally into view ("reveal in tree" navigation).
-    pub(crate) file_list_pending_reveal_centered: bool,
-    /// True when the currently open sidebar context menu was opened from a
-    /// FileList item (used to route the follow-up rename/create input row).
-    pub(crate) file_list_menu_origin: bool,
     pub(crate) _watcher_task: Option<Task<()>>,
     pub(crate) temp_save_tasks: HashMap<String, Task<()>>,
     pub(crate) temp_save_epochs: HashMap<String, usize>,
     pub(crate) auto_save_tasks: HashMap<String, Task<()>>,
     pub(crate) auto_save_epochs: HashMap<String, usize>,
-    pub(crate) outline_rail_visible: bool,
-    pub(crate) outline_rail_hovered: bool,
-    pub(crate) outline_rail_clicked_active_line: Option<usize>,
-    pub(crate) outline_rail_collapsed_heading_lines: HashSet<usize>,
-    outline_tab_states: HashMap<String, outline::OutlineTabState>,
-    pub(crate) outline_headings_cache: RefCell<Vec<outline::OutlineHeading>>,
-    pub(crate) outline_headings_cache_dirty: Cell<bool>,
-    pub(crate) outline_panel_layout_epoch: usize,
-    pub(crate) outline_panel_layout_cache: RefCell<outline::OutlinePanelLayoutCache>,
-    outline_fold_motion: RefCell<Option<outline::OutlineFoldMotion>>,
-    pub(crate) outline_rail_previous_active_line: Cell<Option<usize>>,
-    pub(crate) outline_rail_last_active_line: Cell<Option<usize>>,
-    pub(crate) outline_rail_active_since: Cell<Option<Instant>>,
-    pub(crate) outline_rail_hover_from: Cell<f32>,
-    pub(crate) outline_rail_hover_target: Cell<f32>,
-    pub(crate) outline_rail_hover_since: Cell<Option<Instant>>,
-    /// Width (px, from the right viewport edge) occupied by the outline rail's
-    /// interactive zone this frame, so toolbar-hover logic can treat hovering it
-    /// as keep-visible. 0 when the rail is not shown.
-    pub(crate) outline_rail_zone_from_right: Cell<f32>,
-    pub(crate) info_panel_scroll_handle: ScrollHandle,
-    pub(crate) info_panel_export_height: Rc<Cell<Option<f32>>>,
-    pub(crate) outline_panel_scroll_handle: ScrollHandle,
-    pub(crate) info_panel_cache_tab_id: Option<String>,
-    pub(crate) info_panel_cache_result: Option<Option<Arc<info_panel::InfoPanelData>>>,
-    pub(crate) info_panel_refresh_epoch: usize,
-    pub(crate) info_panel_refresh_task: Option<Task<()>>,
-    pub(crate) utility_panel: Option<RightUtilityPanel>,
-    pub(crate) displayed_utility_panel: Option<RightUtilityPanel>,
-    pub(crate) info_panel_custom_width: Option<f32>,
-    pub(crate) outline_panel_custom_width: Option<f32>,
-    pub(crate) utility_panel_resizing: bool,
-    pub(crate) utility_panel_display_width: f32,
-    pub(crate) utility_panel_layout_width: f32,
-    pub(crate) utility_panel_width_target: f32,
-    pub(crate) utility_panel_width_epoch: usize,
-    pub(crate) utility_panel_width_task: Option<Task<()>>,
+    pub(crate) right_panel: right_panel_state::RightPanelState,
     pub(crate) scroll_anim_epoch: usize,
-    pub(crate) outline_navigation_epoch: Option<usize>,
     pub(crate) toolbar_hidden_by_scroll: bool,
     pub(crate) toolbar_corner_hovered: bool,
     pub(crate) toolbar_opacity: f32,
@@ -720,15 +640,16 @@ impl EditorView {
     }
 
     pub(crate) fn all_tabs(&self) -> impl Iterator<Item = &OpenTab> {
-        self.tabs.iter()
+        self.tab_state.tabs.iter()
     }
 
     pub(crate) fn all_tabs_mut(&mut self) -> impl Iterator<Item = &mut OpenTab> {
-        self.tabs.iter_mut()
+        self.tab_state.tabs.iter_mut()
     }
 
     pub(crate) fn pane_id_for_tab(&self, tab_id: &str) -> Option<PaneId> {
-        self.tabs
+        self.tab_state
+            .tabs
             .iter()
             .any(|tab| tab.id == tab_id)
             .then_some(self.focused_pane_id)
@@ -1016,13 +937,27 @@ impl EditorView {
             },
             expanded_dirs,
             current_file_path: None,
-            tabs: vec![welcome_tab],
-            tab_layout_cache: HashMap::new(),
-            active_tab_id: Some(WELCOME_TAB_ID.to_string()),
-            active_tab_index_cache: Cell::new(Some(0)),
-            active_file_kind_cache: welcome_file_kind,
-            next_tab_id: 1,
-            preview_open_epoch: 0,
+            tab_state: tabs_state::TabsState {
+                tabs: vec![welcome_tab],
+                tab_layout_cache: HashMap::new(),
+                active_tab_id: Some(WELCOME_TAB_ID.to_string()),
+                active_tab_index_cache: Cell::new(Some(0)),
+                active_file_kind_cache: welcome_file_kind,
+                next_tab_id: 1,
+                preview_open_epoch: 0,
+                tab_drag_candidate_id: None,
+                tab_drag_press_position: None,
+                tab_dragging_id: None,
+                recently_closed_tabs: Vec::new(),
+                tab_navigation_history: vec![TabNavigationTarget::LiveTab(
+                    WELCOME_TAB_ID.to_string(),
+                )],
+                tab_navigation_index: 0,
+                tab_navigation_suspended: false,
+                pending_close_tab_ids: Vec::new(),
+                close_tab_return_to: None,
+                tab_bar_scroll_handle: ScrollHandle::new(),
+            },
             focused_pane_id: 0,
             pane_bounds: HashMap::new(),
             pane_editor_content_views: HashMap::new(),
@@ -1162,90 +1097,84 @@ impl EditorView {
             source_mode: false,
             source_word_wrap: true,
             indent_settings: IndentSettings::default(),
-            tab_drag_candidate_id: None,
-            tab_drag_press_position: None,
-            tab_dragging_id: None,
-            recently_closed_tabs: Vec::new(),
-            tab_navigation_history: vec![TabNavigationTarget::LiveTab(WELCOME_TAB_ID.to_string())],
-            tab_navigation_index: 0,
-            tab_navigation_suspended: false,
             dialog: None,
             notifications: Vec::new(),
             next_notification_id: 0,
             session_restore: Default::default(),
-            pending_close_tab_ids: Vec::new(),
-            close_tab_return_to: None,
-            file_list_display_mode: app_settings.file_list_display_mode(),
+            file_list: file_list_state::FileListState {
+                display_mode: app_settings.file_list_display_mode(),
+                dir: PathBuf::new(),
+                items: Vec::new(),
+                dirty: true,
+                loaded_dir: None,
+                epoch: 0,
+                task: None,
+                detail_task: None,
+                images: HashMap::new(),
+                link_index: Arc::default(),
+                scroll_handle: ScrollHandle::new(),
+                pending_scroll_top: Rc::new(Cell::new(None)),
+                custom_width: app_settings.file_list_width,
+                visible: app_settings.file_list_visible,
+                display_width: 0.0,
+                layout_width: 0.0,
+                width_target: 0.0,
+                width_epoch: 0,
+                width_task: None,
+                resizing: false,
+                resize_grab_offset_x: 0.0,
+                pending_reveal_path: None,
+                pending_reveal_centered: false,
+                menu_origin: false,
+            },
             focused_starred_path: None,
             focused_workspace_root: None,
             selection_drag_scroll_task: None,
             selection_drag_position: None,
             suppress_fold_for_empty_selection_drag: false,
-            tab_bar_scroll_handle: ScrollHandle::new(),
-            file_list_dir: PathBuf::new(),
-            file_list_items: Vec::new(),
-            file_list_dirty: true,
-            file_list_loaded_dir: None,
-            file_list_epoch: 0,
-            file_list_task: None,
-            file_list_detail_task: None,
-            file_list_images: HashMap::new(),
-            file_list_link_index: Arc::default(),
-            file_list_scroll_handle: ScrollHandle::new(),
-            pending_file_list_scroll_top: Rc::new(Cell::new(None)),
-            file_list_custom_width: app_settings.file_list_width,
-            file_list_visible: app_settings.file_list_visible,
-            file_list_display_width: 0.0,
-            file_list_layout_width: 0.0,
-            file_list_width_target: 0.0,
-            file_list_width_epoch: 0,
-            file_list_width_task: None,
-            file_list_resizing: false,
-            file_list_resize_grab_offset_x: 0.0,
-            file_list_pending_reveal_path: None,
-            file_list_pending_reveal_centered: false,
-            file_list_menu_origin: false,
             _watcher_task: None,
             temp_save_tasks: HashMap::new(),
             temp_save_epochs: HashMap::new(),
             auto_save_tasks: HashMap::new(),
             auto_save_epochs: HashMap::new(),
-            outline_rail_visible: app_settings.outline_rail_visible,
-            outline_rail_hovered: false,
-            outline_rail_clicked_active_line: None,
-            outline_rail_collapsed_heading_lines: HashSet::new(),
-            outline_tab_states: HashMap::new(),
-            outline_headings_cache: RefCell::new(Vec::new()),
-            outline_headings_cache_dirty: Cell::new(true),
-            outline_panel_layout_epoch: 0,
-            outline_panel_layout_cache: RefCell::new(outline::OutlinePanelLayoutCache::default()),
-            outline_fold_motion: RefCell::new(None),
-            outline_rail_previous_active_line: Cell::new(None),
-            outline_rail_last_active_line: Cell::new(None),
-            outline_rail_active_since: Cell::new(None),
-            outline_rail_hover_from: Cell::new(0.0),
-            outline_rail_hover_target: Cell::new(0.0),
-            outline_rail_hover_since: Cell::new(None),
-            outline_rail_zone_from_right: Cell::new(0.0),
-            info_panel_scroll_handle: ScrollHandle::new(),
-            info_panel_export_height: Rc::new(Cell::new(None)),
-            outline_panel_scroll_handle: ScrollHandle::new(),
-            info_panel_cache_tab_id: None,
-            info_panel_cache_result: None,
-            info_panel_refresh_epoch: 0,
-            info_panel_refresh_task: None,
-            utility_panel: None,
-            displayed_utility_panel: None,
-            info_panel_custom_width: None,
-            outline_panel_custom_width: None,
-            utility_panel_resizing: false,
-            utility_panel_display_width: 0.0,
-            utility_panel_layout_width: 0.0,
-            utility_panel_width_target: 0.0,
-            utility_panel_width_epoch: 0,
-            utility_panel_width_task: None,
+            right_panel: right_panel_state::RightPanelState {
+                rail_visible: app_settings.outline_rail_visible,
+                rail_hovered: false,
+                rail_clicked_active_line: None,
+                rail_collapsed_heading_lines: HashSet::new(),
+                tab_states: HashMap::new(),
+                headings_cache: RefCell::new(Vec::new()),
+                headings_cache_dirty: Cell::new(true),
+                panel_layout_epoch: 0,
+                panel_layout_cache: RefCell::new(outline::OutlinePanelLayoutCache::default()),
+                fold_motion: RefCell::new(None),
+                rail_previous_active_line: Cell::new(None),
+                rail_last_active_line: Cell::new(None),
+                rail_active_since: Cell::new(None),
+                rail_hover_from: Cell::new(0.0),
+                rail_hover_target: Cell::new(0.0),
+                rail_hover_since: Cell::new(None),
+                rail_zone_from_right: Cell::new(0.0),
+                info_scroll_handle: ScrollHandle::new(),
+                info_export_height: Rc::new(Cell::new(None)),
+                panel_scroll_handle: ScrollHandle::new(),
+                info_cache_tab_id: None,
+                info_cache_result: None,
+                info_refresh_epoch: 0,
+                info_refresh_task: None,
+                utility_panel: None,
+                displayed_utility_panel: None,
+                info_custom_width: None,
+                panel_custom_width: None,
+                utility_resizing: false,
+                utility_display_width: 0.0,
+                utility_layout_width: 0.0,
+                utility_width_target: 0.0,
+                utility_width_epoch: 0,
+                utility_width_task: None,
+                navigation_epoch: None,
+            },
             scroll_anim_epoch: 0,
-            outline_navigation_epoch: None,
             toolbar_hidden_by_scroll: false,
             toolbar_corner_hovered: false,
             toolbar_opacity: 1.0,
@@ -1462,7 +1391,7 @@ impl EditorView {
         let first_line_end = text.find('\n').unwrap_or(text.len());
         let active_welcome = self
             .active_tab_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.tab_state.tabs.get(index))
             .is_some_and(|tab| tab.id == WELCOME_TAB_ID && tab.path.is_none());
 
         for tab in self.all_tabs_mut() {
@@ -1549,61 +1478,62 @@ impl EditorView {
             && (self.scroll_offset <= 0.5
                 || !self.toolbar_hidden_by_scroll
                 || self.toolbar_corner_hovered
-                || self.outline_rail_hovered)
+                || self.right_panel.rail_hovered)
     }
 
     fn toolbar_base_visible(&self) -> bool {
         !self.app_settings.simple_mode
-            && !self.tabs.is_empty()
+            && !self.tab_state.tabs.is_empty()
             && !self.active_tab_is_settings()
             && !self.active_tab_is_binary()
     }
 
     pub(crate) fn sync_utility_panel_width_animation(&mut self, cx: &mut Context<Self>) {
         if !self.animations_enabled() {
-            self.utility_panel_width_epoch = self.utility_panel_width_epoch.wrapping_add(1);
-            self.displayed_utility_panel = self.utility_panel;
-            self.set_utility_panel_width_immediately(if self.utility_panel.is_some() {
+            self.right_panel.utility_width_epoch =
+                self.right_panel.utility_width_epoch.wrapping_add(1);
+            self.right_panel.displayed_utility_panel = self.right_panel.utility_panel;
+            self.set_utility_panel_width_immediately(if self.right_panel.utility_panel.is_some() {
                 self.utility_panel_target_width()
             } else {
                 0.0
             });
             return;
         }
-        if self.utility_panel.is_some() {
-            self.displayed_utility_panel = self.utility_panel;
+        if self.right_panel.utility_panel.is_some() {
+            self.right_panel.displayed_utility_panel = self.right_panel.utility_panel;
         }
 
-        let target = if self.utility_panel.is_some() {
+        let target = if self.right_panel.utility_panel.is_some() {
             self.utility_panel_target_width()
         } else {
             0.0
         };
 
-        if (self.utility_panel_display_width - target).abs() <= 0.01
-            && (self.utility_panel_width_target - target).abs() <= 0.01
+        if (self.right_panel.utility_display_width - target).abs() <= 0.01
+            && (self.right_panel.utility_width_target - target).abs() <= 0.01
         {
-            self.utility_panel_display_width = target;
-            self.utility_panel_width_target = target;
+            self.right_panel.utility_display_width = target;
+            self.right_panel.utility_width_target = target;
             if target <= 0.01 {
-                self.displayed_utility_panel = None;
+                self.right_panel.displayed_utility_panel = None;
             } else {
-                self.displayed_utility_panel = self.utility_panel;
+                self.right_panel.displayed_utility_panel = self.right_panel.utility_panel;
             }
             return;
         }
 
-        let start = self.utility_panel_display_width;
-        self.utility_panel_width_target = target;
-        self.utility_panel_layout_width = if target > start { target } else { start };
-        self.utility_panel_width_epoch += 1;
-        let epoch = self.utility_panel_width_epoch;
+        let start = self.right_panel.utility_display_width;
+        self.right_panel.utility_width_target = target;
+        self.right_panel.utility_layout_width = if target > start { target } else { start };
+        self.right_panel.utility_width_epoch += 1;
+        let epoch = self.right_panel.utility_width_epoch;
         let duration_ms = self
             .styles
             .utility_panel
             .utility_panel_visibility_animation_ms
             .max(1);
-        self.utility_panel_width_task = Some(cx.spawn(async move |this, cx| {
+        self.right_panel.utility_width_task = Some(cx.spawn(async move |this, cx| {
             let started_at = Instant::now();
             loop {
                 let t = (started_at.elapsed().as_secs_f32() * 1000.0 / duration_ms as f32)
@@ -1611,18 +1541,19 @@ impl EditorView {
                 let ease = ease_in_out_cubic(t);
                 let done = this
                     .update(cx, |this, cx| {
-                        if this.utility_panel_width_epoch != epoch {
+                        if this.right_panel.utility_width_epoch != epoch {
                             return true;
                         }
 
-                        this.utility_panel_display_width = start + (target - start) * ease;
+                        this.right_panel.utility_display_width = start + (target - start) * ease;
                         if t >= 1.0 {
-                            this.utility_panel_display_width = target;
-                            this.utility_panel_width_task = None;
+                            this.right_panel.utility_display_width = target;
+                            this.right_panel.utility_width_task = None;
                             if target <= 0.01 {
-                                this.displayed_utility_panel = None;
+                                this.right_panel.displayed_utility_panel = None;
                             } else {
-                                this.displayed_utility_panel = this.utility_panel;
+                                this.right_panel.displayed_utility_panel =
+                                    this.right_panel.utility_panel;
                             }
                             this.notify_panel_presentation(cx);
                             return true;
@@ -1681,7 +1612,7 @@ impl EditorView {
         // (even when the document is full-width and the rail overlays content, so
         // a plain content-bounds test would otherwise treat it as "inside"). The
         // rail records its exact interactive width each frame.
-        let right_edge_zone = self.outline_rail_zone_from_right.get().max(self.scaled(
+        let right_edge_zone = self.right_panel.rail_zone_from_right.get().max(self.scaled(
             self.styles.self_drawn.scrollbar.right_margin_px
                 + self.styles.self_drawn.scrollbar.hover_width_px,
         ));
@@ -1689,7 +1620,7 @@ impl EditorView {
         let hovering = hovering_side_gutters
             || hovering_top_reveal
             || hovering_right_edge
-            || self.outline_rail_hovered;
+            || self.right_panel.rail_hovered;
         if hovering {
             // Entering the reveal zone: show immediately and cancel any pending
             // delayed hide.
@@ -1890,7 +1821,7 @@ impl EditorView {
     }
 
     pub(crate) fn right_panel_width(&self) -> f32 {
-        if self.tabs.is_empty() {
+        if self.tab_state.tabs.is_empty() {
             return 0.0;
         }
 
@@ -2098,7 +2029,8 @@ impl EditorView {
                         }
                     }
                     let file_list_dir = editor
-                        .file_list_visible
+                        .file_list
+                        .visible
                         .then(|| {
                             let dir = editor.file_list_effective_dir();
                             (!dir.as_os_str().is_empty()).then_some(dir)
@@ -2510,9 +2442,9 @@ impl EditorView {
             let pane_notified = self.with_pane(pane_id, |this| {
                 let mut needs_notify = false;
                 let mut active_tab_needs_reload = false;
-                let active_tab_id = this.active_tab_id.clone();
+                let active_tab_id = this.tab_state.active_tab_id.clone();
 
-                for tab in &mut this.tabs {
+                for tab in &mut this.tab_state.tabs {
                     if let Some(ref tab_path) = tab.path {
                         let path_changed = changed_paths_for_tabs
                             .iter()
@@ -2572,13 +2504,13 @@ impl EditorView {
 
                 // Reload the active tab's buffer if it was externally modified
                 if active_tab_needs_reload {
-                    if let Some(ref active_id) = this.active_tab_id {
-                        if let Some(tab) = this.tabs.iter().find(|t| &t.id == active_id) {
+                    if let Some(ref active_id) = this.tab_state.active_tab_id {
+                        if let Some(tab) = this.tab_state.tabs.iter().find(|t| &t.id == active_id) {
                             if !tab.is_dirty && !tab.is_deleted {
                                 let snapshot = tab.snapshot.clone();
                                 this.discard_history_transaction();
                                 if let Some(index) = this.active_tab_index() {
-                                    this.tabs[index].history.clear_entries();
+                                    this.tab_state.tabs[index].history.clear_entries();
                                 }
                                 this.buffer = crate::buffer::Buffer::from_text(&snapshot.text);
                                 this.cursor.offset = snapshot.cursor_offset.min(this.buffer.len());
@@ -2639,7 +2571,7 @@ impl EditorView {
         if expanded {
             self.line_diff_comparison = self
                 .active_tab_index()
-                .and_then(|index| self.tabs[index].history.saved_text.as_deref())
+                .and_then(|index| self.tab_state.tabs[index].history.saved_text.as_deref())
                 .map(|saved| {
                     line_diff::LineDiffComparison::new(
                         saved,
@@ -2695,7 +2627,7 @@ impl EditorView {
         {
             let saved = self
                 .active_tab_index()
-                .and_then(|index| self.tabs[index].history.saved_text.as_deref());
+                .and_then(|index| self.tab_state.tabs[index].history.saved_text.as_deref());
             self.line_diff = line_diff::TextLineDiff::from_saved_text(saved, self.buffer.text());
             self.line_diff_preview_visual_rows.get_mut().clear();
             self.line_diff_preview_data.get_mut().clear();
@@ -2710,7 +2642,7 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return;
         };
-        let Some(saved_text) = self.tabs[index].history.saved_text.as_deref() else {
+        let Some(saved_text) = self.tab_state.tabs[index].history.saved_text.as_deref() else {
             self.notify_error(self.t(TextKey::RestoreUnavailable).to_string(), cx);
             return;
         };
@@ -2777,7 +2709,7 @@ impl EditorView {
         }
         let saved_text = self
             .active_tab_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.tab_state.tabs.get(index))
             .and_then(|tab| tab.history.saved_text.as_deref());
         saved_text.map_or_else(Vec::new, |saved| {
             let mut lines = self
@@ -2837,7 +2769,7 @@ impl EditorView {
 
     pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog = None;
-        self.pending_close_tab_ids.clear();
+        self.tab_state.pending_close_tab_ids.clear();
         self.restore_tab_after_close(cx);
         cx.notify();
     }
@@ -2888,20 +2820,24 @@ impl EditorView {
             | DialogAction::SaveAndCloseTab { ref tab_id } => {
                 let tab_id = tab_id.clone();
                 let Some(owner) = self.pane_id_for_tab(&tab_id) else {
-                    self.pending_close_tab_ids.clear();
+                    self.tab_state.pending_close_tab_ids.clear();
                     self.restore_tab_after_close(cx);
                     cx.notify();
                     return;
                 };
                 let payload = self.with_pane(owner, |editor| {
                     editor.commit_history_transaction();
-                    let index = editor.tabs.iter().position(|tab| tab.id == tab_id)?;
-                    let snapshot = if editor.active_tab_id.as_deref() == Some(&tab_id) {
+                    let index = editor
+                        .tab_state
+                        .tabs
+                        .iter()
+                        .position(|tab| tab.id == tab_id)?;
+                    let snapshot = if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
                         editor.current_snapshot()
                     } else {
-                        editor.tabs[index].snapshot.clone()
+                        editor.tab_state.tabs[index].snapshot.clone()
                     };
-                    let tab = &editor.tabs[index];
+                    let tab = &editor.tab_state.tabs[index];
                     let text = snapshot.text.clone();
                     Some((
                         tab.path.clone(),
@@ -2911,7 +2847,7 @@ impl EditorView {
                     ))
                 });
                 let Some((original_path, snapshot, text, default_name)) = payload else {
-                    self.pending_close_tab_ids.clear();
+                    self.tab_state.pending_close_tab_ids.clear();
                     let path = self
                         .all_tabs()
                         .find(|tab| tab.id == tab_id)
@@ -2954,7 +2890,7 @@ impl EditorView {
                             .await;
                         let Some(path) = maybe_path else {
                             this.update(cx, |editor, cx| {
-                                editor.pending_close_tab_ids.clear();
+                                editor.tab_state.pending_close_tab_ids.clear();
                                 editor.persist_recovery_for_tab(&tab_id);
                                 editor.restore_tab_after_close(cx);
                                 cx.notify();
@@ -2977,59 +2913,65 @@ impl EditorView {
                     token.observe_result(&result);
                     this.update(cx, |editor, cx| {
                         if !token.is_latest() || matches!(result, Ok(false)) {
-                            editor.pending_close_tab_ids.clear();
+                            editor.tab_state.pending_close_tab_ids.clear();
                             editor.persist_recovery_for_tab(&tab_id);
                             editor.restore_tab_after_close(cx);
                             cx.notify();
                             return;
                         }
                         if let Err(error) = result {
-                            editor.pending_close_tab_ids.clear();
+                            editor.tab_state.pending_close_tab_ids.clear();
                             editor.notify_document_save_failed(&tab_id, &path, &error, cx);
                             editor.restore_tab_after_close(cx);
                             cx.notify();
                             return;
                         }
                         let Some(owner) = editor.pane_id_for_tab(&tab_id) else {
-                            editor.pending_close_tab_ids.clear();
+                            editor.tab_state.pending_close_tab_ids.clear();
                             editor.restore_tab_after_close(cx);
                             cx.notify();
                             return;
                         };
                         let unchanged = editor.with_pane(owner, |editor| {
-                            let Some(index) = editor.tabs.iter().position(|tab| tab.id == tab_id)
+                            let Some(index) = editor
+                                .tab_state
+                                .tabs
+                                .iter()
+                                .position(|tab| tab.id == tab_id)
                             else {
                                 return false;
                             };
-                            if editor.tabs[index].path != original_path {
+                            if editor.tab_state.tabs[index].path != original_path {
                                 return false;
                             }
-                            let unchanged = if editor.active_tab_id.as_deref() == Some(&tab_id) {
-                                editor.buffer.text() == saved_text
-                            } else {
-                                editor.tabs[index].snapshot.text == saved_text
-                            };
+                            let unchanged =
+                                if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
+                                    editor.buffer.text() == saved_text
+                                } else {
+                                    editor.tab_state.tabs[index].snapshot.text == saved_text
+                                };
                             if original_path.is_none() {
-                                editor.tabs[index].path = Some(path.clone());
-                                editor.tabs[index].title = Self::title_for_path(&path);
-                                if editor.active_tab_id.as_deref() == Some(&tab_id) {
+                                editor.tab_state.tabs[index].path = Some(path.clone());
+                                editor.tab_state.tabs[index].title = Self::title_for_path(&path);
+                                if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
                                     editor.current_file_path = Some(path.clone());
                                 }
                             }
-                            editor.tabs[index].history.saved_text = Some(saved_text.clone());
+                            editor.tab_state.tabs[index].history.saved_text =
+                                Some(saved_text.clone());
                             editor.refresh_line_diff();
                             if !unchanged {
-                                editor.tabs[index].is_dirty = true;
+                                editor.tab_state.tabs[index].is_dirty = true;
                                 return false;
                             }
-                            editor.tabs[index].is_dirty = false;
-                            editor.tabs[index].set_snapshot(snapshot.clone());
+                            editor.tab_state.tabs[index].is_dirty = false;
+                            editor.tab_state.tabs[index].set_snapshot(snapshot.clone());
                             editor.clear_temp_file_for_tab(&tab_id);
                             editor.persist_saved_tab_history(&tab_id, &path, &snapshot, cx);
                             true
                         });
                         if !unchanged {
-                            editor.pending_close_tab_ids.clear();
+                            editor.tab_state.pending_close_tab_ids.clear();
                             editor.persist_recovery_for_tab(&tab_id);
                             editor.restore_tab_after_close(cx);
                             cx.notify();
@@ -3150,7 +3092,7 @@ impl EditorView {
         let fallback_text = item.text();
         let workspace_root = self.sidebar.root.clone();
         let pane_id = self.current_pane_id();
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let cursor_offset = self.cursor.offset;
 
         cx.spawn(async move |this, cx| {
@@ -3173,7 +3115,7 @@ impl EditorView {
                 editor.with_pane_if_alive(pane_id, |editor| match result {
                     Ok(Some(insertion)) if !insertion.is_empty() => {
                         if source_context.is_current(editor)
-                            && editor.active_tab_id == tab_id
+                            && editor.tab_state.active_tab_id == tab_id
                             && editor.cursor.offset == cursor_offset
                         {
                             editor.insert_pasted_text(&insertion, cx);
@@ -3181,7 +3123,7 @@ impl EditorView {
                     }
                     Ok(None) => {
                         if source_context.is_current(editor)
-                            && editor.active_tab_id == tab_id
+                            && editor.tab_state.active_tab_id == tab_id
                             && editor.cursor.offset == cursor_offset
                             && let Some(text) = fallback_text.as_deref()
                         {
@@ -3231,7 +3173,7 @@ impl EditorView {
             .attachment_external_folder_bookmark
             .clone();
         let source_context = navigation_io::DocumentContext::capture(self);
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let pane_id = self.current_pane_id();
         let cursor_offset = self.cursor.offset;
         cx.spawn(async move |this, cx| {
@@ -3255,7 +3197,7 @@ impl EditorView {
                 editor.with_pane_if_alive(pane_id, |editor| match result {
                     Ok(insertion) if !insertion.is_empty() => {
                         if source_context.is_current(editor)
-                            && editor.active_tab_id == tab_id
+                            && editor.tab_state.active_tab_id == tab_id
                             && editor.cursor.offset == cursor_offset
                         {
                             editor.insert_pasted_text(&insertion, cx);
@@ -3295,11 +3237,11 @@ impl EditorView {
         let mut active_changed = false;
         let mut changed = false;
         for rewrite in rewrites {
-            let open_tab_index = self.tabs.iter().position(|tab| {
+            let open_tab_index = self.tab_state.tabs.iter().position(|tab| {
                 tab.kind == TabKind::Editor
                     && tab.path.as_deref() == Some(rewrite.new_path.as_path())
             });
-            let is_dirty = open_tab_index.is_some_and(|index| self.tabs[index].is_dirty);
+            let is_dirty = open_tab_index.is_some_and(|index| self.tab_state.tabs[index].is_dirty);
             if !is_dirty
                 && let Err(error) =
                     attachments::write_text_atomically(&rewrite.new_path, &rewrite.text)
@@ -3310,16 +3252,18 @@ impl EditorView {
             }
 
             if let Some(index) = open_tab_index {
-                self.tabs[index].set_snapshot_text(rewrite.text.clone());
-                self.tabs[index].snapshot.cursor_offset = self.tabs[index]
+                self.tab_state.tabs[index].set_snapshot_text(rewrite.text.clone());
+                self.tab_state.tabs[index].snapshot.cursor_offset = self.tab_state.tabs[index]
                     .snapshot
                     .cursor_offset
                     .min(rewrite.text.len());
-                self.tabs[index].snapshot.cursor_anchor = self.tabs[index]
+                self.tab_state.tabs[index].snapshot.cursor_anchor = self.tab_state.tabs[index]
                     .snapshot
                     .cursor_anchor
                     .min(rewrite.text.len());
-                if self.active_tab_id.as_deref() == Some(self.tabs[index].id.as_str()) {
+                if self.tab_state.active_tab_id.as_deref()
+                    == Some(self.tab_state.tabs[index].id.as_str())
+                {
                     self.commit_history_transaction();
                     self.checkpoint();
                     let old_len = self.buffer.len();
@@ -3934,13 +3878,13 @@ impl EditorView {
     }
 
     fn refresh_line_diff_if_needed(&mut self) {
-        let active_tab_id = self.active_tab_id.clone();
+        let active_tab_id = self.tab_state.active_tab_id.clone();
         if !self.line_diff_dirty && self.line_diff_tab_id == active_tab_id {
             return;
         }
         let mut diff = self
             .active_tab_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.tab_state.tabs.get(index))
             .filter(|tab| {
                 tab.kind == TabKind::Editor
                     && tab
@@ -3957,7 +3901,7 @@ impl EditorView {
             .unwrap_or_default();
         let saved = self
             .active_tab_index()
-            .and_then(|index| self.tabs[index].history.saved_text.as_deref());
+            .and_then(|index| self.tab_state.tabs[index].history.saved_text.as_deref());
         if self.line_diff_tab_id != active_tab_id
             || self
                 .line_diff_comparison
@@ -3999,7 +3943,10 @@ impl EditorView {
     pub(super) fn reparse_with_source_context(&mut self, preserve_source_context: bool) {
         self.refresh_line_diff_if_needed();
         if let Some(index) = self.active_tab_index() {
-            self.tabs[index].heading_title_cache.get_mut().take();
+            self.tab_state.tabs[index]
+                .heading_title_cache
+                .get_mut()
+                .take();
         }
         self.clear_occurrence_reveal();
         self.document_mode_scroll_anchor = None;
@@ -4301,7 +4248,7 @@ impl EditorView {
         }
         if file_kind.is_markdown() && (self.source_mode || self.uses_lazy_markdown_decorations()) {
             self.markdown_outline_epoch = self.markdown_outline_epoch.wrapping_add(1);
-            self.outline_headings_cache_dirty.set(true);
+            self.right_panel.headings_cache_dirty.set(true);
             if let Some(transfer) = pending_line_display_transfer.as_ref() {
                 if let Some(index) = self.markdown_outline_index.borrow_mut().as_mut() {
                     index.update_after_edit(
@@ -4402,7 +4349,7 @@ impl EditorView {
     }
 
     fn shift_active_code_block_display_overrides(&mut self, transfer: &PendingLineDisplayTransfer) {
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
         let Some(overrides) = self.code_block_display_overrides.get_mut(&tab_id) else {
@@ -4422,7 +4369,7 @@ impl EditorView {
     }
 
     fn retain_valid_active_code_block_display_overrides(&mut self) {
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
         let source = self.source_syntax_context.borrow();
@@ -4454,7 +4401,8 @@ impl EditorView {
         &self,
         start_line: usize,
     ) -> CodeBlockDisplayOverride {
-        self.active_tab_id
+        self.tab_state
+            .active_tab_id
             .as_ref()
             .and_then(|tab_id| self.code_block_display_overrides.get(tab_id))
             .and_then(|overrides| overrides.get(&start_line))
@@ -4463,7 +4411,8 @@ impl EditorView {
     }
 
     pub(crate) fn non_markdown_horizontal_scroll_state(&self) -> EditorHorizontalScrollState {
-        self.active_tab_id
+        self.tab_state
+            .active_tab_id
             .as_ref()
             .and_then(|tab_id| self.non_markdown_horizontal_scroll_states.get(tab_id))
             .copied()
@@ -4483,7 +4432,7 @@ impl EditorView {
     }
 
     pub(crate) fn apply_non_markdown_horizontal_extent(&mut self, max_offset: f32) -> bool {
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return false;
         };
         let state = self
@@ -4539,7 +4488,7 @@ impl EditorView {
         &mut self,
         extents: &HashMap<usize, f32>,
     ) -> bool {
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return false;
         };
         let overrides = self.code_block_display_overrides.entry(tab_id).or_default();
@@ -4567,7 +4516,7 @@ impl EditorView {
     }
 
     fn set_code_block_horizontal_offset(&mut self, start_line: usize, offset: f32) -> bool {
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return false;
         };
         if start_line == NON_MARKDOWN_HORIZONTAL_SCROLL_TARGET {
@@ -4604,7 +4553,7 @@ impl EditorView {
     ) {
         let line_numbers = self.code_block_line_numbers_enabled(start_line);
         let word_wrap = self.code_block_word_wrap_enabled(start_line);
-        let Some(tab_id) = self.active_tab_id.clone() else {
+        let Some(tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
         let state = self
@@ -4629,8 +4578,8 @@ impl EditorView {
         let end_line = self.code_block_group_end(start_line).unwrap_or(start_line);
         let lines = (start_line..=end_line).collect::<Vec<_>>();
         self.invalidate_line_display_info_for_lines(&lines);
-        if let Some(tab_id) = self.active_tab_id.as_ref() {
-            self.tab_layout_cache.remove(tab_id);
+        if let Some(tab_id) = self.tab_state.active_tab_id.as_ref() {
+            self.tab_state.tab_layout_cache.remove(tab_id);
         }
         self.layout_dirty = true;
         self.sync_code_block_horizontal_scrollbar(cx);
@@ -4650,7 +4599,7 @@ impl EditorView {
     }
 
     pub(crate) fn active_file_kind(&self) -> Option<&FileKind> {
-        self.active_file_kind_cache.as_ref()
+        self.tab_state.active_file_kind_cache.as_ref()
     }
 
     pub(crate) fn active_tab_supports_text_buffer(&self) -> bool {
@@ -4789,7 +4738,7 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return;
         };
-        let Some(tab) = self.tabs.get_mut(index) else {
+        let Some(tab) = self.tab_state.tabs.get_mut(index) else {
             return;
         };
         if tab.kind != TabKind::Editor {
@@ -4871,7 +4820,7 @@ impl EditorView {
 
     pub(crate) fn active_image_view_state(&self) -> Option<ImageViewState> {
         self.active_tab_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.tab_state.tabs.get(index))
             .and_then(|tab| {
                 tab.file_kind
                     .as_ref()
@@ -4882,7 +4831,7 @@ impl EditorView {
 
     pub(crate) fn active_image_view_state_mut(&mut self) -> Option<&mut ImageViewState> {
         let index = self.active_tab_index()?;
-        let tab = self.tabs.get_mut(index)?;
+        let tab = self.tab_state.tabs.get_mut(index)?;
         tab.file_kind.as_ref().filter(|kind| kind.is_image())?;
         Some(&mut tab.image_view)
     }
@@ -5032,7 +4981,7 @@ impl EditorView {
     pub(crate) fn active_image_dimensions(&self) -> Option<(f32, f32)> {
         let tab = self
             .active_tab_index()
-            .and_then(|index| self.tabs.get(index))?;
+            .and_then(|index| self.tab_state.tabs.get(index))?;
         let path = tab.path.as_ref()?;
         let key = path.to_string_lossy();
         let image = self.image_cache.get(key.as_ref())?.as_ref()?;
@@ -5681,7 +5630,7 @@ impl EditorView {
         if let Some(ref mut w) = self.sidebar.custom_width {
             *w = *w * (clamped / self.ui_scale);
         }
-        if let Some(ref mut w) = self.file_list_custom_width {
+        if let Some(ref mut w) = self.file_list.custom_width {
             *w = *w * (clamped / self.ui_scale);
         }
         self.ui_scale = clamped;
@@ -6462,7 +6411,7 @@ impl EditorView {
         let range = self.cursor.selection_range();
         let selected_text = self.buffer.text_for_range(range.clone()).to_string();
         let pane_id = self.current_pane_id();
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let root = self.sidebar.root.clone();
         let source = self
             .current_file_path
@@ -6509,7 +6458,7 @@ impl EditorView {
             let insertion = links.join("\n");
             this.update(cx, |editor, cx| {
                 editor.with_pane_if_alive(pane_id, |editor| {
-                    if editor.active_tab_id != tab_id
+                    if editor.tab_state.active_tab_id != tab_id
                         || editor.cursor.selection_range() != range
                         || range.end > editor.buffer.len()
                         || editor.buffer.text_for_range(range.clone()) != selected_text

@@ -7005,7 +7005,7 @@ impl EditorElement {
             // this pane. A background pane must not consume another pane's request.
             let mut navigation_in_progress = editor.current_pane_id() == editor.focused_pane_id
                 && outline::outline_navigation_in_progress(
-                    editor.outline_navigation_epoch,
+                    editor.right_panel.navigation_epoch,
                     editor.scroll_anim_epoch,
                 );
             if center_requested {
@@ -7018,7 +7018,7 @@ impl EditorElement {
                 // These guards arrived after navigation started: a newer user
                 // click/edit supersedes it, unlike a passive preview refresh.
                 editor.scroll_anim_epoch = editor.scroll_anim_epoch.wrapping_add(1);
-                editor.outline_navigation_epoch = None;
+                editor.right_panel.navigation_epoch = None;
                 navigation_in_progress = false;
             }
             let explicit_navigation =
@@ -7138,7 +7138,7 @@ impl EditorElement {
                             < 0.01
                 })
                 .map(|bounds_for_caret| super::input_entity::PaintedImeCaret {
-                    tab_id: editor.active_tab_id.clone(),
+                    tab_id: editor.tab_state.active_tab_id.clone(),
                     path: editor.current_file_path.clone(),
                     offset: caret_cursor_offset,
                     bounds: bounds_for_caret,

@@ -331,7 +331,7 @@ impl EditorView {
                         .child(self.render_sidebar_top_button(
                             "sidebar-top-file-list-toggle",
                             "assets/icons/workspace/file-list-toggle.svg",
-                            self.file_list_visible,
+                            self.file_list.visible,
                             crate::i18n::sidebar_action_label(self.ui_language, "file_list"),
                             None,
                             cx,
@@ -1031,7 +1031,7 @@ impl EditorView {
                 .map(Path::to_path_buf)
                 .unwrap_or_else(|| self.sidebar.root.clone())
         };
-        let dir_file_count = if item.is_dir && self.file_list_visible {
+        let dir_file_count = if item.is_dir && self.file_list.visible {
             self.sidebar
                 .dir_file_counts
                 .get(&item.path)
@@ -1229,7 +1229,7 @@ impl EditorView {
         } else {
             None
         };
-        if has_root && self.file_list_visible && refresh {
+        if has_root && self.file_list.visible && refresh {
             let mut dirs = vec![self.sidebar.root.clone()];
             if let Some(items) = items.as_ref() {
                 dirs.extend(

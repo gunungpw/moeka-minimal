@@ -178,15 +178,19 @@ mod tests {
             editor.embedded_editor = false;
             editor.ui_language = UiLanguage::English;
             editor.styles.ui.spec.animations_enabled = false;
-            editor.tabs.clear();
-            editor.active_tab_id = None;
+            editor.tab_state.tabs.clear();
+            editor.tab_state.active_tab_id = None;
             editor
         });
         cx.run_until_parked();
         cx.update(|_, cx| {
             let editor = editor.read(cx);
             assert_eq!(editor.pane_ids().len(), 1);
-            assert!(editor.tabs.is_empty(), "tabs: {}", editor.tabs.len());
+            assert!(
+                editor.tab_state.tabs.is_empty(),
+                "tabs: {}",
+                editor.tab_state.tabs.len()
+            );
         });
         assert!(cx.debug_bounds("empty-workspace-content").is_some());
         let button = cx.debug_bounds("empty-workspace-open-folder-btn").unwrap();
@@ -210,8 +214,8 @@ mod tests {
         let (editor, cx) = cx.add_window_view(|_, cx| {
             let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
             editor.embedded_editor = false;
-            editor.tabs.clear();
-            editor.active_tab_id = None;
+            editor.tab_state.tabs.clear();
+            editor.tab_state.active_tab_id = None;
             editor
         });
         let new_file = cx.debug_bounds("empty-workspace-new-file-btn").unwrap();
@@ -223,7 +227,10 @@ mod tests {
         cx.simulate_click(help.center(), Default::default());
         cx.update(|_, cx| {
             let editor = editor.read(cx);
-            assert_eq!(editor.active_tab_id.as_deref(), Some(WELCOME_TAB_ID));
+            assert_eq!(
+                editor.tab_state.active_tab_id.as_deref(),
+                Some(WELCOME_TAB_ID)
+            );
             assert!(editor.context_menu.is_none());
         });
     }
@@ -257,7 +264,7 @@ fn linux_client_resize_edge(
 impl EditorView {
     pub(super) fn editor_toolbar_enabled(&self) -> bool {
         !self.app_settings.simple_mode
-            && !self.tabs.is_empty()
+            && !self.tab_state.tabs.is_empty()
             && !self.active_tab_is_settings()
             && !self.active_tab_is_binary()
     }
@@ -365,7 +372,7 @@ impl EditorView {
                 let ups = &self.styles.utility_panel;
                 let panel_w = self.utility_panel_width();
                 let panel_layout_w = self.utility_panel_layout_width();
-                let panel_top_offset = if self.tabs.is_empty() {
+                let panel_top_offset = if self.tab_state.tabs.is_empty() {
                     0.0
                 } else {
                     self.tab_bar_height()
@@ -443,7 +450,7 @@ impl EditorView {
                                         )
                                         .on_mouse_move(cx.listener(
                                             |this, event: &MouseMoveEvent, window, cx| {
-                                                if this.utility_panel_resizing {
+                                                if this.right_panel.utility_resizing {
                                                     let window_width =
                                                         f32::from(window.bounds().size.width);
                                                     let active_panel =
@@ -492,23 +499,23 @@ impl EditorView {
                                             cx.listener(|this, _: &MouseDownEvent, window, cx| {
                                                 window.prevent_default();
                                                 cx.stop_propagation();
-                                                this.tab_drag_candidate_id = None;
-                                                this.tab_dragging_id = None;
-                                                this.utility_panel_resizing = true;
+                                                this.tab_state.tab_drag_candidate_id = None;
+                                                this.tab_state.tab_dragging_id = None;
+                                                this.right_panel.utility_resizing = true;
                                                 cx.notify();
                                             }),
                                         )
                                         .on_mouse_up(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
-                                                this.utility_panel_resizing = false;
+                                                this.right_panel.utility_resizing = false;
                                                 cx.notify();
                                             }),
                                         )
                                         .on_mouse_up_out(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
-                                                this.utility_panel_resizing = false;
+                                                this.right_panel.utility_resizing = false;
                                                 cx.notify();
                                             }),
                                         ),
@@ -783,11 +790,11 @@ impl Render for EditorView {
         #[cfg(any(windows, all(test, feature = "gpui-test-support")))]
         self.sync_native_window_title(window);
         let resizing = self.sidebar.resizing
-            || self.file_list_resizing
+            || self.file_list.resizing
             || self.workspace_search_resizing
-            || self.utility_panel_resizing;
+            || self.right_panel.utility_resizing;
         let pointer_dragging = resizing || self.code_block_horizontal_scrollbar_drag.is_some();
-        let show_empty_workspace = self.tabs.is_empty();
+        let show_empty_workspace = self.tab_state.tabs.is_empty();
         let ws = &self.styles.window;
         #[cfg(target_os = "linux")]
         let root_window_radius = if self.client_side_window_decorations {
@@ -925,10 +932,10 @@ impl Render for EditorView {
                                 if !in_content {
                                     return;
                                 }
-                                let Some(tab_id) = this.tab_dragging_id.take() else {
+                                let Some(tab_id) = this.tab_state.tab_dragging_id.take() else {
                                     return;
                                 };
-                                this.tab_drag_candidate_id = None;
+                                this.tab_state.tab_drag_candidate_id = None;
                                 this.switch_to_tab(&tab_id, cx);
                                 cx.notify();
                             });
@@ -1138,7 +1145,7 @@ impl Render for EditorView {
             this
         })
         .on_action(cx.listener(|this, _: &crate::actions::PinTab, _, cx| {
-            if let Some(tab) = this.active_tab_id.clone() {
+            if let Some(tab) = this.tab_state.active_tab_id.clone() {
                 this.toggle_pin_tab(&tab, cx);
             }
         }))
@@ -1283,20 +1290,20 @@ impl Render for EditorView {
                                 .border_color(hover_indicator_color)
                         })
                         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                            if this.file_list_resizing {
+                            if this.file_list.resizing {
                                 let new_width = f32::from(event.position.x)
                                     - this.sidebar_width()
-                                    - this.file_list_resize_grab_offset_x;
+                                    - this.file_list.resize_grab_offset_x;
                                 let min_w =
                                     this.scaled(this.styles.sidebar.file_list_resize_min_width_px);
                                 let max_w =
                                     this.scaled(this.styles.sidebar.file_list_resize_max_width_px);
                                 let new_width = clamp_resize_dimension(new_width, min_w, max_w);
-                                this.file_list_custom_width = Some(new_width);
-                                this.file_list_display_width = new_width;
-                                this.file_list_layout_width = new_width;
-                                this.file_list_width_target = new_width;
-                                this.file_list_width_task = None;
+                                this.file_list.custom_width = Some(new_width);
+                                this.file_list.display_width = new_width;
+                                this.file_list.layout_width = new_width;
+                                this.file_list.width_target = new_width;
+                                this.file_list.width_task = None;
                                 cx.notify();
                             }
                         }))
@@ -1304,9 +1311,9 @@ impl Render for EditorView {
                             MouseButton::Left,
                             cx.listener(|this, event: &MouseDownEvent, _, cx| {
                                 let border_x = this.sidebar_width() + this.file_list_width();
-                                this.file_list_resize_grab_offset_x =
+                                this.file_list.resize_grab_offset_x =
                                     f32::from(event.position.x) - border_x;
-                                this.file_list_resizing = true;
+                                this.file_list.resizing = true;
                                 cx.notify();
                             }),
                         )
@@ -1594,7 +1601,7 @@ impl Render for EditorView {
                         .bg(ic)
                         .into_any_element(),
                 )
-            } else if self.file_list_resizing {
+            } else if self.file_list.resizing {
                 let iw = self.scaled(self.styles.sidebar.sidebar_resize_active_indicator_width_px);
                 let ic = self.styles.sidebar.sidebar_resize_active_indicator_color;
                 let x = self.sidebar_width() + self.file_list_width() - iw;
@@ -1625,7 +1632,7 @@ impl Render for EditorView {
                         .bg(ic)
                         .into_any_element(),
                 )
-            } else if self.utility_panel_resizing {
+            } else if self.right_panel.utility_resizing {
                 let iw = self.scaled(
                     self.styles
                         .utility_panel
@@ -1635,7 +1642,7 @@ impl Render for EditorView {
                     .styles
                     .utility_panel
                     .utility_panel_resize_active_indicator_color;
-                let top = if self.tabs.is_empty() {
+                let top = if self.tab_state.tabs.is_empty() {
                     0.0
                 } else {
                     self.tab_bar_height()
@@ -1683,20 +1690,20 @@ impl Render for EditorView {
                             this.set_active_sidebar_custom_width(new_width);
                             this.set_sidebar_width_immediately(new_width);
                             cx.notify();
-                        } else if this.file_list_resizing {
+                        } else if this.file_list.resizing {
                             let new_width = f32::from(event.position.x)
                                 - this.sidebar_width()
-                                - this.file_list_resize_grab_offset_x;
+                                - this.file_list.resize_grab_offset_x;
                             let min_w =
                                 this.scaled(this.styles.sidebar.file_list_resize_min_width_px);
                             let max_w =
                                 this.scaled(this.styles.sidebar.file_list_resize_max_width_px);
                             let new_width = clamp_resize_dimension(new_width, min_w, max_w);
-                            this.file_list_custom_width = Some(new_width);
-                            this.file_list_display_width = new_width;
-                            this.file_list_layout_width = new_width;
-                            this.file_list_width_target = new_width;
-                            this.file_list_width_task = None;
+                            this.file_list.custom_width = Some(new_width);
+                            this.file_list.display_width = new_width;
+                            this.file_list.layout_width = new_width;
+                            this.file_list.width_target = new_width;
+                            this.file_list.width_task = None;
                             cx.notify();
                         } else if this.workspace_search_resizing {
                             let left_edge = this.sidebar_width() + this.file_list_width();
@@ -1711,7 +1718,7 @@ impl Render for EditorView {
                             );
                             this.set_workspace_search_panel_width(new_width);
                             cx.notify();
-                        } else if this.utility_panel_resizing {
+                        } else if this.right_panel.utility_resizing {
                             let window_width = f32::from(window.bounds().size.width);
                             let active_panel = this.active_resizable_utility_panel();
                             let (min_w, max_w) = active_panel
@@ -1747,7 +1754,7 @@ impl Render for EditorView {
                         cx.listener(|this, event: &MouseUpEvent, _, cx| {
                             this.stop_code_block_horizontal_scrollbar_drag(event.position, cx);
                             this.sidebar.resizing = false;
-                            this.utility_panel_resizing = false;
+                            this.right_panel.utility_resizing = false;
                             this.finish_workspace_search_resize(cx);
                             this.finish_file_list_resize(cx);
                             cx.notify();
@@ -1962,7 +1969,7 @@ impl EditorView {
     pub(super) fn render_binary_placeholder(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let path = self
             .active_tab_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.tab_state.tabs.get(index))
             .and_then(|tab| tab.path.clone());
 
         let style = self.styles.binary_placeholder(&self.theme);
@@ -1988,7 +1995,7 @@ impl EditorView {
                         cx.listener(|this, _, _, cx| {
                             if let Some(path) = this
                                 .active_tab_index()
-                                .and_then(|index| this.tabs.get(index))
+                                .and_then(|index| this.tab_state.tabs.get(index))
                                 .and_then(|tab| tab.path.clone())
                             {
                                 cx.spawn(async move |this, cx| {

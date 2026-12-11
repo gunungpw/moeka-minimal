@@ -73,22 +73,25 @@ enum TabDropTarget<'a> {
 
 impl EditorView {
     pub(super) fn stash_active_tab_layout_cache(&mut self) {
-        let Some(active_tab_id) = self.active_tab_id.clone() else {
+        let Some(active_tab_id) = self.tab_state.active_tab_id.clone() else {
             return;
         };
 
         if self.table_source.is_some() || self.line_display_info.is_empty() {
-            self.tab_layout_cache.remove(&active_tab_id);
+            self.tab_state.tab_layout_cache.remove(&active_tab_id);
             return;
         }
 
         let line_display_info = self.take_line_display_info();
-        self.tab_layout_cache
+        self.tab_state
+            .tab_layout_cache
             .insert(active_tab_id, (line_display_info, self.last_text_width));
     }
 
     fn restore_layout_cache_for_tab(&mut self, tab_id: &str) {
-        if let Some((line_display_info, last_text_width)) = self.tab_layout_cache.remove(tab_id) {
+        if let Some((line_display_info, last_text_width)) =
+            self.tab_state.tab_layout_cache.remove(tab_id)
+        {
             self.set_line_display_info(line_display_info);
             self.last_text_width = last_text_width;
         } else {
@@ -110,13 +113,14 @@ impl EditorView {
 
     pub(super) fn ensure_settings_tab_first(&mut self) {
         if let Some(index) = self
+            .tab_state
             .tabs
             .iter()
             .position(|tab| tab.kind == TabKind::Settings)
         {
             if index != 0 {
-                let settings_tab = self.tabs.remove(index);
-                self.tabs.insert(0, settings_tab);
+                let settings_tab = self.tab_state.tabs.remove(index);
+                self.tab_state.tabs.insert(0, settings_tab);
             }
         }
     }
@@ -135,9 +139,10 @@ impl EditorView {
     }
 
     pub(crate) fn active_tab_index(&self) -> Option<usize> {
-        let active_tab_id = self.active_tab_id.as_ref()?;
-        if let Some(index) = self.active_tab_index_cache.get()
+        let active_tab_id = self.tab_state.active_tab_id.as_ref()?;
+        if let Some(index) = self.tab_state.active_tab_index_cache.get()
             && self
+                .tab_state
                 .tabs
                 .get(index)
                 .is_some_and(|tab| tab.id == *active_tab_id)
@@ -145,15 +150,20 @@ impl EditorView {
             return Some(index);
         }
 
-        let index = self.tabs.iter().position(|tab| tab.id == *active_tab_id)?;
-        self.active_tab_index_cache.set(Some(index));
+        let index = self
+            .tab_state
+            .tabs
+            .iter()
+            .position(|tab| tab.id == *active_tab_id)?;
+        self.tab_state.active_tab_index_cache.set(Some(index));
         Some(index)
     }
 
     pub(crate) fn active_tab_is_settings(&self) -> bool {
-        self.active_tab_id
+        self.tab_state
+            .active_tab_id
             .as_ref()
-            .and_then(|id| self.tabs.iter().find(|tab| &tab.id == id))
+            .and_then(|id| self.tab_state.tabs.iter().find(|tab| &tab.id == id))
             .is_some_and(|tab| tab.kind == TabKind::Settings)
     }
 
@@ -163,7 +173,7 @@ impl EditorView {
         self.pending_editor_focus = true;
         cx.notify();
         let pane = self.current_pane_id();
-        let tab = self.active_tab_id.clone();
+        let tab = self.tab_state.active_tab_id.clone();
         let root = self.sidebar.root.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -172,7 +182,7 @@ impl EditorView {
 
             let _ = this.update(cx, |this, cx| {
                 if this.current_pane_id() != pane
-                    || this.active_tab_id != tab
+                    || this.tab_state.active_tab_id != tab
                     || this.sidebar.root != root
                     || this.sidebar.focused_path.is_some()
                     || this.focused_workspace_root.is_some()
@@ -192,7 +202,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tab_drag_candidate_id.is_some() || self.tab_dragging_id.is_some() {
+        if self.tab_state.tab_drag_candidate_id.is_some()
+            || self.tab_state.tab_dragging_id.is_some()
+        {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -213,7 +225,8 @@ impl EditorView {
     }
 
     fn preview_tab_index(&self) -> Option<usize> {
-        self.tabs
+        self.tab_state
+            .tabs
             .iter()
             .position(|tab| tab.kind == TabKind::Editor && tab.is_preview)
     }
@@ -261,7 +274,7 @@ impl EditorView {
     }
 
     fn editor_tab_index_for_path(&self, path: &Path) -> Option<usize> {
-        self.tabs.iter().position(|tab| {
+        self.tab_state.tabs.iter().position(|tab| {
             tab.kind == TabKind::Editor
                 && tab
                     .path
@@ -283,30 +296,37 @@ impl EditorView {
     }
 
     fn active_tab_navigation_target(&self) -> Option<TabNavigationTarget> {
-        self.active_tab_id
+        self.tab_state
+            .active_tab_id
             .as_ref()
-            .and_then(|id| self.tabs.iter().find(|tab| &tab.id == id))
+            .and_then(|id| self.tab_state.tabs.iter().find(|tab| &tab.id == id))
             .map(Self::tab_navigation_target_for_tab)
     }
 
     fn open_tab_index_for_navigation_target(&self, target: &TabNavigationTarget) -> Option<usize> {
         match target {
             TabNavigationTarget::Settings => self
+                .tab_state
                 .tabs
                 .iter()
                 .position(|tab| tab.kind == TabKind::Settings),
             TabNavigationTarget::File(path) => self.editor_tab_index_for_path(path),
             TabNavigationTarget::LiveTab(tab_id) => {
-                self.tabs.iter().position(|tab| &tab.id == tab_id)
+                self.tab_state.tabs.iter().position(|tab| &tab.id == tab_id)
             }
         }
     }
 
     fn remove_tab_navigation_target(&mut self, target: &TabNavigationTarget) {
-        self.tab_navigation_history.retain(|entry| entry != target);
-        self.tab_navigation_index = self
-            .tab_navigation_index
-            .min(self.tab_navigation_history.len().saturating_sub(1));
+        self.tab_state
+            .tab_navigation_history
+            .retain(|entry| entry != target);
+        self.tab_state.tab_navigation_index = self.tab_state.tab_navigation_index.min(
+            self.tab_state
+                .tab_navigation_history
+                .len()
+                .saturating_sub(1),
+        );
     }
 
     fn activate_previous_open_tab_after_close(
@@ -318,52 +338,64 @@ impl EditorView {
         let removed_target = Self::tab_navigation_target_for_tab(removed);
         self.remove_tab_navigation_target(&removed_target);
 
-        for history_index in (0..self.tab_navigation_history.len()).rev() {
-            let target = self.tab_navigation_history[history_index].clone();
+        for history_index in (0..self.tab_state.tab_navigation_history.len()).rev() {
+            let target = self.tab_state.tab_navigation_history[history_index].clone();
             if let Some(index) = self.open_tab_index_for_navigation_target(&target) {
-                self.tab_navigation_suspended = true;
+                self.tab_state.tab_navigation_suspended = true;
                 self.activate_tab_by_index(index, cx);
-                self.tab_navigation_suspended = false;
-                self.tab_navigation_index = history_index;
+                self.tab_state.tab_navigation_suspended = false;
+                self.tab_state.tab_navigation_index = history_index;
                 return;
             }
         }
 
         let fallback_index = removed_index
             .saturating_sub(1)
-            .min(self.tabs.len().saturating_sub(1));
+            .min(self.tab_state.tabs.len().saturating_sub(1));
         self.activate_tab_by_index(fallback_index, cx);
     }
 
     fn record_active_tab_navigation_target(&mut self) {
-        if self.tab_navigation_suspended {
+        if self.tab_state.tab_navigation_suspended {
             return;
         }
         let Some(target) = self.active_tab_navigation_target() else {
             return;
         };
-        if self.tab_navigation_history.get(self.tab_navigation_index) == Some(&target) {
+        if self
+            .tab_state
+            .tab_navigation_history
+            .get(self.tab_state.tab_navigation_index)
+            == Some(&target)
+        {
             return;
         }
 
-        if self.tab_navigation_index + 1 < self.tab_navigation_history.len() {
-            self.tab_navigation_history
-                .truncate(self.tab_navigation_index + 1);
+        if self.tab_state.tab_navigation_index + 1 < self.tab_state.tab_navigation_history.len() {
+            self.tab_state
+                .tab_navigation_history
+                .truncate(self.tab_state.tab_navigation_index + 1);
         }
 
         if let Some(existing_index) = self
+            .tab_state
             .tab_navigation_history
             .iter()
             .position(|entry| entry == &target)
         {
-            self.tab_navigation_history.remove(existing_index);
-            if existing_index < self.tab_navigation_index {
-                self.tab_navigation_index = self.tab_navigation_index.saturating_sub(1);
+            self.tab_state.tab_navigation_history.remove(existing_index);
+            if existing_index < self.tab_state.tab_navigation_index {
+                self.tab_state.tab_navigation_index =
+                    self.tab_state.tab_navigation_index.saturating_sub(1);
             }
         }
 
-        self.tab_navigation_history.push(target);
-        self.tab_navigation_index = self.tab_navigation_history.len().saturating_sub(1);
+        self.tab_state.tab_navigation_history.push(target);
+        self.tab_state.tab_navigation_index = self
+            .tab_state
+            .tab_navigation_history
+            .len()
+            .saturating_sub(1);
     }
 
     fn restore_closed_tab(&mut self, closed_tab: OpenTab, cx: &mut Context<Self>) {
@@ -384,8 +416,8 @@ impl EditorView {
         }
         let reopened_id = self.next_tab_identity();
         let tab = Self::tab_for_reopen(reopened_id, closed_tab);
-        self.tabs.push(tab);
-        let index = self.tabs.len() - 1;
+        self.tab_state.tabs.push(tab);
+        let index = self.tab_state.tabs.len() - 1;
         self.activate_tab_by_index(index, cx);
     }
 
@@ -436,11 +468,12 @@ impl EditorView {
                 }
 
                 if let Some(closed_index) = self
+                    .tab_state
                     .recently_closed_tabs
                     .iter()
                     .rposition(|tab| tab.path.as_ref() == Some(path))
                 {
-                    let closed_tab = self.recently_closed_tabs.remove(closed_index);
+                    let closed_tab = self.tab_state.recently_closed_tabs.remove(closed_index);
                     self.restore_closed_tab(closed_tab, cx);
                     return true;
                 }
@@ -449,7 +482,7 @@ impl EditorView {
                 self.editor_tab_index_for_path(path).is_some()
             }
             TabNavigationTarget::LiveTab(tab_id) => {
-                if let Some(index) = self.tabs.iter().position(|tab| &tab.id == tab_id) {
+                if let Some(index) = self.tab_state.tabs.iter().position(|tab| &tab.id == tab_id) {
                     self.activate_tab_by_index(index, cx);
                     true
                 } else {
@@ -460,43 +493,45 @@ impl EditorView {
     }
 
     pub(crate) fn can_navigate_tab_history_back(&self) -> bool {
-        self.tab_navigation_index > 0
+        self.tab_state.tab_navigation_index > 0
     }
 
     pub(crate) fn can_navigate_tab_history_forward(&self) -> bool {
-        self.tab_navigation_index + 1 < self.tab_navigation_history.len()
+        self.tab_state.tab_navigation_index + 1 < self.tab_state.tab_navigation_history.len()
     }
 
     pub(crate) fn navigate_tab_history_back(&mut self, cx: &mut Context<Self>) {
-        while self.tab_navigation_index > 0 {
-            let target_index = self.tab_navigation_index - 1;
-            let target = self.tab_navigation_history[target_index].clone();
-            self.tab_navigation_suspended = true;
+        while self.tab_state.tab_navigation_index > 0 {
+            let target_index = self.tab_state.tab_navigation_index - 1;
+            let target = self.tab_state.tab_navigation_history[target_index].clone();
+            self.tab_state.tab_navigation_suspended = true;
             let activated = self.activate_tab_navigation_target(&target, cx);
-            self.tab_navigation_suspended = false;
+            self.tab_state.tab_navigation_suspended = false;
             if activated {
-                self.tab_navigation_index = target_index;
+                self.tab_state.tab_navigation_index = target_index;
                 return;
             }
 
-            self.tab_navigation_history.remove(target_index);
-            self.tab_navigation_index = self.tab_navigation_index.saturating_sub(1);
+            self.tab_state.tab_navigation_history.remove(target_index);
+            self.tab_state.tab_navigation_index =
+                self.tab_state.tab_navigation_index.saturating_sub(1);
         }
     }
 
     pub(crate) fn navigate_tab_history_forward(&mut self, cx: &mut Context<Self>) {
-        while self.tab_navigation_index + 1 < self.tab_navigation_history.len() {
-            let target_index = self.tab_navigation_index + 1;
-            let target = self.tab_navigation_history[target_index].clone();
-            self.tab_navigation_suspended = true;
+        while self.tab_state.tab_navigation_index + 1 < self.tab_state.tab_navigation_history.len()
+        {
+            let target_index = self.tab_state.tab_navigation_index + 1;
+            let target = self.tab_state.tab_navigation_history[target_index].clone();
+            self.tab_state.tab_navigation_suspended = true;
             let activated = self.activate_tab_navigation_target(&target, cx);
-            self.tab_navigation_suspended = false;
+            self.tab_state.tab_navigation_suspended = false;
             if activated {
-                self.tab_navigation_index = target_index;
+                self.tab_state.tab_navigation_index = target_index;
                 return;
             }
 
-            self.tab_navigation_history.remove(target_index);
+            self.tab_state.tab_navigation_history.remove(target_index);
         }
     }
 
@@ -581,7 +616,7 @@ impl EditorView {
         focus_editor: bool,
         cx: &mut Context<Self>,
     ) {
-        self.preview_open_epoch = self.preview_open_epoch.wrapping_add(1);
+        self.tab_state.preview_open_epoch = self.tab_state.preview_open_epoch.wrapping_add(1);
         if let Some(index) = self.editor_tab_index_for_path(&path) {
             self.activate_tab_by_index(index, cx);
             if focus_editor {
@@ -589,7 +624,7 @@ impl EditorView {
             }
             return;
         }
-        let epoch = self.preview_open_epoch;
+        let epoch = self.tab_state.preview_open_epoch;
         let pane_id = self.current_pane_id();
         let tab_id = self.next_tab_identity();
         let default_left_align = self.app_settings.default_left_align;
@@ -608,7 +643,9 @@ impl EditorView {
             .await;
             this.update(cx, |editor, cx| {
                 editor.with_pane_if_alive(pane_id, |editor| {
-                    if editor.preview_open_epoch != epoch || editor.focused_pane_id != pane_id {
+                    if editor.tab_state.preview_open_epoch != epoch
+                        || editor.focused_pane_id != pane_id
+                    {
                         return;
                     }
                     let mut tab = match loaded {
@@ -625,20 +662,23 @@ impl EditorView {
                         editor.activate_tab_by_index(index, cx);
                     } else {
                         if let Some(index) = editor.preview_tab_index()
-                            && editor.tabs[index].is_dirty
+                            && editor.tab_state.tabs[index].is_dirty
                         {
-                            editor.tabs[index].is_preview = false;
+                            editor.tab_state.tabs[index].is_preview = false;
                         }
                         editor.persist_active_tab_state();
                         if let Some(index) = editor.preview_tab_index() {
-                            let replaced_id = editor.tabs[index].id.clone();
+                            let replaced_id = editor.tab_state.tabs[index].id.clone();
                             session_store::forget_restoring_tab(editor, &replaced_id);
                             tab.id = replaced_id;
-                            editor.tabs[index] = tab;
+                            editor.tab_state.tabs[index] = tab;
                             editor.activate_tab_by_index_without_persist(index, cx);
                         } else {
-                            editor.tabs.push(tab);
-                            editor.activate_tab_by_index_without_persist(editor.tabs.len() - 1, cx);
+                            editor.tab_state.tabs.push(tab);
+                            editor.activate_tab_by_index_without_persist(
+                                editor.tab_state.tabs.len() - 1,
+                                cx,
+                            );
                         }
                     }
                     if focus_editor && editor.focused_pane_id == pane_id {
@@ -669,16 +709,16 @@ impl EditorView {
         reopen_view: Option<config_store::TabViewState>,
         cx: &mut Context<Self>,
     ) {
-        self.preview_open_epoch = self.preview_open_epoch.wrapping_add(1);
+        self.tab_state.preview_open_epoch = self.tab_state.preview_open_epoch.wrapping_add(1);
         if let Some(index) = self.editor_tab_index_for_path(&path) {
-            self.tabs[index].is_preview = false;
+            self.tab_state.tabs[index].is_preview = false;
             self.activate_tab_by_index(index, cx);
             if focus_editor {
                 self.request_editor_focus(cx);
             }
             return;
         }
-        let epoch = self.preview_open_epoch;
+        let epoch = self.tab_state.preview_open_epoch;
         let pane_id = self.current_pane_id();
         let tab_id = self.next_tab_identity();
         let default_left_align = self.app_settings.default_left_align;
@@ -706,10 +746,10 @@ impl EditorView {
                             return;
                         }
                     };
-                    let latest =
-                        editor.preview_open_epoch == epoch && editor.focused_pane_id == pane_id;
+                    let latest = editor.tab_state.preview_open_epoch == epoch
+                        && editor.focused_pane_id == pane_id;
                     if let Some(index) = editor.editor_tab_index_for_path(&path) {
-                        editor.tabs[index].is_preview = false;
+                        editor.tab_state.tabs[index].is_preview = false;
                         if latest {
                             editor.activate_tab_by_index(index, cx);
                         }
@@ -717,9 +757,12 @@ impl EditorView {
                         if latest {
                             editor.persist_active_tab_state();
                         }
-                        editor.tabs.push(tab);
+                        editor.tab_state.tabs.push(tab);
                         if latest {
-                            editor.activate_tab_by_index_without_persist(editor.tabs.len() - 1, cx);
+                            editor.activate_tab_by_index_without_persist(
+                                editor.tab_state.tabs.len() - 1,
+                                cx,
+                            );
                         }
                     }
                     if latest && focus_editor {
@@ -767,40 +810,40 @@ impl EditorView {
 
     pub(crate) fn persist_active_tab_state(&mut self) {
         self.commit_history_transaction();
-        if let Some(id) = self.active_tab_id.clone() {
-            self.outline_tab_states.insert(
+        if let Some(id) = self.tab_state.active_tab_id.clone() {
+            self.right_panel.tab_states.insert(
                 id,
                 super::outline::OutlineTabState {
-                    collapsed: self.outline_rail_collapsed_heading_lines.clone(),
-                    scroll: f32::from(self.outline_panel_scroll_handle.offset().y),
+                    collapsed: self.right_panel.rail_collapsed_heading_lines.clone(),
+                    scroll: f32::from(self.right_panel.panel_scroll_handle.offset().y),
                 },
             );
         }
         if let Some(index) = self.active_tab_index() {
-            if matches!(self.tabs[index].kind, TabKind::Editor) {
-                if self.tabs[index]
+            if matches!(self.tab_state.tabs[index].kind, TabKind::Editor) {
+                if self.tab_state.tabs[index]
                     .file_kind
                     .as_ref()
                     .is_some_and(FileKind::supports_text_buffer)
                 {
                     let snapshot = self.current_snapshot();
-                    self.tabs[index].set_snapshot(snapshot);
+                    self.tab_state.tabs[index].set_snapshot(snapshot);
                 }
-                self.tabs[index].editor_left_aligned = self.editor_left_aligned;
-                self.tabs[index].reading_mode = self.reading_mode && !self.source_mode;
-                self.tabs[index].source_mode = self.source_mode;
-                self.tabs[index].source_word_wrap = self.source_word_wrap;
-                self.current_file_path = self.tabs[index].path.clone();
+                self.tab_state.tabs[index].editor_left_aligned = self.editor_left_aligned;
+                self.tab_state.tabs[index].reading_mode = self.reading_mode && !self.source_mode;
+                self.tab_state.tabs[index].source_mode = self.source_mode;
+                self.tab_state.tabs[index].source_word_wrap = self.source_word_wrap;
+                self.current_file_path = self.tab_state.tabs[index].path.clone();
             }
         }
     }
 
     pub(crate) fn activate_tab_by_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index >= self.tabs.len() {
+        if index >= self.tab_state.tabs.len() {
             return;
         }
         self.persist_active_tab_state();
-        if let Some(tab_id) = self.active_tab_id.clone() {
+        if let Some(tab_id) = self.tab_state.active_tab_id.clone() {
             self.persist_recovery_for_tab(&tab_id);
         }
         self.stash_active_tab_layout_cache();
@@ -813,7 +856,7 @@ impl EditorView {
         index: usize,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.tabs.len() {
+        if index >= self.tab_state.tabs.len() {
             return;
         }
         // Restoring a tab's scroll position must supersede any pending heading reveal.
@@ -822,24 +865,24 @@ impl EditorView {
         // Only the metadata is copied out: cloning the whole `OpenTab` here
         // duplicated the document text and the undo history on every tab
         // switch, which is hundreds of megabytes on a large file.
-        let tab_id = self.tabs[index].id.clone();
-        let tab_kind = self.tabs[index].kind;
-        let tab_file_kind = self.tabs[index].file_kind.clone();
-        let tab_path = self.tabs[index].path.clone();
-        let tab_left_aligned = self.tabs[index].editor_left_aligned;
-        let tab_source_mode = self.tabs[index].source_mode;
-        let tab_source_word_wrap = self.tabs[index].source_word_wrap;
-        let tab_reading_mode = self.tabs[index].reading_mode && !tab_source_mode;
-        let switching_tabs = self.active_tab_id.as_deref() != Some(tab_id.as_str());
+        let tab_id = self.tab_state.tabs[index].id.clone();
+        let tab_kind = self.tab_state.tabs[index].kind;
+        let tab_file_kind = self.tab_state.tabs[index].file_kind.clone();
+        let tab_path = self.tab_state.tabs[index].path.clone();
+        let tab_left_aligned = self.tab_state.tabs[index].editor_left_aligned;
+        let tab_source_mode = self.tab_state.tabs[index].source_mode;
+        let tab_source_word_wrap = self.tab_state.tabs[index].source_word_wrap;
+        let tab_reading_mode = self.tab_state.tabs[index].reading_mode && !tab_source_mode;
+        let switching_tabs = self.tab_state.active_tab_id.as_deref() != Some(tab_id.as_str());
         if switching_tabs {
-            if let Some(id) = self.active_tab_id.clone()
-                && self.tabs.iter().any(|tab| tab.id == id)
+            if let Some(id) = self.tab_state.active_tab_id.clone()
+                && self.tab_state.tabs.iter().any(|tab| tab.id == id)
             {
-                self.outline_tab_states.insert(
+                self.right_panel.tab_states.insert(
                     id,
                     super::outline::OutlineTabState {
-                        collapsed: self.outline_rail_collapsed_heading_lines.clone(),
-                        scroll: f32::from(self.outline_panel_scroll_handle.offset().y),
+                        collapsed: self.right_panel.rail_collapsed_heading_lines.clone(),
+                        scroll: f32::from(self.right_panel.panel_scroll_handle.offset().y),
                     },
                 );
             }
@@ -853,9 +896,9 @@ impl EditorView {
             self.cancel_line_drag(cx);
         }
         self.invalidate_active_file_panel_caches();
-        self.active_tab_id = Some(tab_id.clone());
-        self.active_tab_index_cache.set(Some(index));
-        self.active_file_kind_cache = tab_file_kind.clone();
+        self.tab_state.active_tab_id = Some(tab_id.clone());
+        self.tab_state.active_tab_index_cache.set(Some(index));
+        self.tab_state.active_file_kind_cache = tab_file_kind.clone();
         session_store::schedule_tab_restore(self, &tab_id, cx);
         self.current_file_path = tab_path.clone();
         self.editor_left_aligned = tab_left_aligned;
@@ -869,9 +912,9 @@ impl EditorView {
             {
                 // Borrow the snapshot out of the tab instead of cloning it, then
                 // hand it straight back.
-                let snapshot = std::mem::take(&mut self.tabs[index].snapshot);
+                let snapshot = std::mem::take(&mut self.tab_state.tabs[index].snapshot);
                 self.restore_tab_snapshot_state(&snapshot);
-                self.tabs[index].set_snapshot(snapshot);
+                self.tab_state.tabs[index].set_snapshot(snapshot);
                 self.restore_layout_cache_for_tab(&tab_id);
             } else {
                 self.buffer = Buffer::from_text("");
@@ -920,10 +963,10 @@ impl EditorView {
     }
 
     pub(crate) fn switch_to_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if self.active_tab_id.as_deref() == Some(tab_id) {
+        if self.tab_state.active_tab_id.as_deref() == Some(tab_id) {
             return;
         }
-        if let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) {
+        if let Some(index) = self.tab_state.tabs.iter().position(|tab| tab.id == tab_id) {
             self.activate_tab_by_index(index, cx);
         }
     }
@@ -931,15 +974,15 @@ impl EditorView {
     pub(crate) fn close_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
         self.cancel_auto_save_for_tab(tab_id);
 
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+        let Some(index) = self.tab_state.tabs.iter().position(|tab| tab.id == tab_id) else {
             self.process_pending_close_queue(cx);
             return;
         };
         session_store::forget_restoring_tab(self, tab_id);
-        let was_active = self.active_tab_id.as_deref() == Some(tab_id);
+        let was_active = self.tab_state.active_tab_id.as_deref() == Some(tab_id);
         // Save to recently closed (keep up to 20)
-        let mut removed = self.tabs.remove(index);
-        self.outline_tab_states.remove(tab_id);
+        let mut removed = self.tab_state.tabs.remove(index);
+        self.right_panel.tab_states.remove(tab_id);
         self.code_block_display_overrides.remove(&removed.id);
         self.non_markdown_horizontal_scroll_states
             .remove(&removed.id);
@@ -951,20 +994,20 @@ impl EditorView {
                 removed.set_snapshot_text(String::new());
                 removed.history = history_store::TabHistory::default();
             }
-            self.recently_closed_tabs.push(removed.clone());
-            if self.recently_closed_tabs.len() > 20 {
-                self.recently_closed_tabs.remove(0);
+            self.tab_state.recently_closed_tabs.push(removed.clone());
+            if self.tab_state.recently_closed_tabs.len() > 20 {
+                self.tab_state.recently_closed_tabs.remove(0);
             }
         }
-        if self.tabs.is_empty() {
+        if self.tab_state.tabs.is_empty() {
             if self.is_utility_panel_active(RightUtilityPanel::Outline) {
                 self.set_visible_utility_panel(None, cx);
             }
-            self.tab_layout_cache.remove(tab_id);
-            self.active_tab_id = None;
-            self.active_tab_index_cache.set(None);
-            self.active_file_kind_cache = None;
-            self.pending_close_tab_ids.clear();
+            self.tab_state.tab_layout_cache.remove(tab_id);
+            self.tab_state.active_tab_id = None;
+            self.tab_state.active_tab_index_cache.set(None);
+            self.tab_state.active_file_kind_cache = None;
+            self.tab_state.pending_close_tab_ids.clear();
             self.release_document_state();
             self.release_document_image_cache();
             self.release_retired_images(cx);
@@ -979,16 +1022,16 @@ impl EditorView {
             cx.notify();
         }
         self.release_retired_images(cx);
-        self.tab_layout_cache.remove(tab_id);
+        self.tab_state.tab_layout_cache.remove(tab_id);
         self.restore_tab_after_close(cx);
         self.process_pending_close_queue(cx);
         session_store::persist_session(self);
     }
 
     pub(crate) fn process_pending_close_queue(&mut self, cx: &mut Context<Self>) {
-        while let Some(tab_id) = self.pending_close_tab_ids.first().cloned() {
-            self.pending_close_tab_ids.remove(0);
-            if self.tabs.iter().any(|t| t.id == tab_id) {
+        while let Some(tab_id) = self.tab_state.pending_close_tab_ids.first().cloned() {
+            self.tab_state.pending_close_tab_ids.remove(0);
+            if self.tab_state.tabs.iter().any(|t| t.id == tab_id) {
                 self.request_close_tab(&tab_id, cx);
                 return;
             }
@@ -996,7 +1039,7 @@ impl EditorView {
     }
 
     pub(crate) fn close_active_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab_id) = self.active_tab_id.clone() {
+        if let Some(tab_id) = self.tab_state.active_tab_id.clone() {
             self.request_close_tab(&tab_id, cx);
         }
     }
@@ -1006,11 +1049,13 @@ impl EditorView {
             self.process_pending_close_queue(cx);
             return;
         }
-        if self.active_tab_id.as_deref() != Some(tab_id) && self.close_tab_return_to.is_none() {
-            self.close_tab_return_to = self.active_tab_id.clone();
+        if self.tab_state.active_tab_id.as_deref() != Some(tab_id)
+            && self.tab_state.close_tab_return_to.is_none()
+        {
+            self.tab_state.close_tab_return_to = self.tab_state.active_tab_id.clone();
         }
         self.switch_to_tab(tab_id, cx);
-        if let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) {
+        if let Some(tab) = self.tab_state.tabs.iter().find(|t| t.id == tab_id) {
             if tab.is_dirty {
                 self.show_dialog(
                     Dialog {
@@ -1039,7 +1084,7 @@ impl EditorView {
     }
 
     pub(crate) fn restore_tab_after_close(&mut self, cx: &mut Context<Self>) {
-        if let Some(previous) = self.close_tab_return_to.take()
+        if let Some(previous) = self.tab_state.close_tab_return_to.take()
             && self.pane_id_for_tab(&previous).is_some()
         {
             self.switch_to_tab(&previous, cx);
@@ -1047,19 +1092,19 @@ impl EditorView {
     }
 
     pub(crate) fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
-        if let Some(closed_tab) = self.recently_closed_tabs.pop() {
+        if let Some(closed_tab) = self.tab_state.recently_closed_tabs.pop() {
             self.restore_closed_tab(closed_tab, cx);
             session_store::persist_session(self);
         }
     }
 
     pub(crate) fn activate_previous_tab(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.len() <= 1 {
+        if self.tab_state.tabs.len() <= 1 {
             return;
         }
         if let Some(current) = self.active_tab_index() {
             let prev = if current == 0 {
-                self.tabs.len() - 1
+                self.tab_state.tabs.len() - 1
             } else {
                 current - 1
             };
@@ -1068,11 +1113,11 @@ impl EditorView {
     }
 
     pub(crate) fn activate_next_tab(&mut self, cx: &mut Context<Self>) {
-        if self.tabs.len() <= 1 {
+        if self.tab_state.tabs.len() <= 1 {
             return;
         }
         if let Some(current) = self.active_tab_index() {
-            let next = if current >= self.tabs.len() - 1 {
+            let next = if current >= self.tab_state.tabs.len() - 1 {
                 0
             } else {
                 current + 1
@@ -1082,17 +1127,17 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_pin_tab(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+        if let Some(tab) = self.tab_state.tabs.iter_mut().find(|t| t.id == tab_id) {
             tab.is_pinned = !tab.is_pinned;
         }
         // Move pinned tabs to the left
-        self.tabs.sort_by_key(|t| !t.is_pinned);
+        self.tab_state.tabs.sort_by_key(|t| !t.is_pinned);
         self.ensure_settings_tab_first();
         cx.notify();
     }
 
     pub(crate) fn promote_tab_to_permanent(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+        if let Some(tab) = self.tab_state.tabs.iter_mut().find(|t| t.id == tab_id) {
             if tab.is_preview {
                 tab.is_preview = false;
                 cx.notify();
@@ -1101,51 +1146,63 @@ impl EditorView {
     }
 
     pub(crate) fn close_left_tabs(&mut self, from_tab_id: &str, cx: &mut Context<Self>) {
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == from_tab_id) else {
+        let Some(index) = self
+            .tab_state
+            .tabs
+            .iter()
+            .position(|tab| tab.id == from_tab_id)
+        else {
             return;
         };
-        let to_close: Vec<String> = self.tabs[..index]
+        let to_close: Vec<String> = self.tab_state.tabs[..index]
             .iter()
             .filter(|t| !t.is_pinned)
             .map(|t| t.id.clone())
             .collect();
-        self.pending_close_tab_ids = to_close;
+        self.tab_state.pending_close_tab_ids = to_close;
         self.process_pending_close_queue(cx);
     }
 
     pub(crate) fn close_other_tabs(&mut self, current_tab_id: &str, cx: &mut Context<Self>) {
         let to_close: Vec<String> = self
+            .tab_state
             .tabs
             .iter()
             .filter(|t| t.id != current_tab_id && !t.is_pinned)
             .map(|t| t.id.clone())
             .collect();
-        self.pending_close_tab_ids = to_close;
+        self.tab_state.pending_close_tab_ids = to_close;
         self.process_pending_close_queue(cx);
     }
 
     pub(crate) fn close_right_tabs(&mut self, from_tab_id: &str, cx: &mut Context<Self>) {
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == from_tab_id) else {
+        let Some(index) = self
+            .tab_state
+            .tabs
+            .iter()
+            .position(|tab| tab.id == from_tab_id)
+        else {
             return;
         };
-        let to_close: Vec<String> = self.tabs[(index + 1)..]
+        let to_close: Vec<String> = self.tab_state.tabs[(index + 1)..]
             .iter()
             .filter(|t| !t.is_pinned)
             .map(|t| t.id.clone())
             .collect();
-        self.pending_close_tab_ids = to_close;
+        self.tab_state.pending_close_tab_ids = to_close;
         self.process_pending_close_queue(cx);
     }
 
     pub(crate) fn close_saved_tabs(&mut self, cx: &mut Context<Self>) {
-        let active_id = self.active_tab_id.clone();
+        let active_id = self.tab_state.active_tab_id.clone();
         let to_close: Vec<String> = self
+            .tab_state
             .tabs
             .iter()
             .filter(|t| !t.is_dirty && active_id.as_deref() != Some(t.id.as_str()))
             .map(|t| t.id.clone())
             .collect();
-        self.pending_close_tab_ids = to_close;
+        self.tab_state.pending_close_tab_ids = to_close;
         self.process_pending_close_queue(cx);
     }
 
@@ -1158,17 +1215,17 @@ impl EditorView {
         if from_id == to_id {
             return;
         }
-        let Some(from_idx) = self.tabs.iter().position(|tab| tab.id == from_id) else {
+        let Some(from_idx) = self.tab_state.tabs.iter().position(|tab| tab.id == from_id) else {
             return;
         };
-        let Some(mut to_idx) = self.tabs.iter().position(|tab| tab.id == to_id) else {
+        let Some(mut to_idx) = self.tab_state.tabs.iter().position(|tab| tab.id == to_id) else {
             return;
         };
-        let moved = self.tabs.remove(from_idx);
+        let moved = self.tab_state.tabs.remove(from_idx);
         if from_idx < to_idx {
             to_idx = to_idx.saturating_sub(1);
         }
-        self.tabs.insert(to_idx, moved);
+        self.tab_state.tabs.insert(to_idx, moved);
         self.ensure_settings_tab_first();
         cx.notify();
     }
@@ -1177,35 +1234,37 @@ impl EditorView {
         if from_id == to_id {
             return;
         }
-        let Some(from_idx) = self.tabs.iter().position(|tab| tab.id == from_id) else {
+        let Some(from_idx) = self.tab_state.tabs.iter().position(|tab| tab.id == from_id) else {
             return;
         };
-        let Some(mut to_idx) = self.tabs.iter().position(|tab| tab.id == to_id) else {
+        let Some(mut to_idx) = self.tab_state.tabs.iter().position(|tab| tab.id == to_id) else {
             return;
         };
-        let moved = self.tabs.remove(from_idx);
+        let moved = self.tab_state.tabs.remove(from_idx);
         if from_idx < to_idx {
             to_idx = to_idx.saturating_sub(1);
         }
-        self.tabs.insert((to_idx + 1).min(self.tabs.len()), moved);
+        self.tab_state
+            .tabs
+            .insert((to_idx + 1).min(self.tab_state.tabs.len()), moved);
         self.ensure_settings_tab_first();
         cx.notify();
     }
 
     pub(crate) fn reorder_tab_to_end(&mut self, from_id: &str, cx: &mut Context<Self>) {
-        let Some(from_idx) = self.tabs.iter().position(|tab| tab.id == from_id) else {
+        let Some(from_idx) = self.tab_state.tabs.iter().position(|tab| tab.id == from_id) else {
             return;
         };
-        let moved = self.tabs.remove(from_idx);
-        self.tabs.push(moved);
+        let moved = self.tab_state.tabs.remove(from_idx);
+        self.tab_state.tabs.push(moved);
         self.ensure_settings_tab_first();
         cx.notify();
     }
 
     pub(crate) fn mark_active_tab_dirty(&mut self) {
         if let Some(index) = self.active_tab_index() {
-            self.tabs[index].is_preview = false;
-            self.tabs[index].is_dirty = true;
+            self.tab_state.tabs[index].is_preview = false;
+            self.tab_state.tabs[index].is_dirty = true;
             self.line_diff_dirty = true;
             self.refresh_line_diff();
         }
@@ -1232,7 +1291,7 @@ impl EditorView {
 
     fn next_untitled_title(&self) -> String {
         let mut used_indices = HashSet::new();
-        for tab in &self.tabs {
+        for tab in &self.tab_state.tabs {
             if tab.kind != TabKind::Editor || tab.path.is_some() {
                 continue;
             }
@@ -1286,8 +1345,8 @@ impl EditorView {
                 Some(history_store::default_journal_path(&tab_id, None)),
             ),
         };
-        self.tabs.push(tab);
-        if let Some(index) = self.tabs.len().checked_sub(1) {
+        self.tab_state.tabs.push(tab);
+        if let Some(index) = self.tab_state.tabs.len().checked_sub(1) {
             self.activate_tab_by_index(index, cx);
         }
         self.scroll_tab_bar_to_end(cx);
@@ -1301,12 +1360,13 @@ impl EditorView {
                 .await;
 
             this.update(cx, |this, _| {
-                let offset = this.tab_bar_scroll_handle.offset();
-                let max_offset = this.tab_bar_scroll_handle.max_offset();
+                let offset = this.tab_state.tab_bar_scroll_handle.offset();
+                let max_offset = this.tab_state.tab_bar_scroll_handle.max_offset();
                 let trailing_reserved =
                     this.scaled(this.styles.tab_bar.tab_end_drop_target_width_px);
                 let target_x = -((max_offset.x - px(trailing_reserved)).max(px(0.0)));
-                this.tab_bar_scroll_handle
+                this.tab_state
+                    .tab_bar_scroll_handle
                     .set_offset(gpui::point(target_x, offset.y));
             })
             .ok();
@@ -1315,13 +1375,14 @@ impl EditorView {
     }
 
     pub(crate) fn next_tab_identity(&mut self) -> String {
-        let id = format!("tab-{}", self.next_tab_id);
-        self.next_tab_id += 1;
+        let id = format!("tab-{}", self.tab_state.next_tab_id);
+        self.tab_state.next_tab_id += 1;
         id
     }
 
     pub(crate) fn open_welcome_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(index) = self
+            .tab_state
             .tabs
             .iter()
             .position(|tab| tab.id == WELCOME_TAB_ID && tab.path.is_none())
@@ -1331,8 +1392,11 @@ impl EditorView {
         }
 
         self.persist_active_tab_state();
-        self.tabs.push(super::builtin_welcome_tab(self.ui_language));
+        self.tab_state
+            .tabs
+            .push(super::builtin_welcome_tab(self.ui_language));
         if let Some(index) = self
+            .tab_state
             .tabs
             .iter()
             .position(|tab| tab.id == WELCOME_TAB_ID && tab.path.is_none())
@@ -1345,6 +1409,7 @@ impl EditorView {
     pub(crate) fn open_settings_tab(&mut self, cx: &mut Context<Self>) {
         // Each workspace owns its settings tab; the settings themselves remain shared.
         let existing_owner = self
+            .tab_state
             .tabs
             .iter()
             .find(|tab| tab.kind == TabKind::Settings)
@@ -1381,11 +1446,16 @@ impl EditorView {
             recovery: config_store::TabRecoveryState::default(),
             history: history_store::TabHistory::default(),
         };
-        self.tabs.push(tab);
+        self.tab_state.tabs.push(tab);
         self.ensure_settings_tab_first();
         self.ensure_font_size_editor(cx);
         self.ensure_ui_font_size_editor(cx);
-        if let Some(index) = self.tabs.iter().position(|t| t.kind == TabKind::Settings) {
+        if let Some(index) = self
+            .tab_state
+            .tabs
+            .iter()
+            .position(|t| t.kind == TabKind::Settings)
+        {
             self.activate_tab_by_index(index, cx);
         }
         session_store::persist_session(self);
@@ -1397,9 +1467,10 @@ impl EditorView {
     fn native_window_title(&self) -> String {
         let app_name = crate::i18n::application_display_name(self.ui_language);
         let Some(tab) = self
+            .tab_state
             .active_tab_id
             .as_ref()
-            .and_then(|id| self.tabs.iter().find(|tab| &tab.id == id))
+            .and_then(|id| self.tab_state.tabs.iter().find(|tab| &tab.id == id))
         else {
             return app_name.to_string();
         };
@@ -1449,7 +1520,7 @@ impl EditorView {
             let mut cache = tab.heading_title_cache.borrow_mut();
             cache
                 .get_or_insert_with(|| {
-                    if self.active_tab_id.as_deref() == Some(tab.id.as_str()) {
+                    if self.tab_state.active_tab_id.as_deref() == Some(tab.id.as_str()) {
                         first_buffer_heading(&self.buffer)
                     } else {
                         first_document_heading(&tab.snapshot.text)
@@ -1582,12 +1653,13 @@ impl EditorView {
         tab: &OpenTab,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let is_active = self.active_tab_id.as_deref() == Some(tab.id.as_str());
+        let is_active = self.tab_state.active_tab_id.as_deref() == Some(tab.id.as_str());
         let is_dirty = tab.is_dirty;
         let is_deleted = tab.is_deleted;
         let is_preview = tab.is_preview;
         let tab_kind = tab.kind;
         let tab_index = self
+            .tab_state
             .tabs
             .iter()
             .position(|candidate| candidate.id == tab.id)
@@ -1607,13 +1679,15 @@ impl EditorView {
         let drop_indicator_width = ts.tab_drop_indicator_width_px;
         let source_opacity = ts.tab_drag_source_opacity;
         let tab_surface_height = self.tab_bar_height();
-        let is_being_dragged = self.tab_dragging_id.as_deref() == Some(tab.id.as_str());
+        let is_being_dragged = self.tab_state.tab_dragging_id.as_deref() == Some(tab.id.as_str());
         let current_tab_ids: Vec<String> = self
+            .tab_state
             .tabs
             .iter()
             .map(|candidate| candidate.id.clone())
             .collect();
         let settings_tab_id = self
+            .tab_state
             .tabs
             .iter()
             .find(|candidate| candidate.kind == TabKind::Settings)
@@ -1674,21 +1748,25 @@ impl EditorView {
                 let drop_tab_id = drop_tab_id.clone();
                 this.with_pane(pane_id, move |this| {
                     let place_after = this
+                        .tab_state
                         .tabs
                         .iter()
                         .position(|candidate| candidate.id == dragged_tab_id)
                         .zip(
-                            this.tabs
+                            this.tab_state
+                                .tabs
                                 .iter()
                                 .position(|candidate| candidate.id == drop_tab_id),
                         )
                         .is_some_and(|(from_idx, to_idx)| from_idx < to_idx);
                     let current_tab_ids: Vec<String> = this
+                        .tab_state
                         .tabs
                         .iter()
                         .map(|candidate| candidate.id.clone())
                         .collect();
                     let settings_tab_id = this
+                        .tab_state
                         .tabs
                         .iter()
                         .find(|candidate| candidate.kind == TabKind::Settings)
@@ -1704,8 +1782,8 @@ impl EditorView {
                         &dragged_tab_id,
                         drop_target,
                     ) {
-                        this.tab_drag_candidate_id = None;
-                        this.tab_dragging_id = None;
+                        this.tab_state.tab_drag_candidate_id = None;
+                        this.tab_state.tab_dragging_id = None;
                         return;
                     }
                     if place_after {
@@ -1713,8 +1791,8 @@ impl EditorView {
                     } else {
                         this.reorder_tab_before(&dragged_tab_id, &drop_tab_id, cx);
                     }
-                    this.tab_drag_candidate_id = None;
-                    this.tab_dragging_id = None;
+                    this.tab_state.tab_drag_candidate_id = None;
+                    this.tab_state.tab_dragging_id = None;
                 });
             }))
             .child(
@@ -1820,8 +1898,9 @@ impl EditorView {
                     }
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.tab_drag_candidate_id = Some(drag_tab_id.clone());
+                    this.tab_state.tab_drag_candidate_id = Some(drag_tab_id.clone());
                     let moved_enough = this
+                        .tab_state
                         .tab_drag_press_position
                         .map(|origin| {
                             let dx = f32::from(event.event.position.x) - f32::from(origin.x);
@@ -1830,17 +1909,19 @@ impl EditorView {
                         })
                         .unwrap_or(true);
                     if moved_enough {
-                        this.tab_dragging_id = Some(drag_tab_id.clone());
+                        this.tab_state.tab_dragging_id = Some(drag_tab_id.clone());
                     }
                 },
             ))
             .on_mouse_move(
                 cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                     if event.dragging()
-                        && (this.tab_drag_candidate_id.as_deref() == Some(hover_tab_id.as_str())
-                            || this.tab_dragging_id.is_some())
+                        && (this.tab_state.tab_drag_candidate_id.as_deref()
+                            == Some(hover_tab_id.as_str())
+                            || this.tab_state.tab_dragging_id.is_some())
                     {
                         let moved_enough = this
+                            .tab_state
                             .tab_drag_press_position
                             .map(|origin| {
                                 let dx = f32::from(event.position.x) - f32::from(origin.x);
@@ -1849,7 +1930,7 @@ impl EditorView {
                             })
                             .unwrap_or(true);
                         if moved_enough {
-                            this.tab_dragging_id = Some(hover_tab_id.clone());
+                            this.tab_state.tab_dragging_id = Some(hover_tab_id.clone());
                         }
                         window.prevent_default();
                         cx.stop_propagation();
@@ -1860,8 +1941,8 @@ impl EditorView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
-                    this.tab_drag_candidate_id = Some(press_tab_id.clone());
-                    this.tab_drag_press_position = Some(event.position);
+                    this.tab_state.tab_drag_candidate_id = Some(press_tab_id.clone());
+                    this.tab_state.tab_drag_press_position = Some(event.position);
                     this.switch_to_tab(&tab_id, cx);
                     if event.click_count >= 2 {
                         this.promote_tab_to_permanent(&tab_id, cx);
@@ -2240,13 +2321,20 @@ impl EditorView {
         let inner_height = (self.tab_bar_height() - ts.tab_bar_border_width_px).max(0.0);
         let end_drop_indicator_color = ts.tab_drop_indicator_color;
         let end_drop_indicator_width = ts.tab_drop_indicator_width_px;
-        let current_tab_ids: Vec<String> = self.tabs.iter().map(|tab| tab.id.clone()).collect();
+        let current_tab_ids: Vec<String> = self
+            .tab_state
+            .tabs
+            .iter()
+            .map(|tab| tab.id.clone())
+            .collect();
         let settings_tab_id = self
+            .tab_state
             .tabs
             .iter()
             .find(|tab| tab.kind == TabKind::Settings)
             .map(|tab| tab.id.clone());
         let mut tab_items: Vec<AnyElement> = self
+            .tab_state
             .tabs
             .iter()
             .map(|tab| self.render_tab(pane_id, tab, cx))
@@ -2255,7 +2343,7 @@ impl EditorView {
         let new_hover_color = ts.tab_new_hover_text_color;
         let new_hover_bg = ts.tab_item_hover_bg;
         let end_drop_target_width = self.scaled(ts.tab_end_drop_target_width_px);
-        let first_tab_id = self.tabs.first().map(|tab| tab.id.clone());
+        let first_tab_id = self.tab_state.tabs.first().map(|tab| tab.id.clone());
         let start_tab_ids = current_tab_ids.clone();
         let start_settings_tab_id = settings_tab_id.clone();
         let start_target = div()
@@ -2293,12 +2381,14 @@ impl EditorView {
                     .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                         let dragged_tab_id = dragged.tab_id.clone();
                         this.with_pane(pane_id, move |this| {
-                            if let Some(first_id) = this.tabs.first().map(|tab| tab.id.clone()) {
+                            if let Some(first_id) =
+                                this.tab_state.tabs.first().map(|tab| tab.id.clone())
+                            {
                                 this.reorder_tab_before(&dragged_tab_id, &first_id, cx);
                             }
                         });
-                        this.tab_drag_candidate_id = None;
-                        this.tab_dragging_id = None;
+                        this.tab_state.tab_drag_candidate_id = None;
+                        this.tab_state.tab_dragging_id = None;
                     })),
             )
             .into_any_element();
@@ -2362,9 +2452,14 @@ impl EditorView {
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                 let dragged_tab_id = dragged.tab_id.clone();
                 this.with_pane(pane_id, move |this| {
-                    let current_tab_ids: Vec<String> =
-                        this.tabs.iter().map(|tab| tab.id.clone()).collect();
+                    let current_tab_ids: Vec<String> = this
+                        .tab_state
+                        .tabs
+                        .iter()
+                        .map(|tab| tab.id.clone())
+                        .collect();
                     let settings_tab_id = this
+                        .tab_state
                         .tabs
                         .iter()
                         .find(|tab| tab.kind == TabKind::Settings)
@@ -2377,8 +2472,8 @@ impl EditorView {
                     ) {
                         this.reorder_tab_to_end(&dragged_tab_id, cx);
                     }
-                    this.tab_drag_candidate_id = None;
-                    this.tab_dragging_id = None;
+                    this.tab_state.tab_drag_candidate_id = None;
+                    this.tab_state.tab_dragging_id = None;
                 });
             }))
             .on_mouse_down(
@@ -2526,7 +2621,8 @@ impl EditorView {
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.dragging()
-                    && (this.tab_drag_candidate_id.is_some() || this.tab_dragging_id.is_some())
+                    && (this.tab_state.tab_drag_candidate_id.is_some()
+                        || this.tab_state.tab_dragging_id.is_some())
                 {
                     window.prevent_default();
                     cx.stop_propagation();
@@ -2535,8 +2631,8 @@ impl EditorView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.tab_drag_candidate_id = None;
-                    if this.tab_dragging_id.take().is_some() {
+                    this.tab_state.tab_drag_candidate_id = None;
+                    if this.tab_state.tab_dragging_id.take().is_some() {
                         cx.notify();
                     }
                 }),
@@ -2544,8 +2640,8 @@ impl EditorView {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    this.tab_drag_candidate_id = None;
-                    if this.tab_dragging_id.take().is_some() {
+                    this.tab_state.tab_drag_candidate_id = None;
+                    if this.tab_state.tab_dragging_id.take().is_some() {
                         cx.notify();
                     }
                 }),
@@ -2569,7 +2665,7 @@ impl EditorView {
                     .flex()
                     .items_start()
                     .overflow_x_scroll()
-                    .track_scroll(&self.tab_bar_scroll_handle)
+                    .track_scroll(&self.tab_state.tab_bar_scroll_handle)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(Self::on_tab_bar_drag_space_mouse_down),
@@ -2853,7 +2949,7 @@ mod tests {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some("# First"), false);
                 editor.embedded_editor = false;
                 editor.ui_language = UiLanguage::English;
-                editor.tabs = vec![
+                editor.tab_state.tabs = vec![
                     EditorView::build_file_tab(
                         "first".into(),
                         Path::new("first.md"),
@@ -2869,7 +2965,7 @@ mod tests {
                         false,
                     ),
                 ];
-                editor.active_tab_id = Some("first".into());
+                editor.tab_state.active_tab_id = Some("first".into());
                 editor.reparse();
                 editor
             })
@@ -2884,7 +2980,7 @@ mod tests {
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
                 editor.buffer.replace(0..editor.buffer.len(), "# 修改标题");
-                editor.tabs[0].is_dirty = true;
+                editor.tab_state.tabs[0].is_dirty = true;
                 editor.reparse();
                 cx.notify();
             })
@@ -2896,8 +2992,8 @@ mod tests {
         );
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.tabs[0].is_dirty = false;
-                editor.tabs[0].path = Some(PathBuf::from("renamed.md"));
+                editor.tab_state.tabs[0].is_dirty = false;
+                editor.tab_state.tabs[0].path = Some(PathBuf::from("renamed.md"));
                 editor.ui_language = UiLanguage::ChineseSimplified;
                 cx.notify();
             })
@@ -2917,9 +3013,9 @@ mod tests {
         for (kind, title) in [(TabKind::Settings, "设置"), (TabKind::Editor, "未命名")] {
             cx.update(|_, cx| {
                 editor.update(cx, |editor, cx| {
-                    editor.tabs[1].kind = kind;
-                    editor.tabs[1].path = None;
-                    editor.tabs[1].title = title.into();
+                    editor.tab_state.tabs[1].kind = kind;
+                    editor.tab_state.tabs[1].path = None;
+                    editor.tab_state.tabs[1].title = title.into();
                     cx.notify();
                 })
             });
@@ -2928,8 +3024,8 @@ mod tests {
         }
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.tabs.clear();
-                editor.active_tab_id = None;
+                editor.tab_state.tabs.clear();
+                editor.tab_state.active_tab_id = None;
                 cx.notify();
             })
         });
@@ -2945,7 +3041,7 @@ mod tests {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some("# One"), false);
                 editor.ui_language = UiLanguage::English;
-                editor.tabs = ["one", "two", "three"]
+                editor.tab_state.tabs = ["one", "two", "three"]
                     .into_iter()
                     .map(|id| {
                         let mut tab = EditorView::build_file_tab(
@@ -2959,7 +3055,7 @@ mod tests {
                         tab
                     })
                     .collect();
-                editor.active_tab_id = Some("one".into());
+                editor.tab_state.active_tab_id = Some("one".into());
                 editor.reparse();
                 editor
             })
@@ -2971,13 +3067,13 @@ mod tests {
             };
             editor.close_other_tabs("one", cx);
             assert_eq!(asking(editor).as_deref(), Some("two"));
-            assert_eq!(editor.active_tab_id.as_deref(), Some("two"));
+            assert_eq!(editor.tab_state.active_tab_id.as_deref(), Some("two"));
             editor.confirm_dialog(cx);
             assert_eq!(asking(editor).as_deref(), Some("three"));
-            assert_eq!(editor.active_tab_id.as_deref(), Some("three"));
+            assert_eq!(editor.tab_state.active_tab_id.as_deref(), Some("three"));
             editor.dismiss_dialog(cx);
-            assert_eq!(editor.active_tab_id.as_deref(), Some("one"));
-            assert_eq!(editor.tabs.len(), 2);
+            assert_eq!(editor.tab_state.active_tab_id.as_deref(), Some("one"));
+            assert_eq!(editor.tab_state.tabs.len(), 2);
         });
     }
 
@@ -2991,20 +3087,20 @@ mod tests {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some("# First"), false);
                 editor.ui_language = UiLanguage::English;
-                editor.tabs = vec![EditorView::build_file_tab(
+                editor.tab_state.tabs = vec![EditorView::build_file_tab(
                     "first".into(),
                     Path::new("first.md"),
                     b"# First",
                     false,
                     false,
                 )];
-                editor.active_tab_id = Some("first".into());
+                editor.tab_state.active_tab_id = Some("first".into());
                 editor.reparse();
                 editor
             })
         });
         editor.update(cx, |editor, cx| {
-            editor.tabs.push(EditorView::build_file_tab(
+            editor.tab_state.tabs.push(EditorView::build_file_tab(
                 "second".into(),
                 Path::new("second.txt"),
                 b"Second",
@@ -3014,8 +3110,8 @@ mod tests {
             assert_eq!(editor.native_window_title(), "First — first.md — Moeka");
             editor.activate_tab_by_index_without_persist(1, cx);
             assert_eq!(editor.native_window_title(), "second.txt — Moeka");
-            editor.tabs[1].path = None;
-            editor.tabs[1].title = "Terminal\0\nSession".into();
+            editor.tab_state.tabs[1].path = None;
+            editor.tab_state.tabs[1].title = "Terminal\0\nSession".into();
             assert!(!editor.native_window_title().contains('\0'));
             assert!(!editor.native_window_title().contains('\n'));
         });
@@ -3041,6 +3137,7 @@ mod tests {
                 self.0.update(cx, |editor, cx| {
                     div().flex().children(
                         editor
+                            .tab_state
                             .tabs
                             .iter()
                             .map(|tab| editor.render_tab(editor.current_pane_id(), tab, cx)),
@@ -3053,7 +3150,7 @@ mod tests {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some("# Short"), false);
                 editor.ui_scale = 1.25;
                 assert_eq!(editor.styles.tab_bar.tab_item_max_width_px, 240.0);
-                editor.tabs = [
+                editor.tab_state.tabs = [
                     ("short", "# Short".to_string()),
                     ("long", "# A much longer descriptive title".to_string()),
                     ("huge", format!("# {}", "Long title ".repeat(100))),
@@ -3069,7 +3166,7 @@ mod tests {
                     )
                 })
                 .collect();
-                editor.active_tab_id = Some("short".into());
+                editor.tab_state.active_tab_id = Some("short".into());
                 editor.reparse();
                 editor
             })
@@ -3099,7 +3196,7 @@ mod tests {
                         editor.buffer.replace(0..editor.buffer.len(), text);
                         editor.reparse();
                         assert_eq!(
-                            editor.tab_display_title(&editor.tabs[0]).0,
+                            editor.tab_display_title(&editor.tab_state.tabs[0]).0,
                             first_document_heading(text).unwrap_or_else(|| "short.md".into()),
                             "mode={source_mode}, source={text:?}",
                         );
@@ -3119,29 +3216,38 @@ mod tests {
                 editor.source_mode = false;
                 editor.buffer.replace(0..editor.buffer.len(), "# Short");
                 editor.reparse();
-                assert_eq!(editor.tab_display_title(&editor.tabs[0]).0, "Short");
+                assert_eq!(
+                    editor.tab_display_title(&editor.tab_state.tabs[0]).0,
+                    "Short"
+                );
                 editor
                     .buffer
                     .replace(0..editor.buffer.len(), "# Updated *heading*");
                 editor.reparse();
                 assert_eq!(
-                    editor.tab_display_title(&editor.tabs[0]).0,
+                    editor.tab_display_title(&editor.tab_state.tabs[0]).0,
                     "Updated heading"
                 );
                 assert_eq!(
-                    editor.tab_display_title(&editor.tabs[1]).0,
+                    editor.tab_display_title(&editor.tab_state.tabs[1]).0,
                     "A much longer descriptive title"
                 );
-                editor.tabs[1].set_snapshot_text("# External update".into());
+                editor.tab_state.tabs[1].set_snapshot_text("# External update".into());
                 assert_eq!(
-                    editor.tab_display_title(&editor.tabs[1]).0,
+                    editor.tab_display_title(&editor.tab_state.tabs[1]).0,
                     "External update"
                 );
-                editor.tabs[1].set_snapshot_text("No heading here".into());
-                assert_eq!(editor.tab_display_title(&editor.tabs[1]).0, "long.md");
-                editor.tabs[1].file_kind = Some(FileKind::Text);
-                editor.tabs[1].set_snapshot_text("# Python comment".into());
-                assert_eq!(editor.tab_display_title(&editor.tabs[1]).0, "long.md");
+                editor.tab_state.tabs[1].set_snapshot_text("No heading here".into());
+                assert_eq!(
+                    editor.tab_display_title(&editor.tab_state.tabs[1]).0,
+                    "long.md"
+                );
+                editor.tab_state.tabs[1].file_kind = Some(FileKind::Text);
+                editor.tab_state.tabs[1].set_snapshot_text("# Python comment".into());
+                assert_eq!(
+                    editor.tab_display_title(&editor.tab_state.tabs[1]).0,
+                    "long.md"
+                );
             })
         });
     }
@@ -3153,14 +3259,14 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(&text), false);
-                editor.tabs = vec![EditorView::build_file_tab(
+                editor.tab_state.tabs = vec![EditorView::build_file_tab(
                     "large".into(),
                     Path::new("large.md"),
                     text.as_bytes(),
                     false,
                     false,
                 )];
-                editor.active_tab_id = Some("large".into());
+                editor.tab_state.active_tab_id = Some("large".into());
                 editor.reparse();
                 editor
             })
@@ -3179,7 +3285,10 @@ mod tests {
                     editor.reparse();
                     assert!(editor.uses_lazy_markdown_decorations());
                     editor.markdown_outline_index.borrow_mut().take();
-                    assert_eq!(editor.tab_display_title(&editor.tabs[0]).0, expected);
+                    assert_eq!(
+                        editor.tab_display_title(&editor.tab_state.tabs[0]).0,
+                        expected
+                    );
                 }
             });
         }

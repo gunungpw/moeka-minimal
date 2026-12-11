@@ -200,7 +200,7 @@ impl EditorView {
     pub(super) fn current_reveal_source_range(&self) -> Option<Range<usize>> {
         current_occurrence_source_range(
             self.buffer.text(),
-            self.active_tab_id.as_deref(),
+            self.tab_state.active_tab_id.as_deref(),
             self.cursor,
             self.occurrence_reveal.as_ref(),
         )
@@ -619,7 +619,7 @@ impl EditorView {
         self.search_scan_complete = false;
         let epoch = self.search_scan_epoch;
         let pane_id = self.current_pane_id();
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         self.search_scan_task = Some(cx.spawn(async move |this, cx| {
             let mut scan_start = 0usize;
             loop {
@@ -627,7 +627,7 @@ impl EditorView {
                     .update(cx, |this, cx| {
                         if this.search_scan_epoch != epoch
                             || this.current_pane_id() != pane_id
-                            || this.active_tab_id != tab_id
+                            || this.tab_state.active_tab_id != tab_id
                         {
                             return SearchScanStep::Cancelled;
                         }

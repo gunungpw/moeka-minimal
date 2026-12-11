@@ -43,9 +43,10 @@ impl EditorView {
     }
 
     pub(crate) fn utility_panel_target_width(&self) -> f32 {
-        match self.utility_panel {
+        match self.right_panel.utility_panel {
             Some(RightUtilityPanel::Outline) => self
-                .outline_panel_custom_width
+                .right_panel
+                .panel_custom_width
                 .unwrap_or_else(|| self.outline_panel_preferred_width()),
             Some(panel) => self
                 .utility_panel_custom_width_for(panel)
@@ -67,8 +68,8 @@ impl EditorView {
 
     pub(crate) fn utility_panel_custom_width_for(&self, panel: RightUtilityPanel) -> Option<f32> {
         match panel {
-            RightUtilityPanel::Info => self.info_panel_custom_width,
-            RightUtilityPanel::Outline => self.outline_panel_custom_width,
+            RightUtilityPanel::Info => self.right_panel.info_custom_width,
+            RightUtilityPanel::Outline => self.right_panel.panel_custom_width,
         }
     }
 
@@ -78,36 +79,38 @@ impl EditorView {
         width: Option<f32>,
     ) {
         match panel {
-            RightUtilityPanel::Info => self.info_panel_custom_width = width,
-            RightUtilityPanel::Outline => self.outline_panel_custom_width = width,
+            RightUtilityPanel::Info => self.right_panel.info_custom_width = width,
+            RightUtilityPanel::Outline => self.right_panel.panel_custom_width = width,
         }
     }
 
     pub(crate) fn active_resizable_utility_panel(&self) -> Option<RightUtilityPanel> {
-        self.displayed_utility_panel.or(self.utility_panel)
+        self.right_panel
+            .displayed_utility_panel
+            .or(self.right_panel.utility_panel)
     }
 
     pub(crate) fn utility_panel_width(&self) -> f32 {
-        self.utility_panel_display_width.max(0.0)
+        self.right_panel.utility_display_width.max(0.0)
     }
 
     pub(crate) fn utility_panel_layout_width(&self) -> f32 {
-        if self.utility_panel_resizing {
-            self.utility_panel_display_width.max(0.0)
-        } else if self.utility_panel_width_task.is_some() {
-            self.utility_panel_layout_width.max(0.0)
+        if self.right_panel.utility_resizing {
+            self.right_panel.utility_display_width.max(0.0)
+        } else if self.right_panel.utility_width_task.is_some() {
+            self.right_panel.utility_layout_width.max(0.0)
         } else {
-            self.utility_panel_display_width.max(0.0)
+            self.right_panel.utility_display_width.max(0.0)
         }
     }
 
     pub(crate) fn should_render_utility_panel(&self) -> bool {
-        self.displayed_utility_panel.is_some()
-            && (self.utility_panel_width_task.is_some() || self.utility_panel_width() > 0.5)
+        self.right_panel.displayed_utility_panel.is_some()
+            && (self.right_panel.utility_width_task.is_some() || self.utility_panel_width() > 0.5)
     }
 
     pub(crate) fn is_utility_panel_active(&self, panel: RightUtilityPanel) -> bool {
-        self.utility_panel == Some(panel)
+        self.right_panel.utility_panel == Some(panel)
     }
 
     pub(crate) fn should_render_right_panels(&self) -> bool {
@@ -123,11 +126,11 @@ impl EditorView {
     }
 
     pub(crate) fn set_utility_panel_width_immediately(&mut self, width: f32) {
-        self.utility_panel_width_epoch += 1;
-        self.utility_panel_display_width = width.max(0.0);
-        self.utility_panel_layout_width = self.utility_panel_display_width;
-        self.utility_panel_width_target = self.utility_panel_display_width;
-        self.utility_panel_width_task = None;
+        self.right_panel.utility_width_epoch += 1;
+        self.right_panel.utility_display_width = width.max(0.0);
+        self.right_panel.utility_layout_width = self.right_panel.utility_display_width;
+        self.right_panel.utility_width_target = self.right_panel.utility_display_width;
+        self.right_panel.utility_width_task = None;
     }
 
     pub(crate) fn sync_panel_display_state(&mut self) {
@@ -142,26 +145,26 @@ impl EditorView {
         self.sidebar.width_target = sidebar_width;
         self.sidebar.width_task = None;
 
-        let file_list_width = if self.file_list_visible {
+        let file_list_width = if self.file_list.visible {
             self.file_list_target_width()
         } else {
             0.0
         };
-        self.file_list_display_width = file_list_width;
-        self.file_list_layout_width = file_list_width;
-        self.file_list_width_target = file_list_width;
-        self.file_list_width_task = None;
+        self.file_list.display_width = file_list_width;
+        self.file_list.layout_width = file_list_width;
+        self.file_list.width_target = file_list_width;
+        self.file_list.width_task = None;
 
-        self.displayed_utility_panel = self.utility_panel;
-        let utility_width = if self.utility_panel.is_some() {
+        self.right_panel.displayed_utility_panel = self.right_panel.utility_panel;
+        let utility_width = if self.right_panel.utility_panel.is_some() {
             self.utility_panel_target_width()
         } else {
             0.0
         };
-        self.utility_panel_display_width = utility_width;
-        self.utility_panel_layout_width = utility_width;
-        self.utility_panel_width_target = utility_width;
-        self.utility_panel_width_task = None;
+        self.right_panel.utility_display_width = utility_width;
+        self.right_panel.utility_layout_width = utility_width;
+        self.right_panel.utility_width_target = utility_width;
+        self.right_panel.utility_width_task = None;
     }
 
     pub(crate) fn sync_sidebar_width_animation(&mut self, cx: &mut Context<Self>) {

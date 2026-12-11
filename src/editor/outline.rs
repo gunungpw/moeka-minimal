@@ -24,15 +24,17 @@ pub(crate) struct OutlineTabState {
 impl EditorView {
     pub(super) fn restore_active_outline_state(&mut self, tab_id: &str) {
         let state = self
-            .outline_tab_states
+            .right_panel
+            .tab_states
             .get(tab_id)
             .cloned()
             .unwrap_or_default();
-        self.outline_rail_collapsed_heading_lines = state.collapsed;
-        self.outline_panel_scroll_handle = ScrollHandle::new();
-        self.outline_panel_scroll_handle
+        self.right_panel.rail_collapsed_heading_lines = state.collapsed;
+        self.right_panel.panel_scroll_handle = ScrollHandle::new();
+        self.right_panel
+            .panel_scroll_handle
             .set_offset(gpui::point(px(0.0), px(state.scroll)));
-        self.outline_fold_motion.borrow_mut().take();
+        self.right_panel.fold_motion.borrow_mut().take();
         self.invalidate_outline_layout_cache();
     }
 }
@@ -46,34 +48,36 @@ fn outline_state_follows_the_active_tab(cx: &mut gpui::TestAppContext) {
         cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some("# Test"), false))
     });
     editor.update(cx, |editor, cx| {
-        let mut second = editor.tabs[0].clone();
+        let mut second = editor.tab_state.tabs[0].clone();
         second.id = "outline-test-second".to_string();
-        editor.tabs.push(second);
+        editor.tab_state.tabs.push(second);
 
-        editor.outline_rail_collapsed_heading_lines.insert(2);
+        editor.right_panel.rail_collapsed_heading_lines.insert(2);
         editor
-            .outline_panel_scroll_handle
+            .right_panel
+            .panel_scroll_handle
             .set_offset(point(px(0.0), px(-40.0)));
         editor.activate_tab_by_index_without_persist(1, cx);
-        assert!(editor.outline_rail_collapsed_heading_lines.is_empty());
-        assert_eq!(editor.outline_panel_scroll_handle.offset().y, px(0.0));
+        assert!(editor.right_panel.rail_collapsed_heading_lines.is_empty());
+        assert_eq!(editor.right_panel.panel_scroll_handle.offset().y, px(0.0));
 
-        editor.outline_rail_collapsed_heading_lines.insert(7);
+        editor.right_panel.rail_collapsed_heading_lines.insert(7);
         editor
-            .outline_panel_scroll_handle
+            .right_panel
+            .panel_scroll_handle
             .set_offset(point(px(0.0), px(-80.0)));
         editor.activate_tab_by_index_without_persist(0, cx);
         assert_eq!(
-            editor.outline_rail_collapsed_heading_lines,
+            editor.right_panel.rail_collapsed_heading_lines,
             HashSet::from([2])
         );
-        assert_eq!(editor.outline_panel_scroll_handle.offset().y, px(-40.0));
+        assert_eq!(editor.right_panel.panel_scroll_handle.offset().y, px(-40.0));
         editor.activate_tab_by_index_without_persist(1, cx);
         assert_eq!(
-            editor.outline_rail_collapsed_heading_lines,
+            editor.right_panel.rail_collapsed_heading_lines,
             HashSet::from([7])
         );
-        assert_eq!(editor.outline_panel_scroll_handle.offset().y, px(-80.0));
+        assert_eq!(editor.right_panel.panel_scroll_handle.offset().y, px(-80.0));
     });
 }
 
@@ -1952,14 +1956,14 @@ impl EditorView {
     pub(crate) fn cancel_outline_navigation(&mut self) {
         invalidate_outline_navigation(
             &mut self.scroll_anim_epoch,
-            &mut self.outline_navigation_epoch,
+            &mut self.right_panel.navigation_epoch,
         );
-        self.outline_rail_clicked_active_line = None;
+        self.right_panel.rail_clicked_active_line = None;
     }
 
     pub(crate) fn invalidate_outline_layout_cache(&mut self) {
-        self.outline_panel_layout_epoch = self.outline_panel_layout_epoch.wrapping_add(1);
-        self.outline_panel_layout_cache.borrow_mut().key = None;
+        self.right_panel.panel_layout_epoch = self.right_panel.panel_layout_epoch.wrapping_add(1);
+        self.right_panel.panel_layout_cache.borrow_mut().key = None;
     }
 
     pub(super) fn remap_outline_positions_after_transfer(
@@ -1970,13 +1974,20 @@ impl EditorView {
             return;
         }
         let map = |line| remap_outline_line(line, transfer, &self.buffer);
-        self.outline_rail_last_active_line
-            .set(self.outline_rail_last_active_line.get().and_then(map));
-        self.outline_rail_previous_active_line
-            .set(self.outline_rail_previous_active_line.get().and_then(map));
-        self.outline_rail_clicked_active_line = self.outline_rail_clicked_active_line.and_then(map);
-        self.outline_rail_collapsed_heading_lines = self
-            .outline_rail_collapsed_heading_lines
+        self.right_panel
+            .rail_last_active_line
+            .set(self.right_panel.rail_last_active_line.get().and_then(map));
+        self.right_panel.rail_previous_active_line.set(
+            self.right_panel
+                .rail_previous_active_line
+                .get()
+                .and_then(map),
+        );
+        self.right_panel.rail_clicked_active_line =
+            self.right_panel.rail_clicked_active_line.and_then(map);
+        self.right_panel.rail_collapsed_heading_lines = self
+            .right_panel
+            .rail_collapsed_heading_lines
             .iter()
             .filter_map(|&line| map(line))
             .collect();
@@ -2069,9 +2080,9 @@ impl EditorView {
     }
 
     pub(crate) fn schedule_large_markdown_outline_index(&mut self, cx: &mut Context<Self>) {
-        let outline_visible = self.outline_rail_visible
-            || self.utility_panel == Some(RightUtilityPanel::Outline)
-            || self.displayed_utility_panel == Some(RightUtilityPanel::Outline);
+        let outline_visible = self.right_panel.rail_visible
+            || self.right_panel.utility_panel == Some(RightUtilityPanel::Outline)
+            || self.right_panel.displayed_utility_panel == Some(RightUtilityPanel::Outline);
         let source_mode = self.source_mode && self.active_tab_uses_markdown_editor();
         let lazy = self.uses_lazy_markdown_decorations();
         let ready = self
@@ -2087,7 +2098,7 @@ impl EditorView {
         }
         let pane_id = self.current_pane_id();
         let epoch = self.markdown_outline_epoch;
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let path = self.current_file_path.clone();
         let text = self.buffer.text().to_string();
         let build = cx.background_executor().spawn(async move {
@@ -2119,7 +2130,7 @@ impl EditorView {
                         }
                         this.markdown_outline_build_task = None;
                         if this.markdown_outline_epoch == epoch
-                            && this.active_tab_id == tab_id
+                            && this.tab_state.active_tab_id == tab_id
                             && this.current_file_path == path
                             && source_mode
                                 == (this.source_mode && this.active_tab_uses_markdown_editor())
@@ -2127,7 +2138,7 @@ impl EditorView {
                         {
                             *this.markdown_outline_index.borrow_mut() = Some(index);
                             if source_mode {
-                                this.outline_headings_cache_dirty.set(false);
+                                this.right_panel.headings_cache_dirty.set(false);
                             }
                             this.invalidate_outline_layout_cache();
                             this.invalidate_line_geometry_cache();
@@ -2160,9 +2171,9 @@ impl EditorView {
                 index.display_headings(false)
             });
         }
-        if self.outline_headings_cache_dirty.get() {
+        if self.right_panel.headings_cache_dirty.get() {
             {
-                let mut headings = self.outline_headings_cache.borrow_mut();
+                let mut headings = self.right_panel.headings_cache.borrow_mut();
                 headings.clear();
                 for (line_idx, dec) in self.decorations.iter().enumerate() {
                     if let BlockType::Heading(level) = dec.block_type {
@@ -2176,9 +2187,9 @@ impl EditorView {
                     }
                 }
             }
-            self.outline_headings_cache_dirty.set(false);
+            self.right_panel.headings_cache_dirty.set(false);
         }
-        self.outline_headings_cache.borrow()
+        self.right_panel.headings_cache.borrow()
     }
 
     /// Follow the section at the top of the editor, not the next heading at
@@ -2191,7 +2202,7 @@ impl EditorView {
 
     fn outline_rail_active_line(&self, headings: &[OutlineHeading]) -> Option<usize> {
         outline_active_line(
-            self.outline_rail_clicked_active_line,
+            self.right_panel.rail_clicked_active_line,
             self.cursor_line(),
             headings,
             self.current_outline_heading_line(headings),
@@ -2199,8 +2210,8 @@ impl EditorView {
     }
 
     fn set_outline_rail_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        let rail_changed = self.outline_rail_hovered != hovered;
-        self.outline_rail_hovered = hovered;
+        let rail_changed = self.right_panel.rail_hovered != hovered;
+        self.right_panel.rail_hovered = hovered;
         if hovered {
             // Cancel any pending toolbar auto-hide that was scheduled while the
             // cursor was still over the content. Entering the rail does not
@@ -2211,9 +2222,9 @@ impl EditorView {
         }
         if rail_changed && !self.animations_enabled() {
             let target = if hovered { 1.0 } else { 0.0 };
-            self.outline_rail_hover_from.set(target);
-            self.outline_rail_hover_target.set(target);
-            self.outline_rail_hover_since.set(None);
+            self.right_panel.rail_hover_from.set(target);
+            self.right_panel.rail_hover_target.set(target);
+            self.right_panel.rail_hover_since.set(None);
         } else if rail_changed {
             let anim_seconds = self
                 .styles
@@ -2222,21 +2233,22 @@ impl EditorView {
                 .max(0.001);
             let now = std::time::Instant::now();
             let current = self
-                .outline_rail_hover_since
+                .right_panel
+                .rail_hover_since
                 .get()
                 .map(|started| {
                     outline_hover_animation_value(
-                        self.outline_rail_hover_from.get(),
-                        self.outline_rail_hover_target.get(),
+                        self.right_panel.rail_hover_from.get(),
+                        self.right_panel.rail_hover_target.get(),
                         started.elapsed().as_secs_f32(),
                         anim_seconds,
                     )
                 })
-                .unwrap_or(self.outline_rail_hover_target.get());
+                .unwrap_or(self.right_panel.rail_hover_target.get());
             let target = if hovered { 1.0 } else { 0.0 };
-            self.outline_rail_hover_from.set(current);
-            self.outline_rail_hover_target.set(target);
-            self.outline_rail_hover_since.set(Some(now));
+            self.right_panel.rail_hover_from.set(current);
+            self.right_panel.rail_hover_target.set(target);
+            self.right_panel.rail_hover_since.set(Some(now));
             cx.spawn(async move |this, cx| {
                 let frames = ((anim_seconds / 0.016).ceil() as usize).max(1) + 1;
                 for _ in 0..frames {
@@ -2245,7 +2257,7 @@ impl EditorView {
                         .await;
                     let keep = this
                         .update(cx, |this, cx| {
-                            if this.outline_rail_hover_since.get() != Some(now) {
+                            if this.right_panel.rail_hover_since.get() != Some(now) {
                                 return false;
                             }
                             cx.notify();
@@ -2270,29 +2282,32 @@ impl EditorView {
     }
 
     fn toggle_outline_rail_heading_collapsed(&mut self, line: usize, cx: &mut Context<Self>) {
-        let previous = self.outline_fold_motion.borrow_mut().take();
-        let previous_layout = self.outline_panel_layout_cache.borrow().clone();
-        if !self.outline_rail_collapsed_heading_lines.remove(&line) {
-            self.outline_rail_collapsed_heading_lines.insert(line);
+        let previous = self.right_panel.fold_motion.borrow_mut().take();
+        let previous_layout = self.right_panel.panel_layout_cache.borrow().clone();
+        if !self.right_panel.rail_collapsed_heading_lines.remove(&line) {
+            self.right_panel.rail_collapsed_heading_lines.insert(line);
         }
         self.invalidate_outline_layout_cache();
-        let expanding = !self.outline_rail_collapsed_heading_lines.contains(&line);
+        let expanding = !self
+            .right_panel
+            .rail_collapsed_heading_lines
+            .contains(&line);
         if self.animations_enabled() && previous_layout.key.is_some() {
             let now = std::time::Instant::now();
             let mut motion = previous
                 .filter(|motion| {
                     motion.line == line
                         && motion.pane == self.current_pane_id()
-                        && motion.tab == self.active_tab_id
+                        && motion.tab == self.tab_state.active_tab_id
                         && motion.path == self.current_file_path
-                        && motion.epoch.wrapping_add(1) == self.outline_panel_layout_epoch
+                        && motion.epoch.wrapping_add(1) == self.right_panel.panel_layout_epoch
                 })
                 .unwrap_or_else(|| OutlineFoldMotion {
                     line,
                     pane: self.current_pane_id(),
-                    tab: self.active_tab_id.clone(),
+                    tab: self.tab_state.active_tab_id.clone(),
                     path: self.current_file_path.clone(),
-                    epoch: self.outline_panel_layout_epoch,
+                    epoch: self.right_panel.panel_layout_epoch,
                     expanding,
                     expanded: (!expanding).then(|| Rc::new(previous_layout)),
                     progress: crate::ui::motion::Transition::settled(
@@ -2300,7 +2315,7 @@ impl EditorView {
                         now,
                     ),
                 });
-            motion.epoch = self.outline_panel_layout_epoch;
+            motion.epoch = self.right_panel.panel_layout_epoch;
             motion.expanding = expanding;
             motion.progress.set_easing(self.styles.ui.spec.easing, now);
             motion.progress.retarget(
@@ -2308,13 +2323,14 @@ impl EditorView {
                 self.styles.ui.spec.tree_transition_duration(expanding),
                 now,
             );
-            *self.outline_fold_motion.borrow_mut() = Some(motion);
+            *self.right_panel.fold_motion.borrow_mut() = Some(motion);
         }
         cx.notify();
     }
 
     pub(super) fn outline_fold_motion_running(&self) -> bool {
-        self.outline_fold_motion
+        self.right_panel
+            .fold_motion
             .borrow()
             .as_ref()
             .is_some_and(|motion| motion.progress.running(std::time::Instant::now()))
@@ -2325,14 +2341,14 @@ impl EditorView {
         headings: &[OutlineHeading],
         current: &OutlinePanelLayoutCache,
     ) -> Option<OutlineFoldFrame> {
-        let mut state = self.outline_fold_motion.borrow_mut();
+        let mut state = self.right_panel.fold_motion.borrow_mut();
         let motion = state.as_mut()?;
         let now = std::time::Instant::now();
         if !self.animations_enabled()
             || motion.pane != self.current_pane_id()
-            || motion.tab != self.active_tab_id
+            || motion.tab != self.tab_state.active_tab_id
             || motion.path != self.current_file_path
-            || motion.epoch != self.outline_panel_layout_epoch
+            || motion.epoch != self.right_panel.panel_layout_epoch
             || !motion.progress.running(now)
         {
             *state = None;
@@ -2343,7 +2359,7 @@ impl EditorView {
             .get_or_insert_with(|| Rc::new(current.clone()))
             .clone();
         if layout.key.map(|mut key| {
-            key.epoch = self.outline_panel_layout_epoch;
+            key.epoch = self.right_panel.panel_layout_epoch;
             key
         }) != current.key
         {
@@ -2420,7 +2436,7 @@ impl EditorView {
         let step_ms = 8u64;
         self.scroll_anim_epoch += 1;
         let epoch = self.scroll_anim_epoch;
-        self.outline_navigation_epoch = Some(epoch);
+        self.right_panel.navigation_epoch = Some(epoch);
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -2504,8 +2520,8 @@ impl EditorView {
                 }
             }
             let _ = this.update(cx, |this, _| {
-                if this.outline_navigation_epoch == Some(epoch) {
-                    this.outline_navigation_epoch = None;
+                if this.right_panel.navigation_epoch == Some(epoch) {
+                    this.right_panel.navigation_epoch = None;
                 }
             });
         })
@@ -2513,19 +2529,19 @@ impl EditorView {
     }
 
     pub(crate) fn render_outline_rail(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.outline_rail_visible || !self.active_tab_uses_markdown_editor() {
-            self.outline_rail_zone_from_right.set(0.0);
+        if !self.right_panel.rail_visible || !self.active_tab_uses_markdown_editor() {
+            self.right_panel.rail_zone_from_right.set(0.0);
             return None;
         }
         let headings = self.collect_outline_headings();
         if headings.is_empty() {
-            self.outline_rail_zone_from_right.set(0.0);
+            self.right_panel.rail_zone_from_right.set(0.0);
             return None;
         }
 
         let active_line = stable_outline_active_line(
             self.layout_dirty && self.pending_typing_scroll_guard.is_some(),
-            self.outline_rail_last_active_line.get(),
+            self.right_panel.rail_last_active_line.get(),
             &headings,
             || self.outline_rail_active_line(&headings),
         );
@@ -2559,16 +2575,18 @@ impl EditorView {
         let active_anim_seconds = os.outline_rail_tick_active_animation_seconds.max(0.001);
         let vertical_padding = self.scaled(os.outline_rail_vertical_padding_px);
 
-        let previous_active_line = self.outline_rail_last_active_line.get();
+        let previous_active_line = self.right_panel.rail_last_active_line.get();
         if previous_active_line != active_line && !self.animations_enabled() {
-            self.outline_rail_previous_active_line.set(active_line);
-            self.outline_rail_last_active_line.set(active_line);
-            self.outline_rail_active_since.set(None);
+            self.right_panel.rail_previous_active_line.set(active_line);
+            self.right_panel.rail_last_active_line.set(active_line);
+            self.right_panel.rail_active_since.set(None);
         } else if previous_active_line != active_line {
-            self.outline_rail_previous_active_line
+            self.right_panel
+                .rail_previous_active_line
                 .set(previous_active_line);
-            self.outline_rail_last_active_line.set(active_line);
-            self.outline_rail_active_since
+            self.right_panel.rail_last_active_line.set(active_line);
+            self.right_panel
+                .rail_active_since
                 .set(Some(std::time::Instant::now()));
             let target_active_line = active_line;
             let animation_frames = ((active_anim_seconds / 0.016).ceil() as usize).max(1) + 1;
@@ -2580,7 +2598,8 @@ impl EditorView {
                     let keep = this
                         .update(cx, |this, cx| {
                             if !this.animations_enabled()
-                                || this.outline_rail_last_active_line.get() != target_active_line
+                                || this.right_panel.rail_last_active_line.get()
+                                    != target_active_line
                             {
                                 return false;
                             }
@@ -2600,21 +2619,23 @@ impl EditorView {
         let rail_height = outline_rail_inner_height(viewport_height, vertical_padding);
         let row_count = headings.len();
         let hover_ease = self
-            .outline_rail_hover_since
+            .right_panel
+            .rail_hover_since
             .get()
             .map(|started| {
                 outline_hover_animation_value(
-                    self.outline_rail_hover_from.get(),
-                    self.outline_rail_hover_target.get(),
+                    self.right_panel.rail_hover_from.get(),
+                    self.right_panel.rail_hover_target.get(),
                     started.elapsed().as_secs_f32(),
                     os.outline_rail_hover_animation_seconds,
                 )
             })
-            .unwrap_or(self.outline_rail_hover_target.get());
+            .unwrap_or(self.right_panel.rail_hover_target.get());
         let active_heading_index =
             active_line.and_then(|line| outline_heading_index_for_line(&headings, line));
         let previous_active_heading_index = self
-            .outline_rail_previous_active_line
+            .right_panel
+            .rail_previous_active_line
             .get()
             .and_then(|line| outline_heading_index_for_line(&headings, line));
         let slot_count = outline_rail_render_count(row_count, rail_height, row_height);
@@ -2625,7 +2646,8 @@ impl EditorView {
             .map(|index| outline_rail_project_index(index, row_count, slot_count));
         let mut row_elements: Vec<AnyElement> = Vec::with_capacity(slot_count);
         let active_progress = self
-            .outline_rail_active_since
+            .right_panel
+            .rail_active_since
             .get()
             .map(|started| (started.elapsed().as_secs_f32() / active_anim_seconds).clamp(0.0, 1.0))
             .unwrap_or(1.0);
@@ -2727,7 +2749,7 @@ impl EditorView {
 
         let track_inner = track_inner.child(column.absolute().top_0().bottom_0().right(px(0.0)));
 
-        let track_hover_width = if self.outline_rail_hovered {
+        let track_hover_width = if self.right_panel.rail_hovered {
             track_width
         } else {
             (tick_width + active_extra_width).max(tick_thickness) + track_extra_right_padding
@@ -2737,7 +2759,8 @@ impl EditorView {
         // reaches this frame so the editor's toolbar-hover logic can keep the
         // toolbar visible while the rail is hovered, regardless of event
         // occlusion or content width.
-        self.outline_rail_zone_from_right
+        self.right_panel
+            .rail_zone_from_right
             .set(track_right + track_width + right_margin);
 
         let track = div()
@@ -2762,7 +2785,7 @@ impl EditorView {
                     .top_0()
                     .bottom_0()
                     .right(px(track_extra_right_padding))
-                    .w(px(if self.outline_rail_hovered {
+                    .w(px(if self.right_panel.rail_hovered {
                         rail_width
                     } else {
                         (tick_width + active_extra_width).max(tick_thickness)
@@ -2822,7 +2845,7 @@ impl EditorView {
             (item_padding_y * 2.0 + line_height).max(item_min_height)
         };
         let layout_key = OutlinePanelLayoutKey {
-            epoch: self.outline_panel_layout_epoch,
+            epoch: self.right_panel.panel_layout_epoch,
             panel_width,
             section_padding_x,
             item_min_height,
@@ -2835,11 +2858,11 @@ impl EditorView {
             scrollbar_reserve,
         };
         {
-            let mut cache = self.outline_panel_layout_cache.borrow_mut();
+            let mut cache = self.right_panel.panel_layout_cache.borrow_mut();
             cache.rebuild_if_needed(
                 layout_key,
                 &headings,
-                &self.outline_rail_collapsed_heading_lines,
+                &self.right_panel.rail_collapsed_heading_lines,
                 outline_row_height,
             );
         }
@@ -2863,7 +2886,7 @@ impl EditorView {
         } else {
             children.push(div().h(px(section_gap)).flex_shrink_0().into_any_element());
             let prefix_height = top_spacer + header_height + section_gap;
-            let current_layout = self.outline_panel_layout_cache.borrow();
+            let current_layout = self.right_panel.panel_layout_cache.borrow();
             let motion = self.outline_fold_frame(&headings, &current_layout);
             let layout_cache = motion
                 .as_ref()
@@ -2875,20 +2898,22 @@ impl EditorView {
                 .first()
                 .copied()
                 .unwrap_or(item_min_height);
-            let viewport_height = f32::from(self.outline_panel_scroll_handle.bounds().size.height);
+            let viewport_height =
+                f32::from(self.right_panel.panel_scroll_handle.bounds().size.height);
             if viewport_height > 0.0 {
                 let height = prefix_height
                     + layout_cache.offsets.last().copied().unwrap_or(0.0)
                     + bottom_spacer;
                 let maximum = (height - viewport_height).max(0.0);
-                let offset = self.outline_panel_scroll_handle.offset();
+                let offset = self.right_panel.panel_scroll_handle.offset();
                 if -f32::from(offset.y) > maximum {
-                    self.outline_panel_scroll_handle
+                    self.right_panel
+                        .panel_scroll_handle
                         .set_offset(gpui::point(offset.x, px(-maximum)));
                 }
             }
             let list_window = super::list_viewport::variable_list_window_from_offsets(
-                &self.outline_panel_scroll_handle,
+                &self.right_panel.panel_scroll_handle,
                 prefix_height,
                 &layout_cache.offsets,
                 12,
@@ -2896,7 +2921,7 @@ impl EditorView {
             );
             let ranges = if let Some(motion) = &motion {
                 let shifted = super::list_viewport::variable_list_window_from_offsets(
-                    &self.outline_panel_scroll_handle,
+                    &self.right_panel.panel_scroll_handle,
                     prefix_height + motion.reveal.offset(item_height),
                     &layout_cache.offsets,
                     12,
@@ -2927,7 +2952,8 @@ impl EditorView {
                     let target_line = heading.line;
                     let has_children = outline_heading_has_children(&headings, heading_index);
                     let is_collapsed = self
-                        .outline_rail_collapsed_heading_lines
+                        .right_panel
+                        .rail_collapsed_heading_lines
                         .contains(&target_line);
                     let is_active = Some(target_line) == active_line;
                     let color = if is_active {
@@ -3034,7 +3060,7 @@ impl EditorView {
                         MouseButton::Left,
                         cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            this.outline_rail_clicked_active_line = Some(target_line);
+                            this.right_panel.rail_clicked_active_line = Some(target_line);
                             this.scroll_to_line(target_line, cx);
                             this.flash_outline_heading_line(target_line, cx);
                         }),
@@ -3066,8 +3092,8 @@ impl EditorView {
 
         let scrollbar = self.render_scrollbar_for_handle(
             PanelScrollbarKind::Outline,
-            &self.outline_panel_scroll_handle,
-            f32::from(self.outline_panel_scroll_handle.bounds().size.height),
+            &self.right_panel.panel_scroll_handle,
+            f32::from(self.right_panel.panel_scroll_handle.bounds().size.height),
             0.0,
             self.scaled(self.styles.self_drawn.scrollbar.right_margin_px),
             cx,
@@ -3088,7 +3114,7 @@ impl EditorView {
                     .on_scroll(cx.listener(|this, _, _, cx| {
                         this.reveal_panel_scrollbar(PanelScrollbarKind::Outline, cx);
                     }))
-                    .track_scroll(&self.outline_panel_scroll_handle)
+                    .track_scroll(&self.right_panel.panel_scroll_handle)
                     .flex()
                     .flex_col()
                     .children(children),
@@ -3111,7 +3137,7 @@ impl EditorView {
         let text_cap = self.scaled(os.outline_rail_label_max_width_px);
         let visible_heading_indices = visible_outline_heading_indices_with_depths(
             &headings,
-            &self.outline_rail_collapsed_heading_lines,
+            &self.right_panel.rail_collapsed_heading_lines,
         );
         let header_width = header_padding_x * 2.0
             + outline_heading_text_width(

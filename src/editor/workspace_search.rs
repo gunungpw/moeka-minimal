@@ -776,7 +776,7 @@ impl EditorView {
             self.reveal_workspace_search_match(path, search_match, cx);
         } else {
             self.workspace_search_pending_navigation =
-                Some((self.preview_open_epoch, path, search_match));
+                Some((self.tab_state.preview_open_epoch, path, search_match));
         }
     }
 

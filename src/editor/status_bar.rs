@@ -191,7 +191,7 @@ impl EditorView {
         .id("editor-status-bar")
         .debug_selector(|| "editor-status-bar".into())
         .child(div().flex_1().min_w(px(0.0)));
-        if self.tabs.is_empty() || self.active_tab_is_settings() {
+        if self.tab_state.tabs.is_empty() || self.active_tab_is_settings() {
             return bar.into_any_element();
         }
         let cursor_label = self.cursor_status_label();

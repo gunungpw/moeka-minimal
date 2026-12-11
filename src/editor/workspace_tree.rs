@@ -194,7 +194,10 @@ mod tests {
         cx.simulate_click(help.center(), Default::default());
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                assert_eq!(editor.active_tab_id.as_deref(), Some(WELCOME_TAB_ID));
+                assert_eq!(
+                    editor.tab_state.active_tab_id.as_deref(),
+                    Some(WELCOME_TAB_ID)
+                );
                 assert!(!editor.active_tab_is_settings());
             })
         });
@@ -537,9 +540,9 @@ mod tests {
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.starred_files.clear();
-                editor.file_list_visible = true;
-                editor.file_list_dir = root.join("nested");
-                editor.file_list_pending_reveal_path = Some(root.join("nested/file.md"));
+                editor.file_list.visible = true;
+                editor.file_list.dir = root.join("nested");
+                editor.file_list.pending_reveal_path = Some(root.join("nested/file.md"));
                 editor.sidebar.items_cache = Rc::new(vec![SidebarItem {
                     name: "folder".into(),
                     path: root.join("folder"),
@@ -563,17 +566,17 @@ mod tests {
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
                 assert_eq!(editor.sidebar.root, root);
-                assert_eq!(editor.file_list_dir, root);
-                assert!(editor.file_list_pending_reveal_path.is_none());
-                editor.file_list_dir = root.join("nested");
+                assert_eq!(editor.file_list.dir, root);
+                assert!(editor.file_list.pending_reveal_path.is_none());
+                editor.file_list.dir = root.join("nested");
             })
         });
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.file_list_visible = false;
+                editor.file_list.visible = false;
                 editor.activate_workspace_row(root.clone(), cx);
-                assert!(!editor.file_list_visible);
-                assert_eq!(editor.file_list_dir, root.join("nested"));
+                assert!(!editor.file_list.visible);
+                assert_eq!(editor.file_list.dir, root.join("nested"));
                 editor.focus_workspace_row(root.clone(), cx);
                 editor.sidebar_nav_down(cx);
                 assert_ne!(editor.focused_workspace_root.as_ref(), Some(&root));
@@ -584,8 +587,8 @@ mod tests {
 impl EditorView {
     pub(super) fn activate_workspace_row(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.set_notes_folder(root.clone(), cx);
-        if self.file_list_visible {
-            self.file_list_pending_reveal_path = None;
+        if self.file_list.visible {
+            self.file_list.pending_reveal_path = None;
             self.set_file_list_dir_for_entry(&root, true, cx);
         }
         self.focus_workspace_row(root, cx);

@@ -1213,7 +1213,7 @@ impl EntityInputHandler for EditorView {
         }
         if anchor_offset == self.cursor.offset
             && let Some(caret) = self.painted_ime_caret.as_ref()
-            && caret.tab_id == self.active_tab_id
+            && caret.tab_id == self.tab_state.active_tab_id
             && caret.path == self.current_file_path
             && (self.marked_range.is_some()
                 || caret.matches(

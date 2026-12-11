@@ -119,14 +119,14 @@ impl EditorView {
     /// changes. Layout is rebuilt lazily when each document is rendered.
     pub(crate) fn clear_all_tab_layout_caches(&mut self) {
         self.clear_line_display_info();
-        self.tab_layout_cache.clear();
+        self.tab_state.tab_layout_cache.clear();
         self.layout_dirty = true;
     }
 
     pub(crate) fn clear_active_tab_layout_cache(&mut self) {
         self.clear_line_display_info();
-        if let Some(tab_id) = self.active_tab_id.as_ref() {
-            self.tab_layout_cache.remove(tab_id);
+        if let Some(tab_id) = self.tab_state.active_tab_id.as_ref() {
+            self.tab_state.tab_layout_cache.remove(tab_id);
         }
         self.invalidate_indent_guide_step_cache();
         self.layout_dirty = true;
@@ -206,7 +206,7 @@ impl EditorView {
         self.markdown_outline_index.borrow_mut().take();
         self.markdown_outline_build_task = None;
         self.markdown_outline_epoch = self.markdown_outline_epoch.wrapping_add(1);
-        self.outline_headings_cache_dirty.set(true);
+        self.right_panel.headings_cache_dirty.set(true);
         self.invalidate_outline_layout_cache();
         self.reset_sparse_line_geometry();
         self.invalidate_line_geometry_cache();
@@ -508,7 +508,7 @@ impl EditorView {
                     self.commit_history_transaction();
                     if let Some(index) = self.active_tab_index()
                         && let Some((edits, view)) =
-                            self.tabs[index].history.take_undo_transaction()
+                            self.tab_state.tabs[index].history.take_undo_transaction()
                     {
                         self.buffer.apply_edits_inverse(&edits);
                         self.cursor.offset = view.cursor_offset.min(self.buffer.len());
@@ -520,7 +520,7 @@ impl EditorView {
                 9 => {
                     if let Some(index) = self.active_tab_index()
                         && let Some((edits, view)) =
-                            self.tabs[index].history.take_redo_transaction()
+                            self.tab_state.tabs[index].history.take_redo_transaction()
                     {
                         self.buffer.apply_edits_forward(&edits);
                         self.cursor.offset = view.cursor_offset.min(self.buffer.len());

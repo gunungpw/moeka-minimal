@@ -958,7 +958,7 @@ impl EditorView {
     fn open_active_image_preview_overlay(&mut self) -> bool {
         let Some(cache_key) = self
             .active_tab_index()
-            .and_then(|index| self.tabs.get(index))
+            .and_then(|index| self.tab_state.tabs.get(index))
             .and_then(|tab| tab.path.as_ref())
             .map(|path| path.to_string_lossy().into_owned())
         else {
@@ -2292,8 +2292,8 @@ impl EditorView {
         if delta.x != px(0.0) || delta.y != px(0.0) {
             self.hide_line_format_toolbar_for_scroll(cx);
         }
-        if self.outline_rail_clicked_active_line.is_some() {
-            self.outline_rail_clicked_active_line = None;
+        if self.right_panel.rail_clicked_active_line.is_some() {
+            self.right_panel.rail_clicked_active_line = None;
         }
 
         if self.active_tab_is_image() {
@@ -3112,7 +3112,7 @@ mod tests {
                     editor.embedded_editor = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
-                    editor.tabs[index].history.saved_text = Some(saved);
+                    editor.tab_state.tabs[index].history.saved_text = Some(saved);
                     editor.line_diff_dirty = true;
                     editor.refresh_line_diff_if_needed();
                     editor
@@ -3218,7 +3218,7 @@ mod tests {
                     );
                     editor.embedded_editor = false;
                     let index = editor.active_tab_index().unwrap();
-                    editor.tabs[index].history.saved_text = Some("saved line".into());
+                    editor.tab_state.tabs[index].history.saved_text = Some("saved line".into());
                     editor.refresh_line_diff();
                     editor
                 });
@@ -3302,7 +3302,7 @@ mod tests {
                     editor.app_settings.auto_save = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
-                    editor.tabs[index].history.saved_text = Some(saved.clone());
+                    editor.tab_state.tabs[index].history.saved_text = Some(saved.clone());
                     editor.refresh_line_diff();
                     assert_eq!(editor.line_diff.hunks.len(), 1);
                     editor.toggle_line_diff_hunk(0, cx);
@@ -3376,7 +3376,7 @@ mod tests {
                     editor.embedded_editor = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
-                    editor.tabs[index].history.saved_text =
+                    editor.tab_state.tabs[index].history.saved_text =
                         Some(format!("{saved}\nunchanged tail"));
                     editor.refresh_line_diff();
                     editor.toggle_line_diff_hunk(0, cx);
@@ -3554,7 +3554,7 @@ mod tests {
                     editor.app_settings.auto_save = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
-                    editor.tabs[index].history.saved_text = Some(saved.clone());
+                    editor.tab_state.tabs[index].history.saved_text = Some(saved.clone());
                     editor.refresh_line_diff();
                     editor.toggle_line_diff_hunk(0, cx);
                     editor
@@ -3678,7 +3678,8 @@ mod tests {
                         editor.source_mode = mode == 1;
                         editor.editor_left_aligned = false;
                         let index = editor.active_tab_index().unwrap();
-                        editor.tabs[index].history.saved_text = Some("old value\nlast".into());
+                        editor.tab_state.tabs[index].history.saved_text =
+                            Some("old value\nlast".into());
                         editor.refresh_line_diff();
                         editor.toggle_line_diff_hunk(0, cx);
                         editor
@@ -3809,7 +3810,7 @@ mod tests {
                         editor.styles.ui.spec.animations_enabled = false;
                         editor.source_mode = mode == 1;
                         let index = editor.active_tab_index().unwrap();
-                        editor.tabs[index].history.saved_text = Some(saved.into());
+                        editor.tab_state.tabs[index].history.saved_text = Some(saved.into());
                         editor.refresh_line_diff();
                         editor.toggle_line_diff_hunk(0, cx);
                         editor
@@ -3915,7 +3916,8 @@ mod tests {
                     editor.app_settings.auto_save = false;
                     editor.styles.ui.spec.animations_enabled = false;
                     let index = editor.active_tab_index().unwrap();
-                    editor.tabs[index].history.saved_text = Some("old value\nlast".into());
+                    editor.tab_state.tabs[index].history.saved_text =
+                        Some("old value\nlast".into());
                     editor.refresh_line_diff();
                     editor.toggle_line_diff_hunk(0, cx);
                     editor
@@ -4004,7 +4006,7 @@ mod tests {
                         editor.embedded_editor = false;
                         editor.styles.ui.spec.animations_enabled = false;
                         let index = editor.active_tab_index().unwrap();
-                        editor.tabs[index].history.saved_text = Some(saved.into());
+                        editor.tab_state.tabs[index].history.saved_text = Some(saved.into());
                         editor.refresh_line_diff();
                         editor.toggle_line_diff_hunk(0, cx);
                         editor
@@ -4460,10 +4462,10 @@ mod tests {
             });
             cx.update(|_, cx| {
                 editor.update(cx, |editor, _| {
-                    editor.tabs[0].file_kind = Some(FileKind::Image);
-                    editor.tabs[0].path = Some(PathBuf::from("image.png"));
-                    editor.tabs[0].image_view.zoom_factor = 0.5;
-                    editor.active_file_kind_cache = Some(FileKind::Image);
+                    editor.tab_state.tabs[0].file_kind = Some(FileKind::Image);
+                    editor.tab_state.tabs[0].path = Some(PathBuf::from("image.png"));
+                    editor.tab_state.tabs[0].image_view.zoom_factor = 0.5;
+                    editor.tab_state.active_file_kind_cache = Some(FileKind::Image);
                     editor.image_cache.insert("image.png".into(), Some(image()));
                 });
             });

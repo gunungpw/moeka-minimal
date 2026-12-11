@@ -937,7 +937,8 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return;
         };
-        let Some(snapshot) = take_snapshot(&mut self.tabs[index].history, &current) else {
+        let Some(snapshot) = take_snapshot(&mut self.tab_state.tabs[index].history, &current)
+        else {
             return;
         };
 
@@ -948,7 +949,7 @@ impl EditorView {
         }
         self.reset_typing_checkpoint_grouping();
         let snapshot = self.current_snapshot();
-        self.tabs[index].set_snapshot(snapshot);
+        self.tab_state.tabs[index].set_snapshot(snapshot);
         self.sync_active_tab_dirty_state();
         session_store::persist_session(self);
         self.pause_blinking(cx);
@@ -976,9 +977,9 @@ impl EditorView {
             return false;
         };
         let transaction = if undo {
-            self.tabs[index].history.take_undo_transaction()
+            self.tab_state.tabs[index].history.take_undo_transaction()
         } else {
-            self.tabs[index].history.take_redo_transaction()
+            self.tab_state.tabs[index].history.take_redo_transaction()
         };
         let Some((edits, view)) = transaction else {
             return false;
@@ -3832,10 +3833,10 @@ impl EditorView {
         snapshot: &EditorSnapshot,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
+        let Some(index) = self.tab_state.tabs.iter().position(|tab| tab.id == tab_id) else {
             return;
         };
-        let history = &mut self.tabs[index].history;
+        let history = &mut self.tab_state.tabs[index].history;
         let journal_path = history
             .journal_path
             .get_or_insert_with(|| history_store::default_journal_path(tab_id, Some(path)))
@@ -3923,27 +3924,32 @@ impl EditorView {
             return;
         };
         self.with_pane(owner, |editor| {
-            let Some(index) = editor.tabs.iter().position(|tab| tab.id == tab_id) else {
+            let Some(index) = editor
+                .tab_state
+                .tabs
+                .iter()
+                .position(|tab| tab.id == tab_id)
+            else {
                 return;
             };
-            if editor.tabs[index].path.as_deref() != Some(path) {
+            if editor.tab_state.tabs[index].path.as_deref() != Some(path) {
                 return;
             }
-            editor.tabs[index].history.saved_text = Some(saved_snapshot.text.clone());
+            editor.tab_state.tabs[index].history.saved_text = Some(saved_snapshot.text.clone());
             editor.refresh_line_diff();
-            let current_text = if editor.active_tab_id.as_deref() == Some(tab_id) {
+            let current_text = if editor.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 editor.buffer.text()
             } else {
-                &editor.tabs[index].snapshot.text
+                &editor.tab_state.tabs[index].snapshot.text
             };
             if current_text != saved_snapshot.text {
-                editor.tabs[index].recovery.source_content_hash =
+                editor.tab_state.tabs[index].recovery.source_content_hash =
                     Some(file_ops::content_hash(saved_snapshot.text.as_bytes()));
                 return;
             }
-            editor.tabs[index].is_dirty = false;
+            editor.tab_state.tabs[index].is_dirty = false;
             // A save acknowledges bytes, not an older cursor or scroll position.
-            editor.tabs[index].set_snapshot_text(saved_snapshot.text.clone());
+            editor.tab_state.tabs[index].set_snapshot_text(saved_snapshot.text.clone());
             editor.clear_temp_file_for_tab(tab_id);
             editor.persist_saved_tab_history(tab_id, path, &saved_snapshot, cx);
         });
@@ -3973,9 +3979,9 @@ impl EditorView {
         } else {
             self.commit_history_transaction();
         }
-        let tab_id = self.tabs[index].id.clone();
+        let tab_id = self.tab_state.tabs[index].id.clone();
         let saved_snapshot = self.current_snapshot();
-        if let Some(path) = self.tabs[index].path.clone() {
+        if let Some(path) = self.tab_state.tabs[index].path.clone() {
             let save = file_ops::DocumentSave::new(path.clone());
             let token = save.clone();
             cx.spawn(async move |this, cx| {
@@ -3996,7 +4002,7 @@ impl EditorView {
             .detach();
         } else {
             // No file path — open native save dialog in background
-            let default_name = format!("{}.md", self.tabs[index].title);
+            let default_name = format!("{}.md", self.tab_state.tabs[index].title);
             #[cfg(not(target_os = "macos"))]
             let title = self.t(crate::i18n::TextKey::SaveFileDialog).to_string();
             cx.spawn(async move |this, cx| {
@@ -4044,15 +4050,20 @@ impl EditorView {
                         return;
                     };
                     editor.with_pane(owner, |editor| {
-                        let Some(idx) = editor.tabs.iter().position(|tab| tab.id == tab_id) else {
+                        let Some(idx) = editor
+                            .tab_state
+                            .tabs
+                            .iter()
+                            .position(|tab| tab.id == tab_id)
+                        else {
                             return;
                         };
-                        if editor.tabs[idx].path.is_some() {
+                        if editor.tab_state.tabs[idx].path.is_some() {
                             return;
                         }
-                        editor.tabs[idx].path = Some(path.clone());
-                        editor.tabs[idx].title = EditorView::title_for_path(&path);
-                        if editor.active_tab_id.as_deref() == Some(&tab_id) {
+                        editor.tab_state.tabs[idx].path = Some(path.clone());
+                        editor.tab_state.tabs[idx].title = EditorView::title_for_path(&path);
+                        if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
                             editor.current_file_path = Some(path.clone());
                         }
                     });
@@ -4071,19 +4082,19 @@ impl EditorView {
         let Some(index) = self.active_tab_index() else {
             return;
         };
-        let tab_id = self.tabs[index].id.clone();
-        let original_path = self.tabs[index].path.clone();
+        let tab_id = self.tab_state.tabs[index].id.clone();
+        let original_path = self.tab_state.tabs[index].path.clone();
         let contents = self.normalize_text_for_save();
-        let default_name = self.tabs[index]
+        let default_name = self.tab_state.tabs[index]
             .path
             .as_deref()
             .and_then(std::path::Path::file_name)
             .and_then(|name| name.to_str())
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("{}.md", self.tabs[index].title));
+            .unwrap_or_else(|| format!("{}.md", self.tab_state.tabs[index].title));
         let snapshot = self.current_snapshot();
         #[cfg(target_os = "macos")]
-        let dialog_directory = self.tabs[index]
+        let dialog_directory = self.tab_state.tabs[index]
             .path
             .as_deref()
             .and_then(std::path::Path::parent)
@@ -4133,34 +4144,40 @@ impl EditorView {
                     return;
                 };
                 editor.with_pane(owner, |editor| {
-                    let Some(index) = editor.tabs.iter().position(|tab| tab.id == tab_id) else {
+                    let Some(index) = editor
+                        .tab_state
+                        .tabs
+                        .iter()
+                        .position(|tab| tab.id == tab_id)
+                    else {
                         return;
                     };
-                    if editor.tabs[index].path != original_path {
+                    if editor.tab_state.tabs[index].path != original_path {
                         return;
                     }
-                    let unchanged = if editor.active_tab_id.as_deref() == Some(&tab_id) {
+                    let unchanged = if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
                         editor.buffer.text() == contents_for_kind
                     } else {
-                        editor.tabs[index].snapshot.text == contents_for_kind
+                        editor.tab_state.tabs[index].snapshot.text == contents_for_kind
                     };
-                    editor.tabs[index].path = Some(path.clone());
-                    editor.tabs[index].title = EditorView::title_for_path(&path);
-                    editor.tabs[index].file_kind = Some(classify_file_kind_for_bytes(
+                    editor.tab_state.tabs[index].path = Some(path.clone());
+                    editor.tab_state.tabs[index].title = EditorView::title_for_path(&path);
+                    editor.tab_state.tabs[index].file_kind = Some(classify_file_kind_for_bytes(
                         &path,
                         contents_for_kind.as_bytes(),
                     ));
-                    editor.tabs[index].history.saved_text = Some(contents_for_kind.clone());
+                    editor.tab_state.tabs[index].history.saved_text =
+                        Some(contents_for_kind.clone());
                     editor.refresh_line_diff();
                     if unchanged {
-                        editor.tabs[index].is_dirty = false;
-                        editor.tabs[index].set_snapshot(snapshot.clone());
+                        editor.tab_state.tabs[index].is_dirty = false;
+                        editor.tab_state.tabs[index].set_snapshot(snapshot.clone());
                         editor.clear_temp_file_for_tab(&tab_id);
                     }
-                    editor.tabs[index].history.source_identity = Some(
+                    editor.tab_state.tabs[index].history.source_identity = Some(
                         history_store::default_source_identity(&tab_id, Some(path.as_path())),
                     );
-                    editor.tabs[index].history.journal_path = Some(
+                    editor.tab_state.tabs[index].history.journal_path = Some(
                         history_store::default_journal_path(&tab_id, Some(path.as_path())),
                     );
                     if unchanged {
@@ -4273,7 +4290,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.is_empty() {
+        if self.tab_state.tabs.is_empty() {
             if self.all_tabs().next().is_none() {
                 window.remove_window();
             }
@@ -4402,7 +4419,7 @@ impl EditorView {
         {
             self.reset_cursor_visual_targeting();
             self.occurrence_reveal = Some(super::search::OccurrenceReveal {
-                tab_id: self.active_tab_id.clone(),
+                tab_id: self.tab_state.active_tab_id.clone(),
                 range: range.clone(),
             });
             self.prepare_source_range_for_navigation(&range);

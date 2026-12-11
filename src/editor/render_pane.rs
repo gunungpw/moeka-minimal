@@ -100,7 +100,7 @@ impl EditorView {
         .then(|| self.render_tab_bar_toggle_actions(cx));
         self.with_pane(pane_id, |this| {
             this.sync_table_source_view();
-            let has_tabs = !this.tabs.is_empty();
+            let has_tabs = !this.tab_state.tabs.is_empty();
             let is_settings = has_tabs && this.active_tab_is_settings();
             let editor_entity = cx.entity().clone();
             div()
@@ -477,7 +477,7 @@ impl EditorView {
                             let toolbar_right = toolbar_min_right.round();
                             let toolbar_top = toolbar_min_top.round();
                             let outline_active =
-                                self.utility_panel == Some(RightUtilityPanel::Outline);
+                                self.right_panel.utility_panel == Some(RightUtilityPanel::Outline);
                             let outline_tooltip = crate::i18n::outline_action_label(
                                 self.ui_language,
                                 outline_active,

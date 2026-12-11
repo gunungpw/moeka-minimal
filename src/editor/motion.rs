@@ -48,7 +48,8 @@ impl PanelKind {
             Self::FileList => editor.file_list_width() > 0.0,
             Self::WorkspaceSearch => editor.workspace_search_panel_width() > 0.0,
             Self::Outline => {
-                editor.displayed_utility_panel == Some(super::RightUtilityPanel::Outline)
+                editor.right_panel.displayed_utility_panel
+                    == Some(super::RightUtilityPanel::Outline)
                     && editor.utility_panel_width() > 0.0
             }
         }
@@ -79,7 +80,7 @@ impl Render for PanelContentView {
             }
             PanelKind::Outline => {
                 if !window.is_window_active() {
-                    editor.outline_fold_motion.borrow_mut().take();
+                    editor.right_panel.fold_motion.borrow_mut().take();
                 }
                 editor.render_outline_panel(cx)
             }
@@ -228,7 +229,7 @@ impl EditorView {
         self.sidebar.tree_motion = None;
         self.sidebar.starred_motion = None;
         self.workspace_search_disclosure.borrow_mut().take();
-        self.outline_fold_motion.borrow_mut().take();
+        self.right_panel.fold_motion.borrow_mut().take();
         self.sync_panel_display_state();
         self.sync_control_style_metrics(cx);
         self.sync_toolbar_opacity(cx);
@@ -241,12 +242,14 @@ impl EditorView {
         } else {
             self.context_menu_opacity = self.context_menu_opacity_target;
         }
-        self.outline_rail_hover_since.set(None);
-        self.outline_rail_hover_from
-            .set(self.outline_rail_hover_target.get());
-        self.outline_rail_active_since.set(None);
-        self.outline_rail_previous_active_line
-            .set(self.outline_rail_last_active_line.get());
+        self.right_panel.rail_hover_since.set(None);
+        self.right_panel
+            .rail_hover_from
+            .set(self.right_panel.rail_hover_target.get());
+        self.right_panel.rail_active_since.set(None);
+        self.right_panel
+            .rail_previous_active_line
+            .set(self.right_panel.rail_last_active_line.get());
         self.outline_flash_epoch = self.outline_flash_epoch.wrapping_add(1);
         self.outline_flash_highlight_path = None;
         self.outline_flash_highlight_ranges.clear();

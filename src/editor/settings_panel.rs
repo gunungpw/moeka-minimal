@@ -715,7 +715,7 @@ impl EditorView {
             requests.insert(entity_id, Arc::downgrade(&request));
         });
         let original_settings = self.app_settings.clone();
-        let tab_id = self.active_tab_id.clone();
+        let tab_id = self.tab_state.active_tab_id.clone();
         let pane_id = self.current_pane_id();
         #[cfg(not(target_os = "macos"))]
         let title =
@@ -723,7 +723,7 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let is_current = |editor: &EditorView| {
                 editor.active_tab_is_settings()
-                    && editor.active_tab_id == tab_id
+                    && editor.tab_state.active_tab_id == tab_id
                     && editor.current_pane_id() == pane_id
                     && ATTACHMENT_FOLDER_REQUESTS.with_borrow(|requests| {
                         attachment_folder_result_is_current(
@@ -1021,7 +1021,7 @@ impl EditorView {
     fn apply_default_left_alignment(&mut self, value: bool) {
         for pane_id in self.pane_ids() {
             self.with_pane(pane_id, |editor| {
-                for tab in &mut editor.tabs {
+                for tab in &mut editor.tab_state.tabs {
                     if tab
                         .file_kind
                         .as_ref()
