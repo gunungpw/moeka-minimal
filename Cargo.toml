@@ -16,7 +16,7 @@ members = [
 [package]
 name = "moeka"
 default-run = "moeka"
-version = "0.1.41"
+version = "0.1.42"
 edition = "2024"
 rust-version = "1.100"
 description = "A local-first Markdown editor with live rendering, workspaces, and native desktop tools"
