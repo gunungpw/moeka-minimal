@@ -66,7 +66,7 @@ pulldown-cmark = { version = "0.13.0", default-features = false, features = [
 unicode-segmentation = "1.10"
 image = "0.25"
 notify = "8"
-rfd = "0.15"
+rfd = "0.18"
 regex = "1"
 percent-encoding = "2"
 directories = "5"
