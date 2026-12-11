@@ -20,5 +20,14 @@ for the implemented state. Living plans stay in `plans/`
 | `profiler-feature-gate.md` | `23f6106` (same commit) |
 | `replace-serde-yaml.md` | `23f6106` (same commit) |
 
+| `extract-decoration-edit.md` | `924e15d` Extract seven subsystems into workspace crates |
+| `extract-text-input.md` | `924e15d` (same commit) |
+| `extract-profiler.md` | `924e15d` (same commit) |
+| `extract-session.md` | `924e15d` (same commit) |
+| `extract-fold-outline.md` | `924e15d` (same commit) |
+| `extract-search.md` | `924e15d` (same commit) |
+| `extract-file-watch.md` | `924e15d` (same commit) |
+| `extract-attachments.md` | working tree on top of `924e15d` (commit pending at archive time) |
+
 Related removals covered by other commits: PDF viewer and HTML export in
 `4c7c959`; SSH workspaces and self-update in `7dcb4a1`.

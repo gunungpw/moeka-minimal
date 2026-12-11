@@ -1,6 +1,6 @@
 # Plan: extract text_input into moeka-ui
 
-- Status: in progress (working tree; not committed)
+- Status: done @ `924e15d` (Extract seven subsystems into workspace crates); archived 2026-12-11
 - Scope: move src/text_input.rs (generic text-field widget, 1,802
   lines) and src/text_input/context_menu.rs production code into
   crates/moeka-ui/src/text_input.rs (+ text_input/context_menu.rs).

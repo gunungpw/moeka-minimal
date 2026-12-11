@@ -1,6 +1,6 @@
 # Plan: extract config_store + history_store (+ prerequisites) into moeka-session
 
-- Status: in progress (working tree; not committed)
+- Status: done @ `924e15d` (Extract seven subsystems into workspace crates); archived 2026-12-11
 - Scope: new crates/moeka-session owning the on-disk app-data
   formats and stores: config_paths (moved whole), app_settings,
   config_store (settings/sessions YAML formats + IO + revision

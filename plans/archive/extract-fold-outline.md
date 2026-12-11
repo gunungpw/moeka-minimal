@@ -1,6 +1,6 @@
 # Plan: extract fold + outline computation into moeka-fold
 
-- Status: in progress (working tree; not committed)
+- Status: done @ `924e15d` (Extract seven subsystems into workspace crates); archived 2026-12-11
 - Scope: new crates/moeka-fold (gpui dep only for
   OutlineHeading.text SharedString; plus moeka-markdown,
   moeka-text, serde_yaml_ng) owning:

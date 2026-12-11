@@ -1,6 +1,6 @@
 # Plan: extract file_watch into moeka-watch
 
-- Status: in progress (working tree; not committed)
+- Status: done @ `924e15d` (Extract seven subsystems into workspace crates); archived 2026-12-11
 - Scope: move src/editor/file_watch.rs whole into a new
   crates/moeka-watch (lib.rs). It is already a pure service:
   WatchService/WatchRequest/FileObservation/WatchBatch,

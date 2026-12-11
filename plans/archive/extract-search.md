@@ -1,6 +1,6 @@
 # Plan: extract search cores into moeka-search
 
-- Status: in progress (working tree; not committed)
+- Status: done @ `924e15d` (Extract seven subsystems into workspace crates); archived 2026-12-11
 - Scope: new crates/moeka-search owning:
   - search module: OccurrenceReveal, sliced-scan helpers
     (search_slice_matches, next_search_slice_boundary, scan

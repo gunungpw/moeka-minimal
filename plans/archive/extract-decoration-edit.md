@@ -1,6 +1,6 @@
 # Plan: extract decoration_edit (+ edit_plans) into moeka-markdown
 
-- Status: in progress (working tree; not committed)
+- Status: done @ `924e15d` (Extract seven subsystems into workspace crates); archived 2026-12-11
 - Scope (revised after dependency analysis): split
   src/editor/decoration_edit.rs by its two halves.
   - Move to crates/moeka-markdown/src/incremental.rs: the incremental
