@@ -3,9 +3,10 @@
 //! formatting, table normalization, or persistent auto-pair provenance is used.
 use std::ops::Range;
 
-use crate::{buffer::Buffer, cursor::Cursor};
+use moeka_text::buffer::Buffer;
+use moeka_text::cursor::Cursor;
 
-use super::input_ime::{self, SourceContextCache, SourceInputContext};
+use crate::source_context::{self, SourceContextCache, SourceInputContext};
 
 const MAX_SCAN_LINES: usize = 256;
 const MAX_SCAN_BYTES: usize = 64 * 1024;
@@ -36,7 +37,7 @@ fn lookbehind_start(buffer: &Buffer, offset: usize) -> usize {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum SourceAction<'a> {
+pub enum SourceAction<'a> {
     Insert(&'a str),
     InsertLiteral(&'a str),
     Enter,
@@ -46,7 +47,7 @@ pub(super) enum SourceAction<'a> {
     DeleteWithoutPair,
 }
 
-pub(super) fn auto_pairing_input(input: &str) -> bool {
+pub fn auto_pairing_input(input: &str) -> bool {
     let mut chars = input.chars();
     let Some(ch) = chars.next() else {
         return false;
@@ -55,11 +56,11 @@ pub(super) fn auto_pairing_input(input: &str) -> bool {
         && (pair(ch).is_some()
             || marker(ch)
             || matches!(ch, '\\' | '>')
-            || input_ime::is_auto_closing_delimiter(input))
+            || source_context::is_auto_closing_delimiter(input))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SourceCursorEdit {
+pub struct SourceCursorEdit {
     pub range: Range<usize>,
     pub text: String,
     pub cursor: Cursor,
@@ -82,7 +83,7 @@ fn replacement(range: Range<usize>, text: impl Into<String>) -> SourceCursorEdit
     }
 }
 
-fn delegated(edit: input_ime::SourceEditPlan) -> SourceCursorEdit {
+fn delegated(edit: source_context::SourceEditPlan) -> SourceCursorEdit {
     SourceCursorEdit {
         range: edit.range,
         text: edit.text,
@@ -90,7 +91,7 @@ fn delegated(edit: input_ime::SourceEditPlan) -> SourceCursorEdit {
     }
 }
 
-pub(super) fn plan(
+pub fn plan(
     buffer: &Buffer,
     cursor: Cursor,
     action: SourceAction<'_>,
@@ -104,7 +105,7 @@ pub(super) fn plan(
         SourceAction::Insert(input) => insert(buffer, cursor, input, cache),
         SourceAction::InsertLiteral(input) => replacement(cursor.selection_range(), input),
         SourceAction::Enter => paired_enter(buffer, cursor, cache)
-            .unwrap_or_else(|| delegated(input_ime::source_enter_plan(buffer, cursor, cache))),
+            .unwrap_or_else(|| delegated(source_context::source_enter_plan(buffer, cursor, cache))),
         SourceAction::Backspace
         | SourceAction::BackspaceWithoutPair
         | SourceAction::Delete
@@ -128,7 +129,7 @@ pub(super) fn plan(
                 }
             }
             if backwards {
-                if let Some(edit) = input_ime::source_backspace_plan(buffer, cursor, cache) {
+                if let Some(edit) = source_context::source_backspace_plan(buffer, cursor, cache) {
                     return delegated(edit);
                 }
                 replacement(
@@ -219,7 +220,7 @@ fn url_at(text: &str, offset: usize) -> bool {
 }
 
 fn markdown_at(buffer: &Buffer, offset: usize, cache: &mut SourceContextCache) -> bool {
-    input_ime::source_input_context(buffer, offset, cache) == SourceInputContext::Markdown
+    source_context::source_input_context(buffer, offset, cache) == SourceInputContext::Markdown
         && !url_at(buffer.text(), offset)
 }
 
@@ -515,7 +516,7 @@ fn marker_allowed(
     }
     let before = &buffer.text()[buffer.line_start(line)..start];
     container_prefix(before).is_some()
-        && input_ime::source_input_context_before(buffer, start, cache)
+        && source_context::source_input_context_before(buffer, start, cache)
             == SourceInputContext::Markdown
 }
 
@@ -575,7 +576,7 @@ fn matching_marker(
                 .take_while(|b| **b == ch as u8)
                 .count();
             let literal = !matches!(ch, '`' | '~' | '$')
-                && input_ime::source_input_context(buffer, index, cache)
+                && source_context::source_input_context(buffer, index, cache)
                     != SourceInputContext::Markdown;
             if count == run && !escaped(text, index) && !literal {
                 if open.is_some() {
@@ -610,20 +611,20 @@ fn balanced_closer(
     if start < lower {
         return false;
     }
-    let context = input_ime::source_input_context(buffer, offset, cache);
+    let context = source_context::source_input_context(buffer, offset, cache);
     // An unmatched quote/bracket in a different paragraph or literal block must
     // not make a later, unrelated closer disappear.
-    if !input_ime::source_context_boundary_before(buffer, line, cache) {
+    if !source_context::source_context_boundary_before(buffer, line, cache) {
         while line > 0 {
             if buffer.line_start(line - 1) < lower {
                 return false;
             }
             // Distinct adjacent literal blocks can have the same enum kind.
             // Do not include their opener/closer or container-boundary lines.
-            if input_ime::source_context_boundary_before(buffer, line - 1, cache)
+            if source_context::source_context_boundary_before(buffer, line - 1, cache)
                 || (context == SourceInputContext::Markdown
                     && buffer.line_content(line - 1).trim().is_empty())
-                || input_ime::source_input_context(buffer, buffer.line_end(line - 1), cache)
+                || source_context::source_input_context(buffer, buffer.line_end(line - 1), cache)
                     != context
             {
                 break;
@@ -661,7 +662,7 @@ fn balanced_closer(
         if queries > MAX_CONTEXT_QUERIES {
             return false;
         }
-        let at = input_ime::source_input_context(buffer, index, cache);
+        let at = source_context::source_input_context(buffer, index, cache);
         let link_destination =
             ch == '(' && previous(text, index) == Some(']') && context == SourceInputContext::Html;
         if at != context && !link_destination {
@@ -1023,7 +1024,9 @@ fn html_completion(
     } else {
         body
     })?;
-    if !input_ime::source_html_tag_assistance_allowed(buffer, start, cache) || url_at(text, start) {
+    if !source_context::source_html_tag_assistance_allowed(buffer, start, cache)
+        || url_at(text, start)
+    {
         return None;
     }
     if text[offset..].starts_with('>') {
@@ -1069,7 +1072,7 @@ fn tag_rollback_allowed(buffer: &Buffer, start: usize, cache: &mut SourceContext
     buffer.offset_to_line_col(start).1 <= MAX_SCAN_BYTES
         && !escaped(buffer.text(), start)
         && !url_at(buffer.text(), start)
-        && input_ime::source_html_tag_assistance_allowed(buffer, start, cache)
+        && source_context::source_html_tag_assistance_allowed(buffer, start, cache)
 }
 
 fn empty_tag_delete(
@@ -1151,7 +1154,7 @@ fn empty_block_rollback(
         let (_, close) = pair(open)?;
         if middle == format!("{indent}{step}")
             && closing == format!("{indent}{close}")
-            && input_ime::source_input_context(buffer, buffer.line_end(line - 1), cache)
+            && source_context::source_input_context(buffer, buffer.line_end(line - 1), cache)
                 == SourceInputContext::Code
         {
             return Some(replacement(
@@ -1208,7 +1211,8 @@ fn empty_block_rollback(
     let allowed = if html {
         tag_rollback_allowed(buffer, start, cache)
     } else {
-        input_ime::source_input_context_before(buffer, start, cache) == SourceInputContext::Markdown
+        source_context::source_input_context_before(buffer, start, cache)
+            == SourceInputContext::Markdown
     };
     if !allowed || escaped(buffer.text(), start) {
         return None;
@@ -1303,7 +1307,7 @@ fn changes(buffer: &Buffer, plans: &[(SourceCursorEdit, bool)]) -> Option<Vec<Ch
 /// can instead transfer the incremental cache using the exposed range/text.
 /// `apply` repeats this validation and never writes on failure. All plans must
 /// still refer to the same original buffer when either function is called.
-pub(super) fn validate(buffer: &Buffer, plans: &[(SourceCursorEdit, bool)]) -> bool {
+pub fn validate(buffer: &Buffer, plans: &[(SourceCursorEdit, bool)]) -> bool {
     changes(buffer, plans).is_some()
 }
 
@@ -1405,7 +1409,7 @@ fn remap_cursor(buffer: &Buffer, edit: &SourceCursorEdit, index: &RemapIndex<'_>
 /// before the first mutation. Duplicate mutations/no-ops and overlapping pure
 /// deletions coalesce, but every input cursor and its primary flag are returned.
 /// Callers must invalidate their context cache BEFORE these raw mutations.
-pub(super) fn apply(
+pub fn apply(
     buffer: &mut Buffer,
     plans: Vec<(SourceCursorEdit, bool)>,
 ) -> Option<Vec<(Cursor, bool)>> {
@@ -2694,7 +2698,7 @@ mod tests {
         for (tail, input, expected_text) in [("```¦```", "`", "``"), ("$$¦$$", "$", "")] {
             let (buffer, cursor) = marked(&format!("{prefix}{tail}"));
             let mut cache = SourceContextCache::default();
-            input_ime::source_input_context(&buffer, cursor.offset, &mut cache);
+            source_context::source_input_context(&buffer, cursor.offset, &mut cache);
             for _ in 0..64 {
                 let edit = plan(&buffer, cursor, SourceAction::Insert(input), &mut cache);
                 assert_eq!(edit.text, expected_text);

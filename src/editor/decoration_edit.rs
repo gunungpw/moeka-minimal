@@ -11,13 +11,7 @@ pub(super) struct MultiCursorResolvedEdit {
     pub(super) ordered_list_update: Option<bool>,
 }
 
-pub(super) fn apply_offset_delta(offset: usize, delta: isize) -> usize {
-    if delta >= 0 {
-        offset.saturating_add(delta as usize)
-    } else {
-        offset.saturating_sub((-delta) as usize)
-    }
-}
+pub(super) use moeka_markdown::source_context::apply_offset_delta;
 
 pub(super) fn open_line_plan(buffer: &Buffer, cursor: Cursor) -> Option<edit_plans::Edit> {
     let selection = cursor.selection_range();
@@ -76,19 +70,7 @@ pub(super) fn ordinary_delete_plan(
     edit_plans::Edit::new(range, String::new())
 }
 
-pub(super) fn offset_after_source_replacement(
-    offset: usize,
-    replaced: &Range<usize>,
-    inserted_len: usize,
-) -> usize {
-    if offset <= replaced.start {
-        offset
-    } else if offset >= replaced.end {
-        offset - (replaced.end - replaced.start) + inserted_len
-    } else {
-        replaced.start + (offset - replaced.start).min(inserted_len)
-    }
-}
+pub(super) use moeka_markdown::code_commands::offset_after_source_replacement;
 
 pub(super) fn remap_source_edit_positions(
     cursor: &mut Cursor,

@@ -67,7 +67,7 @@ mod sidebar_render;
 mod sidebar_state;
 mod sidebar_tree;
 mod sidebar_ui;
-mod source_edit;
+pub(crate) use moeka_markdown::source_edit;
 mod source_input;
 mod status_bar;
 mod table_cell_render;
