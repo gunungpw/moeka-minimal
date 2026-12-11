@@ -114,8 +114,8 @@ mod resource_menu_tests {
             .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
         editor.update(cx, |editor, _| {
             editor.file_list_visible = true;
-            editor.sidebar_items_cache = Rc::new(Vec::new());
-            editor.sidebar_items_dirty = false;
+            editor.sidebar.items_cache = Rc::new(Vec::new());
+            editor.sidebar.items_dirty = false;
             editor.file_list_items = ["first.md", "second.md", "third.md"]
                 .into_iter()
                 .map(|name| FileListItem {
@@ -137,7 +137,7 @@ mod resource_menu_tests {
                 false,
             );
             assert_eq!(
-                editor.selected_sidebar_paths,
+                editor.sidebar.selected_paths,
                 HashSet::from([
                     PathBuf::from("first.md"),
                     PathBuf::from("second.md"),
@@ -276,14 +276,14 @@ impl EditorView {
                 .map(|item| item.path.clone())
                 .collect::<Vec<_>>();
             select_tree_item(
-                &mut self.selected_sidebar_paths,
-                &mut self.sidebar_selection_anchor,
+                &mut self.sidebar.selected_paths,
+                &mut self.sidebar.selection_anchor,
                 &path,
                 &visible,
                 shift,
                 secondary,
             );
-            self.focused_sidebar_path = Some(path);
+            self.sidebar.focused_path = Some(path);
             self.focused_workspace_root = None;
             self.focused_starred_path = None;
         }
@@ -308,9 +308,9 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if clipboard.is_cut
-            && !self.sidebar_root.as_os_str().is_empty()
+            && !self.sidebar.root.as_os_str().is_empty()
             && clipboard.resources.iter().any(|resource| {
-                resource_is_within(&ResourcePath::local(&self.sidebar_root), resource)
+                resource_is_within(&ResourcePath::local(&self.sidebar.root), resource)
             })
         {
             self.notify_error(
@@ -522,7 +522,7 @@ impl EditorView {
             }
         }
         if starred {
-            self.sidebar_starred_collapsed = false;
+            self.sidebar.starred_collapsed = false;
             self.app_settings.starred_collapsed = false;
         }
         self.save_settings_in_background(cx);
@@ -561,10 +561,10 @@ impl EditorView {
         let Ok(path) = resource.local_path() else {
             return false;
         };
-        if path == self.sidebar_root.as_path() {
+        if path == self.sidebar.root.as_path() {
             self.focused_workspace_root.as_ref() == Some(&path)
         } else {
-            self.focused_workspace_root.is_none() && self.selected_sidebar_paths.contains(&path)
+            self.focused_workspace_root.is_none() && self.sidebar.selected_paths.contains(&path)
         }
     }
 
@@ -573,7 +573,7 @@ impl EditorView {
             return false;
         };
         self.focused_workspace_root.is_none()
-            && self.focused_sidebar_path.as_ref() == Some(&path)
+            && self.sidebar.focused_path.as_ref() == Some(&path)
             && self.focused_starred_path.is_none()
     }
 
@@ -608,7 +608,7 @@ impl EditorView {
             if is_dir {
                 self.toggle_sidebar_directory(path, cx);
             } else {
-                self.suppress_next_sidebar_sync_path = Some(path.clone());
+                self.sidebar.suppress_next_sync_path = Some(path.clone());
                 if event.click_count() >= 2 {
                     self.clear_sidebar_keyboard_focus();
                     self.open_path_in_permanent_tab(path, true, cx);
@@ -640,9 +640,9 @@ impl EditorView {
         let is_root = resource
             .local_path()
             .ok()
-            .is_some_and(|path| path == self.sidebar_root);
+            .is_some_and(|path| path == self.sidebar.root);
         if let Ok(path) = resource.local_path() {
-            self.focused_sidebar_path = Some(path);
+            self.sidebar.focused_path = Some(path);
         }
         self.open_context_menu(
             ContextMenu {

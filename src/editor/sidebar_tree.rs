@@ -132,14 +132,14 @@ impl EditorView {
                 "{}",
                 crate::platform::fs_task::format_error(operation, path, error)
             );
-            let root = self.sidebar_root.clone();
-            let epoch = self.sidebar_directory_epoch;
+            let root = self.sidebar.root.clone();
+            let epoch = self.sidebar.directory_epoch;
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(30))
                     .await;
                 this.update(cx, |editor, cx| {
-                    if editor.sidebar_root == root && editor.sidebar_directory_epoch == epoch {
+                    if editor.sidebar.root == root && editor.sidebar.directory_epoch == epoch {
                         cx.notify();
                     }
                 })
@@ -151,17 +151,17 @@ impl EditorView {
 
     /// UI decisions use the directory snapshots, never mount-backed metadata.
     pub(crate) fn sidebar_cached_path_is_dir(&self, path: &Path) -> Option<bool> {
-        if !path.as_os_str().is_empty() && path == self.sidebar_root {
+        if !path.as_os_str().is_empty() && path == self.sidebar.root {
             return Some(true);
         }
         if let Some(child) = path
             .parent()
-            .and_then(|parent| self.sidebar_directory_children.get(parent))
+            .and_then(|parent| self.sidebar.directory_children.get(parent))
             .and_then(|children| children.iter().find(|child| child.path == path))
         {
             return Some(child.is_dir);
         }
-        if self.sidebar_directory_children.contains_key(path) || self.expanded_dirs.contains(path) {
+        if self.sidebar.directory_children.contains_key(path) || self.expanded_dirs.contains(path) {
             return Some(true);
         }
         None
@@ -176,11 +176,12 @@ impl EditorView {
     ) {
         let message = crate::platform::fs_task::format_error(operation, path, error);
         if self
-            .sidebar_error
+            .sidebar
+            .error
             .as_ref()
             .is_none_or(|error| !error.matches(operation, path) || error.message != message)
         {
-            self.sidebar_error = Some(SidebarFsError {
+            self.sidebar.error = Some(SidebarFsError {
                 operation: operation.to_string(),
                 path: path.to_path_buf(),
                 message: message.clone(),
@@ -191,11 +192,12 @@ impl EditorView {
 
     pub(super) fn clear_sidebar_fs_error(&mut self, operation: &str, path: &Path) {
         if self
-            .sidebar_error
+            .sidebar
+            .error
             .as_ref()
             .is_some_and(|error| error.matches(operation, path))
         {
-            self.sidebar_error = None;
+            self.sidebar.error = None;
         }
     }
 
@@ -206,7 +208,7 @@ impl EditorView {
         &mut self,
         dirs: impl IntoIterator<Item = PathBuf>,
     ) {
-        self.sidebar_dir_file_counts_dirty.extend(dirs);
+        self.sidebar.dir_file_counts_dirty.extend(dirs);
     }
 
     /// Loads the badge counts for the given directories in the background.
@@ -218,27 +220,27 @@ impl EditorView {
     ) {
         seed_directory_counts(
             &dirs,
-            &mut self.sidebar_dir_file_counts,
-            &self.sidebar_dir_file_counts_dirty,
-            &self.sidebar_directory_children,
+            &mut self.sidebar.dir_file_counts,
+            &self.sidebar.dir_file_counts_dirty,
+            &self.sidebar.directory_children,
         );
         let pending = dirs
             .into_iter()
             .filter(|dir| {
-                (self.sidebar_dir_file_counts_dirty.contains(dir)
-                    || !self.sidebar_dir_file_counts.contains_key(dir))
-                    && !self.sidebar_dir_file_counts_loading.contains(dir)
+                (self.sidebar.dir_file_counts_dirty.contains(dir)
+                    || !self.sidebar.dir_file_counts.contains_key(dir))
+                    && !self.sidebar.dir_file_counts_loading.contains(dir)
                     && !file_watch::operation_suppressed("Count directory documents", dir)
             })
             .collect::<Vec<_>>();
         if pending.is_empty() {
             return;
         }
-        let root = self.sidebar_root.clone();
-        let epoch = self.sidebar_directory_epoch;
+        let root = self.sidebar.root.clone();
+        let epoch = self.sidebar.directory_epoch;
         for dir in &pending {
-            self.sidebar_dir_file_counts_dirty.remove(dir);
-            self.sidebar_dir_file_counts_loading.insert(dir.clone());
+            self.sidebar.dir_file_counts_dirty.remove(dir);
+            self.sidebar.dir_file_counts_loading.insert(dir.clone());
         }
         let task_path = pending[0].clone();
         cx.spawn(async move |this, cx| {
@@ -262,11 +264,11 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.sidebar_root != root || this.sidebar_directory_epoch != epoch {
+                if this.sidebar.root != root || this.sidebar.directory_epoch != epoch {
                     return;
                 }
                 for dir in &pending {
-                    this.sidebar_dir_file_counts_loading.remove(dir);
+                    this.sidebar.dir_file_counts_loading.remove(dir);
                 }
                 match counted {
                     Ok(counts) => {
@@ -274,10 +276,10 @@ impl EditorView {
                             match result {
                                 Ok(count) => {
                                     this.clear_sidebar_fs_error("Count directory documents", &dir);
-                                    this.sidebar_dir_file_counts.insert(dir, count);
+                                    this.sidebar.dir_file_counts.insert(dir, count);
                                 }
                                 Err(error) => {
-                                    this.sidebar_dir_file_counts_dirty.insert(dir.clone());
+                                    this.sidebar.dir_file_counts_dirty.insert(dir.clone());
                                     this.report_optional_fs_error(
                                         "Count directory documents",
                                         &dir,
@@ -290,7 +292,7 @@ impl EditorView {
                     }
                     Err(error) => {
                         for dir in pending {
-                            this.sidebar_dir_file_counts_dirty.insert(dir.clone());
+                            this.sidebar.dir_file_counts_dirty.insert(dir.clone());
                             this.report_optional_fs_error(
                                 "Count directory documents",
                                 &dir,
@@ -308,15 +310,15 @@ impl EditorView {
     }
 
     fn capture_file_view_scroll_positions(&mut self) {
-        if self.pending_sidebar_reveal_path.is_some() {
+        if self.sidebar.pending_reveal_path.is_some() {
             return;
         }
-        if self.pending_sidebar_scroll_top.get().is_none() {
-            let scroll_top = (-f32::from(self.sidebar_scroll_handle.offset().y)).max(0.0);
-            self.pending_sidebar_scroll_top.set(Some(scroll_top));
+        if self.sidebar.pending_scroll_top.get().is_none() {
+            let scroll_top = (-f32::from(self.sidebar.scroll_handle.offset().y)).max(0.0);
+            self.sidebar.pending_scroll_top.set(Some(scroll_top));
             let item_height = self.sidebar_item_height_px();
             let prefix_height = 0.0;
-            let items = self.sidebar_items_cache.clone();
+            let items = self.sidebar.items_cache.clone();
             if !items.is_empty() && item_height > 0.0 {
                 let anchor_index = (((scroll_top - prefix_height).max(0.0) / item_height).floor()
                     as usize)
@@ -330,7 +332,7 @@ impl EditorView {
                         (items[index].path.clone(), relative_y)
                     })
                     .collect();
-                self.pending_sidebar_scroll_anchor = Some(PendingSidebarScrollAnchor {
+                self.sidebar.pending_scroll_anchor = Some(PendingSidebarScrollAnchor {
                     candidates,
                     fallback_scroll_top: scroll_top,
                 });
@@ -347,34 +349,35 @@ impl EditorView {
         self.capture_file_view_scroll_positions();
         // Preserve the rendered tree until the replacement snapshot is ready.
         // Clearing the cache produces an empty frame and a visible scroll jump.
-        self.sidebar_directory_loading.clear();
-        self.sidebar_dir_file_counts_dirty
-            .extend(self.sidebar_dir_file_counts_loading.drain());
-        self.sidebar_error = None;
-        self.sidebar_directory_epoch = self.sidebar_directory_epoch.wrapping_add(1);
-        self.sidebar_directory_refresh_pending = true;
+        self.sidebar.directory_loading.clear();
+        self.sidebar
+            .dir_file_counts_dirty
+            .extend(self.sidebar.dir_file_counts_loading.drain());
+        self.sidebar.error = None;
+        self.sidebar.directory_epoch = self.sidebar.directory_epoch.wrapping_add(1);
+        self.sidebar.directory_refresh_pending = true;
         self.quick_open_index_root = None;
         self.quick_open_file_index.clear();
         self.file_list_dirty = true;
     }
 
     pub(crate) fn refresh_sidebar_directories_if_needed(&mut self, cx: &mut Context<Self>) {
-        if !self.sidebar_directory_refresh_pending {
+        if !self.sidebar.directory_refresh_pending {
             return;
         }
-        self.sidebar_directory_refresh_pending = false;
+        self.sidebar.directory_refresh_pending = false;
         let mut paths = self
             .expanded_dirs
             .iter()
-            .filter(|path| path.starts_with(&self.sidebar_root))
+            .filter(|path| path.starts_with(&self.sidebar.root))
             .cloned()
             .collect::<Vec<_>>();
-        if !self.sidebar_root.as_os_str().is_empty() && !paths.contains(&self.sidebar_root) {
-            paths.push(self.sidebar_root.clone());
+        if !self.sidebar.root.as_os_str().is_empty() && !paths.contains(&self.sidebar.root) {
+            paths.push(self.sidebar.root.clone());
         }
         if paths.is_empty() {
-            self.pending_sidebar_scroll_top.set(None);
-            self.pending_sidebar_scroll_anchor = None;
+            self.sidebar.pending_scroll_top.set(None);
+            self.sidebar.pending_scroll_anchor = None;
             return;
         }
 
@@ -385,7 +388,7 @@ impl EditorView {
 
     pub(super) fn invalidate_sidebar_flattened_items(&mut self) {
         self.capture_file_view_scroll_positions();
-        self.sidebar_items_dirty = true;
+        self.sidebar.items_dirty = true;
     }
 
     pub(crate) fn schedule_sidebar_directory_load(
@@ -415,15 +418,15 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if (!force
-            && (self.sidebar_directory_children.contains_key(&path)
-                || self.sidebar_error.is_some()))
-            || !self.sidebar_directory_loading.insert(path.clone())
+            && (self.sidebar.directory_children.contains_key(&path)
+                || self.sidebar.error.is_some()))
+            || !self.sidebar.directory_loading.insert(path.clone())
         {
             return;
         }
-        let epoch = self.sidebar_directory_epoch;
-        let root = self.sidebar_root.clone();
-        let sort_mode = self.sidebar_sort_mode;
+        let epoch = self.sidebar.directory_epoch;
+        let root = self.sidebar.root.clone();
+        let sort_mode = self.sidebar.sort_mode;
         cx.spawn(async move |this, cx| {
             let background_path = path.clone();
             let children =
@@ -432,12 +435,12 @@ impl EditorView {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                if this.sidebar_root != root || this.sidebar_directory_epoch != epoch {
+                if this.sidebar.root != root || this.sidebar.directory_epoch != epoch {
                     return;
                 }
-                this.sidebar_directory_loading.remove(&path);
+                this.sidebar.directory_loading.remove(&path);
                 match apply_sidebar_directory_snapshot(
-                    &mut this.sidebar_directory_children,
+                    &mut this.sidebar.directory_children,
                     path.clone(),
                     children,
                 ) {
@@ -457,7 +460,7 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_sidebar_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if path == self.sidebar_root {
+        if path == self.sidebar.root {
             return;
         }
         if self.sidebar_filter_active() {
@@ -467,7 +470,7 @@ impl EditorView {
         let before = self.sidebar_items();
         if !self.expanded_dirs.insert(path.clone()) {
             self.expanded_dirs.remove(&path);
-        } else if self.sidebar_error.is_some() {
+        } else if self.sidebar.error.is_some() {
             self.schedule_sidebar_directory_refresh(path.clone(), cx);
         } else {
             self.schedule_sidebar_directory_load(path.clone(), cx);
@@ -483,8 +486,8 @@ impl EditorView {
             return;
         }
         self.expanded_dirs.clear();
-        if !self.sidebar_root.as_os_str().is_empty() {
-            self.expanded_dirs.insert(self.sidebar_root.clone());
+        if !self.sidebar.root.as_os_str().is_empty() {
+            self.expanded_dirs.insert(self.sidebar.root.clone());
         }
         self.invalidate_sidebar_items_cache();
         self.context_menu = None;
@@ -496,12 +499,12 @@ impl EditorView {
             self.set_filtered_directories_collapsed(false, cx);
             return;
         }
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if root.as_os_str().is_empty() {
             return;
         }
-        let epoch = self.sidebar_directory_epoch;
-        let sort_mode = self.sidebar_sort_mode;
+        let epoch = self.sidebar.directory_epoch;
+        let sort_mode = self.sidebar.sort_mode;
         cx.spawn(async move |this, cx| {
             let background_root = root.clone();
             let expanded_dirs = crate::platform::fs_task::run(
@@ -529,7 +532,7 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.sidebar_root != root || this.sidebar_directory_epoch != epoch {
+                if this.sidebar.root != root || this.sidebar.directory_epoch != epoch {
                     return;
                 }
                 match expanded_dirs {
@@ -564,7 +567,7 @@ impl EditorView {
         depth: usize,
         items: &mut Vec<SidebarItem>,
     ) {
-        let Some(entries) = self.sidebar_directory_children.get(path).cloned() else {
+        let Some(entries) = self.sidebar.directory_children.get(path).cloned() else {
             return;
         };
 
@@ -588,20 +591,20 @@ impl EditorView {
 
     pub(crate) fn sidebar_items(&mut self) -> Rc<Vec<SidebarItem>> {
         if self.sidebar_filter_active() {
-            return self.sidebar_filter.items.clone();
+            return self.sidebar.filter.items.clone();
         }
-        if self.sidebar_items_dirty {
+        if self.sidebar.items_dirty {
             let mut items = Vec::new();
-            if !self.sidebar_root.as_os_str().is_empty()
-                && self.expanded_dirs.contains(&self.sidebar_root)
+            if !self.sidebar.root.as_os_str().is_empty()
+                && self.expanded_dirs.contains(&self.sidebar.root)
             {
-                self.collect_sidebar_items(&self.sidebar_root, 1, &mut items);
+                self.collect_sidebar_items(&self.sidebar.root, 1, &mut items);
             }
-            self.sidebar_items_cache = Rc::new(items);
-            self.sidebar_items_dirty = false;
+            self.sidebar.items_cache = Rc::new(items);
+            self.sidebar.items_dirty = false;
         }
 
-        self.sidebar_items_cache.clone()
+        self.sidebar.items_cache.clone()
     }
 }
 

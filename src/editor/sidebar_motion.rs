@@ -46,30 +46,34 @@ impl Render for SidebarMotionView {
         let refresh = std::mem::replace(&mut self.refresh, false);
         let (content, running) = editor.update(cx, |editor, cx| {
             if !window.is_window_active() {
-                editor.sidebar_tree_motion = None;
-                editor.sidebar_starred_motion = None;
+                editor.sidebar.tree_motion = None;
+                editor.sidebar.starred_motion = None;
             }
             let finished = editor
-                .sidebar_tree_motion
+                .sidebar
+                .tree_motion
                 .as_ref()
                 .is_some_and(|motion| !motion.progress.running(Instant::now()))
                 || editor
-                    .sidebar_starred_motion
+                    .sidebar
+                    .starred_motion
                     .as_ref()
                     .is_some_and(|motion| !motion.progress.running(Instant::now()));
             let content = editor.render_sidebar(
                 refresh
                     || finished
-                    || (editor.sidebar_tree_motion.is_none()
-                        && editor.sidebar_starred_motion.is_none()),
+                    || (editor.sidebar.tree_motion.is_none()
+                        && editor.sidebar.starred_motion.is_none()),
                 cx,
             );
             let running = editor
-                .sidebar_tree_motion
+                .sidebar
+                .tree_motion
                 .as_ref()
                 .is_some_and(|motion| motion.progress.running(Instant::now()))
                 || editor
-                    .sidebar_starred_motion
+                    .sidebar
+                    .starred_motion
                     .as_ref()
                     .is_some_and(|motion| motion.progress.running(Instant::now()));
             (content, running)
@@ -151,14 +155,15 @@ impl TreeFrame {
 
 impl EditorView {
     pub(super) fn toggle_starred_section(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_starred_collapsed = !self.sidebar_starred_collapsed;
-        self.app_settings.starred_collapsed = self.sidebar_starred_collapsed;
+        self.sidebar.starred_collapsed = !self.sidebar.starred_collapsed;
+        self.app_settings.starred_collapsed = self.sidebar.starred_collapsed;
         self.save_settings_in_background(cx);
-        let expanding = !self.sidebar_starred_collapsed;
+        let expanding = !self.sidebar.starred_collapsed;
         let paths = self.visible_starred_resources();
         let now = Instant::now();
         let mut motion = self
-            .sidebar_starred_motion
+            .sidebar
+            .starred_motion
             .take()
             .filter(|motion| motion.paths == paths)
             .unwrap_or_else(|| StarredMotion {
@@ -172,32 +177,34 @@ impl EditorView {
             self.styles.ui.spec.tree_transition_duration(expanding),
             now,
         );
-        self.sidebar_starred_motion =
+        self.sidebar.starred_motion =
             (self.animations_enabled() && !motion.paths.is_empty()).then_some(motion);
         cx.notify();
     }
 
     pub(super) fn prepare_starred_motion(&mut self, paths: &[moeka_fs::path::ResourcePath]) {
         let now = Instant::now();
-        if self.sidebar_starred_motion.as_ref().is_some_and(|motion| {
+        if self.sidebar.starred_motion.as_ref().is_some_and(|motion| {
             motion.paths != paths || !motion.progress.running(now) || !self.animations_enabled()
         }) {
-            self.sidebar_starred_motion = None;
+            self.sidebar.starred_motion = None;
         }
-        if let Some(motion) = &mut self.sidebar_starred_motion {
+        if let Some(motion) = &mut self.sidebar.starred_motion {
             motion.frame_progress = motion.progress.value(now);
         }
     }
 
     pub(super) fn starred_reveal(&self) -> Option<TreeFrame> {
-        self.sidebar_starred_motion
+        self.sidebar
+            .starred_motion
             .as_ref()
             .map(|motion| TreeFrame::new(0..motion.paths.len(), motion.frame_progress))
     }
 
     pub(super) fn render_animated_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let view = self
-            .sidebar_motion_view
+            .sidebar
+            .motion_view
             .get_or_insert_with(|| {
                 let editor = cx.entity();
                 cx.new(|cx: &mut Context<SidebarMotionView>| SidebarMotionView {
@@ -227,8 +234,8 @@ impl EditorView {
         path: PathBuf,
         before: Rc<Vec<SidebarItem>>,
     ) {
-        let previous = self.sidebar_tree_motion.take();
-        if !self.animations_enabled() || self.sidebar_edit.is_some() {
+        let previous = self.sidebar.tree_motion.take();
+        if !self.animations_enabled() || self.sidebar.edit.is_some() {
             return;
         }
         let canonical = self.sidebar_items();
@@ -237,7 +244,7 @@ impl EditorView {
         let spec = &self.styles.ui.spec;
         let mut motion = if let Some(previous) = previous.filter(|previous| {
             previous.path == path
-                && previous.root == self.sidebar_root
+                && previous.root == self.sidebar.root
                 && Rc::ptr_eq(&previous.canonical, &before)
         }) {
             previous
@@ -246,7 +253,7 @@ impl EditorView {
             TreeMotion {
                 children: descendants(&expanded, &path),
                 path,
-                root: self.sidebar_root.clone(),
+                root: self.sidebar.root.clone(),
                 expanded,
                 canonical: canonical.clone(),
                 expanding,
@@ -262,19 +269,19 @@ impl EditorView {
             spec.tree_transition_duration(expanding),
             now,
         );
-        self.sidebar_tree_motion = Some(motion);
+        self.sidebar.tree_motion = Some(motion);
     }
 
     pub(super) fn sidebar_tree_frame(
         &mut self,
         canonical: Rc<Vec<SidebarItem>>,
     ) -> (Rc<Vec<SidebarItem>>, Option<TreeFrame>) {
-        let Some(mut motion) = self.sidebar_tree_motion.take() else {
+        let Some(mut motion) = self.sidebar.tree_motion.take() else {
             return (canonical, None);
         };
         if !self.animations_enabled()
-            || self.sidebar_edit.is_some()
-            || motion.root != self.sidebar_root
+            || self.sidebar.edit.is_some()
+            || motion.root != self.sidebar.root
         {
             return (canonical, None);
         }
@@ -298,7 +305,7 @@ impl EditorView {
         }
         let waiting = motion.expanding
             && motion.children.is_empty()
-            && self.sidebar_directory_loading.contains(&motion.path);
+            && self.sidebar.directory_loading.contains(&motion.path);
         if !waiting && !motion.progress.running(now) {
             return (canonical, None);
         }
@@ -311,12 +318,12 @@ impl EditorView {
         } else {
             motion.expanded.clone()
         };
-        self.sidebar_tree_motion = Some(motion);
+        self.sidebar.tree_motion = Some(motion);
         (items, Some(frame))
     }
 
     pub(super) fn sidebar_row_is_closing(&self, path: &std::path::Path) -> bool {
-        self.sidebar_tree_motion.as_ref().is_some_and(|motion| {
+        self.sidebar.tree_motion.as_ref().is_some_and(|motion| {
             !motion.expanding && path != motion.path && path.starts_with(&motion.path)
         })
     }
@@ -325,13 +332,14 @@ impl EditorView {
         &mut self,
         items: &Rc<Vec<SidebarItem>>,
     ) -> Rc<Vec<HashSet<usize>>> {
-        if let Some((cached_items, guides)) = &self.sidebar_guide_cache
+        if let Some((cached_items, guides)) = &self.sidebar.guide_cache
             && Rc::ptr_eq(cached_items, items)
         {
             return guides.clone();
         }
         if let Some(guides) = self
-            .sidebar_tree_motion
+            .sidebar
+            .tree_motion
             .as_ref()
             .and_then(|motion| motion.guides.as_ref())
         {
@@ -340,8 +348,8 @@ impl EditorView {
         let guides =
             file_tree_guide_levels(&items.iter().map(|item| item.depth).collect::<Vec<_>>());
         let guides = Rc::new(guides);
-        self.sidebar_guide_cache = Some((items.clone(), guides.clone()));
-        if let Some(motion) = &mut self.sidebar_tree_motion {
+        self.sidebar.guide_cache = Some((items.clone(), guides.clone()));
+        if let Some(motion) = &mut self.sidebar.tree_motion {
             motion.guides = Some(guides.clone());
         }
         guides

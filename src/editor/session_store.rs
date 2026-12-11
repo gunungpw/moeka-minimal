@@ -116,7 +116,7 @@ pub(crate) fn persist_session(editor: &EditorView) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let config = &mut *cached;
-    let root = editor.sidebar_root.clone();
+    let root = editor.sidebar.root.clone();
     let has_root = !root.as_os_str().is_empty();
     config.workspaces.roots = if has_root {
         vec![root.clone()]
@@ -225,7 +225,7 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
         cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
     editor.update(cx, |editor, cx| {
         restore_session_config(editor, config, cx);
-        assert_eq!(editor.sidebar_root, roots[1]);
+        assert_eq!(editor.sidebar.root, roots[1]);
         assert_eq!(editor.visible_pane_ids().len(), 1);
         assert_eq!(editor.pane_ids().len(), 1);
         assert_eq!(editor.active_tab_id.as_deref(), Some("tab-4"));
@@ -364,8 +364,8 @@ fn restore_session_config(
     config.workspace_sessions.clear();
     if let Some(root) = &notes_root {
         fs_task::register_workspace_root(root);
-        editor.sidebar_root = root.clone();
-        editor.sidebar_visible = true;
+        editor.sidebar.root = root.clone();
+        editor.sidebar.visible = true;
         editor.expanded_dirs.insert(root.clone());
     }
     fn collect(layout: &PaneLayoutRecord, records: &mut Vec<TabSessionRecord>) {
@@ -617,13 +617,14 @@ fn relocate_restoring_workspace(
     to: &Path,
     cx: &mut Context<EditorView>,
 ) {
-    if editor.sidebar_root.starts_with(from) {
+    if editor.sidebar.root.starts_with(from) {
         let relocated = editor
-            .sidebar_root
+            .sidebar
+            .root
             .strip_prefix(from)
             .map(|relative| to.join(relative))
-            .unwrap_or_else(|_| editor.sidebar_root.clone());
-        editor.sidebar_root = relocated.clone();
+            .unwrap_or_else(|_| editor.sidebar.root.clone());
+        editor.sidebar.root = relocated.clone();
         fs_task::register_workspace_root(&relocated);
     }
     let access = std::mem::take(&mut editor.session_restore.workspace_access);
@@ -651,8 +652,8 @@ fn relocate_restoring_workspace(
             cached.workspaces.bookmarks.insert(relocated, bookmark);
         }
     }
-    if editor.sidebar_root == from {
-        editor.sidebar_root = to.to_path_buf();
+    if editor.sidebar.root == from {
+        editor.sidebar.root = to.to_path_buf();
         editor.file_list_dir = to.to_path_buf();
         editor.expanded_dirs = HashSet::from([to.to_path_buf()]);
         editor.invalidate_sidebar_items_cache();
@@ -700,10 +701,10 @@ pub(crate) fn schedule_tab_restore(
         .clone()
         .or_else(|| pending.record.history.undo_log_path.clone())
         .unwrap_or_else(|| history_store::default_journal_path(tab_id, None));
-    let roots: Vec<PathBuf> = if editor.sidebar_root.as_os_str().is_empty() {
+    let roots: Vec<PathBuf> = if editor.sidebar.root.as_os_str().is_empty() {
         Vec::new()
     } else {
-        vec![editor.sidebar_root.clone()]
+        vec![editor.sidebar.root.clone()]
     };
     let scope = restore_scope_for_path(&path, &roots);
     editor

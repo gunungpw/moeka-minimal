@@ -74,8 +74,8 @@ mod tests {
         let (editor, cx) = cx.add_window_view(|_, cx| {
             let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
             editor.embedded_editor = false;
-            editor.sidebar_root = root;
-            editor.sidebar_visible = true;
+            editor.sidebar.root = root;
+            editor.sidebar.visible = true;
             editor.styles.ui.spec.animations_enabled = false;
             editor.set_sidebar_width_immediately(320.0);
             editor
@@ -93,17 +93,17 @@ mod tests {
                     .debug_bounds("global-sidebar-toggle")
                     .expect("titlebar sidebar button");
                 cx.update(|_, cx| {
-                    assert_eq!(editor.read(cx).sidebar_visible, visible);
+                    assert_eq!(editor.read(cx).sidebar.visible, visible);
                 });
                 cx.simulate_click(bounds.center(), Default::default());
                 cx.update(|_, cx| {
-                    assert_eq!(editor.read(cx).sidebar_visible, !visible);
+                    assert_eq!(editor.read(cx).sidebar.visible, !visible);
                 });
             }
         }
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.sidebar_root = PathBuf::new();
+                editor.sidebar.root = PathBuf::new();
                 editor.ui_language = UiLanguage::English;
                 cx.notify();
             })
@@ -154,15 +154,15 @@ mod tests {
             let mut editor = EditorView::new_with_mode(cx, true, false, Some("text"), false);
             editor.embedded_editor = false;
             editor.styles.ui.spec.animations_enabled = false;
-            editor.sidebar_root = root.clone();
-            editor.sidebar_visible = true;
+            editor.sidebar.root = root.clone();
+            editor.sidebar.visible = true;
             editor.set_sidebar_width_immediately(320.0);
             editor
         });
         cx.run_until_parked();
         cx.update(|_, cx| {
             let editor = editor.read(cx);
-            assert_eq!(editor.sidebar_root, root);
+            assert_eq!(editor.sidebar.root, root);
             assert!(editor.should_render_sidebar_panel());
         });
         assert!(cx.debug_bounds("sidebar-tree-region").is_some());
@@ -270,11 +270,11 @@ impl EditorView {
         let sidebar_background = self.sidebar_width()
             > self.window_controls_leading_inset() + self.tab_bar_height() * 0.5;
         let style = self.styles.sidebar_visibility_button(sidebar_background);
-        let has_workspace = !self.sidebar_root.as_os_str().is_empty();
+        let has_workspace = !self.sidebar.root.as_os_str().is_empty();
         let title = if !has_workspace {
             self.t(crate::i18n::TextKey::OpenFolder)
         } else {
-            crate::i18n::sidebar_visibility_action_label(self.ui_language, self.sidebar_visible)
+            crate::i18n::sidebar_visibility_action_label(self.ui_language, self.sidebar.visible)
         };
         if editor_toolbar {
             let size = self.scaled(self.styles.toolbar.toolbar_primary_btn_size_px);
@@ -700,7 +700,7 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.sidebar_root.as_os_str().is_empty() {
+        if !self.sidebar.root.as_os_str().is_empty() {
             self.ensure_sidebar_filter_input(cx);
         }
         if self.runtime_profiler.is_some() {
@@ -782,7 +782,7 @@ impl Render for EditorView {
         }
         #[cfg(any(windows, all(test, feature = "gpui-test-support")))]
         self.sync_native_window_title(window);
-        let resizing = self.sidebar_resizing
+        let resizing = self.sidebar.resizing
             || self.file_list_resizing
             || self.workspace_search_resizing
             || self.utility_panel_resizing;
@@ -1233,7 +1233,7 @@ impl Render for EditorView {
                             .border_color(hover_indicator_color)
                     })
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                        if this.sidebar_resizing {
+                        if this.sidebar.resizing {
                             let new_width = f32::from(event.position.x);
                             let min_w =
                                 this.scaled(this.styles.sidebar.sidebar_resize_min_width_px);
@@ -1248,21 +1248,21 @@ impl Render for EditorView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            this.sidebar_resizing = true;
+                            this.sidebar.resizing = true;
                             cx.notify();
                         }),
                     )
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.sidebar_resizing = false;
+                            this.sidebar.resizing = false;
                             cx.notify();
                         }),
                     )
                     .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.sidebar_resizing = false;
+                            this.sidebar.resizing = false;
                             cx.notify();
                         }),
                     ),
@@ -1580,7 +1580,7 @@ impl Render for EditorView {
             )
         })
         .when(pointer_dragging, |this| {
-            let indicator_line = if self.sidebar_resizing {
+            let indicator_line = if self.sidebar.resizing {
                 let iw = self.scaled(self.styles.sidebar.sidebar_resize_active_indicator_width_px);
                 let ic = self.styles.sidebar.sidebar_resize_active_indicator_color;
                 let x = self.sidebar_width() - iw;
@@ -1673,7 +1673,7 @@ impl Render for EditorView {
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                         if this.code_block_horizontal_scrollbar_drag.is_some() {
                             this.update_code_block_horizontal_scrollbar_drag(event.position, cx);
-                        } else if this.sidebar_resizing {
+                        } else if this.sidebar.resizing {
                             let new_width = f32::from(event.position.x);
                             let min_w =
                                 this.scaled(this.styles.sidebar.sidebar_resize_min_width_px);
@@ -1746,7 +1746,7 @@ impl Render for EditorView {
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseUpEvent, _, cx| {
                             this.stop_code_block_horizontal_scrollbar_drag(event.position, cx);
-                            this.sidebar_resizing = false;
+                            this.sidebar.resizing = false;
                             this.utility_panel_resizing = false;
                             this.finish_workspace_search_resize(cx);
                             this.finish_file_list_resize(cx);

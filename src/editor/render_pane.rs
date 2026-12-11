@@ -154,7 +154,7 @@ impl EditorView {
             let (content, overlay) = self.ensure_editor_pane_views(pane_id, cx);
             let active = is_focused_pane
                 && window.is_window_active()
-                && self.focused_sidebar_path.is_none()
+                && self.sidebar.focused_path.is_none()
                 && self.focus_handle.is_focused(window)
                 && self.active_tab_supports_text_buffer();
             let blink_epoch = self.blink_epoch;

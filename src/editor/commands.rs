@@ -429,7 +429,7 @@ impl EditorView {
         let signature = MenuSignature {
             editor: cx.entity_id(),
             language: self.ui_language,
-            notes_root: self.sidebar_root.clone(),
+            notes_root: self.sidebar.root.clone(),
             panes: self.visible_pane_ids(),
             pinned,
         };
@@ -531,7 +531,7 @@ impl EditorView {
         let markdown = self.active_tab_uses_markdown_editor();
         let writable =
             text && !self.active_tab_is_read_only() && self.line_diff_selection.is_none();
-        let root = !self.sidebar_root.as_os_str().is_empty();
+        let root = !self.sidebar.root.as_os_str().is_empty();
         let mut require = |condition: bool, key: &'static str| {
             if !condition && state.reason.is_none() {
                 state.enabled = false;
@@ -760,7 +760,7 @@ impl EditorView {
             C::PinTab => self
                 .active_tab_index()
                 .map(|index| self.tabs[index].is_pinned),
-            C::ToggleSidebar => Some(self.sidebar_visible),
+            C::ToggleSidebar => Some(self.sidebar.visible),
             C::ToggleInfo => Some(self.utility_panel == Some(RightUtilityPanel::Info)),
             C::ToggleOutline => Some(self.outline_rail_visible),
             C::Extra(E::EditMode) => Some(self.document_mode() == scaling::DocumentMode::Edit),
@@ -774,7 +774,7 @@ impl EditorView {
             C::Extra(E::SimpleMode) => Some(self.app_settings.simple_mode),
             C::Extra(E::DarkSidebar) => Some(self.app_settings.sidebar_always_dark),
             C::Extra(E::FileList) => Some(self.file_list_visible),
-            C::Extra(E::StarredSection) => Some(!self.sidebar_starred_collapsed),
+            C::Extra(E::StarredSection) => Some(!self.sidebar.starred_collapsed),
             C::Extra(E::SearchCase) => Some(self.search_case_sensitive),
             C::Extra(E::SearchWord) => Some(self.search_whole_word),
             C::Extra(E::SearchRegex) => Some(self.search_use_regex),

@@ -300,7 +300,7 @@ impl EditorView {
                             None,
                             cx,
                             |this, _event, window, cx| {
-                                this.sidebar_visible = true;
+                                this.sidebar.visible = true;
                                 if this.workspace_search_visible {
                                     this.close_workspace_search(window, cx);
                                 } else {
@@ -424,7 +424,7 @@ impl EditorView {
         let header_hover_bg = ss.sidebar_header_hover_bg;
         let icon_color = ss.sidebar_header_icon_color;
         let title_color = ss.sidebar_header_text_color;
-        let is_collapsed = self.sidebar_starred_collapsed;
+        let is_collapsed = self.sidebar.starred_collapsed;
 
         let header = div()
             .w_full()
@@ -482,10 +482,10 @@ impl EditorView {
             .flex_col()
             .child(header)
             .when(
-                !is_collapsed || self.sidebar_starred_motion.is_some(),
+                !is_collapsed || self.sidebar.starred_motion.is_some(),
                 |this| {
                     let visible = super::list_viewport::fixed_list_window(
-                        &self.sidebar_starred_scroll_handle,
+                        &self.sidebar.starred_scroll_handle,
                         self.sidebar_starred_list_height(),
                         0.0,
                         self.sidebar_item_height_px(),
@@ -501,7 +501,7 @@ impl EditorView {
                             .flex_none()
                             .min_h(px(0.0))
                             .overflow_y_scroll()
-                            .track_scroll(&self.sidebar_starred_scroll_handle)
+                            .track_scroll(&self.sidebar.starred_scroll_handle)
                             .child(div().h(px(visible.top_spacer_px)).flex_none())
                             .children(
                                 starred_files
@@ -549,7 +549,7 @@ impl EditorView {
         if let Some(SidebarEditMode::RenameStarred {
             path: ref rename_path,
             ref editor,
-        }) = self.sidebar_edit
+        }) = self.sidebar.edit
             && local_path.as_ref() == Some(rename_path)
         {
             return self.render_sidebar_edit_row(editor, 1, false, cx);
@@ -558,7 +558,7 @@ impl EditorView {
         let ss = &self.styles.sidebar;
         let is_selected = self.file_tree_resource_selected(&resource);
         let is_focused = local_path.as_ref().is_some_and(|path| {
-            self.focused_sidebar_path.as_ref() == Some(path)
+            self.sidebar.focused_path.as_ref() == Some(path)
                 && self.focused_starred_path.as_ref() == Some(path)
         });
         let icon_color = if is_selected {
@@ -609,7 +609,7 @@ impl EditorView {
                     crate::style::TreeRowState {
                         selected: is_selected,
                         focused: is_focused,
-                        resizing: self.sidebar_resizing,
+                        resizing: self.sidebar.resizing,
                         ..Default::default()
                     },
                     self.ui_scale,
@@ -704,9 +704,9 @@ impl EditorView {
                             this.select_starred_sidebar_item(&click_path, mods.shift, secondary);
                             if !has_modifier {
                                 this.set_file_list_dir_for_entry(&click_path, false, cx);
-                                this.suppress_next_sidebar_sync_path = Some(click_path.clone());
+                                this.sidebar.suppress_next_sync_path = Some(click_path.clone());
                                 if event.click_count() >= 2 {
-                                    this.focused_sidebar_path = None;
+                                    this.sidebar.focused_path = None;
                                     this.open_path_in_permanent_tab(click_path.clone(), true, cx);
                                     this.move_cursor_to_first_line_end();
                                     this.request_editor_focus(cx);
@@ -729,10 +729,10 @@ impl EditorView {
                         window.prevent_default();
                         cx.stop_propagation();
                         if let Ok(path) = context_menu_path.local_path() {
-                            if !this.selected_sidebar_paths.contains(&path) {
+                            if !this.sidebar.selected_paths.contains(&path) {
                                 this.select_starred_sidebar_item(&path, false, false);
                             }
-                            this.focused_sidebar_path = Some(path.clone());
+                            this.sidebar.focused_path = Some(path.clone());
                             this.open_starred_sidebar_context_menu(path, event.position, cx);
                         }
                     }),
@@ -768,7 +768,7 @@ impl EditorView {
         };
         let current_name = editor.read(cx).text().to_string();
         let indicator_name = if !is_dir
-            && matches!(self.sidebar_edit, Some(SidebarEditMode::CreateFile { .. }))
+            && matches!(self.sidebar.edit, Some(SidebarEditMode::CreateFile { .. }))
             && !file_kind_has_indicator_for_name(current_name.trim())
         {
             "untitled.md"
@@ -986,8 +986,8 @@ impl EditorView {
         if let Some(SidebarEditMode::Rename {
             path: ref rp,
             ref editor,
-        }) = self.sidebar_edit
-            && !self.sidebar_edit_in_file_list
+        }) = self.sidebar.edit
+            && !self.sidebar.edit_in_file_list
             && *rp == item.path
         {
             return self.render_sidebar_edit_row(editor, item.depth, item.is_dir, cx);
@@ -1008,13 +1008,14 @@ impl EditorView {
         let is_focused = self.file_tree_resource_focused(&resource);
 
         let is_drag_over = self
-            .sidebar_drag_hover_target
+            .sidebar
+            .drag_hover_target
             .as_ref()
             .is_some_and(|target| target == &path || path.starts_with(target));
         let drag_over_bg = ss.sidebar_item_selected_bg;
 
-        let drag_paths: Vec<PathBuf> = if self.selected_sidebar_paths.contains(&path) {
-            Self::filter_nested_paths(&self.selected_sidebar_paths)
+        let drag_paths: Vec<PathBuf> = if self.sidebar.selected_paths.contains(&path) {
+            Self::filter_nested_paths(&self.sidebar.selected_paths)
         } else {
             vec![path.clone()]
         };
@@ -1028,10 +1029,11 @@ impl EditorView {
         } else {
             path.parent()
                 .map(Path::to_path_buf)
-                .unwrap_or_else(|| self.sidebar_root.clone())
+                .unwrap_or_else(|| self.sidebar.root.clone())
         };
         let dir_file_count = if item.is_dir && self.file_list_visible {
-            self.sidebar_dir_file_counts
+            self.sidebar
+                .dir_file_counts
                 .get(&item.path)
                 .copied()
                 .filter(|count| *count > 0)
@@ -1057,7 +1059,7 @@ impl EditorView {
                 focused: is_focused,
                 drag_over: is_drag_over,
                 cut: is_cut_item,
-                resizing: self.sidebar_resizing,
+                resizing: self.sidebar.resizing,
             },
             self.ui_scale,
         )
@@ -1073,7 +1075,7 @@ impl EditorView {
                     this.activate_file_tree_resource(resource.clone(), is_dir, event, window, cx);
                 })
             })
-            .when(!self.sidebar_resizing, |el| {
+            .when(!self.sidebar.resizing, |el| {
                 el.on_drag(DraggedSidebarItems { paths: drag_paths }, {
                     let label = drag_label;
                     let count = drag_count;
@@ -1133,7 +1135,7 @@ impl EditorView {
                     }
 
                     cx.stop_propagation();
-                    this.sidebar_drag_child_hover_position =
+                    this.sidebar.drag_child_hover_position =
                         Some(Self::sidebar_drag_position_key(event.event.position));
                     this.update_sidebar_drag_autoscroll(event.event.position, cx);
 
@@ -1149,7 +1151,7 @@ impl EditorView {
                     }
 
                     let new_target = Some(drop_path.clone());
-                    if this.sidebar_drag_hover_target != new_target {
+                    if this.sidebar.drag_hover_target != new_target {
                         this.update_sidebar_drag_target(new_target, cx);
                         cx.notify();
                     }
@@ -1164,7 +1166,7 @@ impl EditorView {
                     }
 
                     cx.stop_propagation();
-                    this.sidebar_drag_child_hover_position =
+                    this.sidebar.drag_child_hover_position =
                         Some(Self::sidebar_drag_position_key(event.event.position));
                     this.update_sidebar_drag_autoscroll(event.event.position, cx);
 
@@ -1180,7 +1182,7 @@ impl EditorView {
                     }
 
                     let new_target = Some(drop_path.clone());
-                    if this.sidebar_drag_hover_target != new_target {
+                    if this.sidebar.drag_hover_target != new_target {
                         this.update_sidebar_drag_target(new_target, cx);
                         cx.notify();
                     }
@@ -1204,19 +1206,20 @@ impl EditorView {
 
     pub(crate) fn render_sidebar(&mut self, refresh: bool, cx: &mut Context<Self>) -> AnyElement {
         if !cx.has_active_drag() {}
-        let has_root = !self.sidebar_root.as_os_str().is_empty();
+        let has_root = !self.sidebar.root.as_os_str().is_empty();
         if has_root {
             self.ensure_sidebar_filter_input(cx);
             self.ensure_sidebar_filter_current(cx);
         }
         if has_root && refresh {
             self.refresh_sidebar_directories_if_needed(cx);
-            if self.expanded_dirs.contains(&self.sidebar_root)
+            if self.expanded_dirs.contains(&self.sidebar.root)
                 && !self
-                    .sidebar_directory_children
-                    .contains_key(&self.sidebar_root)
+                    .sidebar
+                    .directory_children
+                    .contains_key(&self.sidebar.root)
             {
-                self.schedule_sidebar_directory_load(self.sidebar_root.clone(), cx);
+                self.schedule_sidebar_directory_load(self.sidebar.root.clone(), cx);
             }
         }
         let starred_files = self.visible_starred_resources();
@@ -1227,7 +1230,7 @@ impl EditorView {
             None
         };
         if has_root && self.file_list_visible && refresh {
-            let mut dirs = vec![self.sidebar_root.clone()];
+            let mut dirs = vec![self.sidebar.root.clone()];
             if let Some(items) = items.as_ref() {
                 dirs.extend(
                     items
@@ -1244,7 +1247,7 @@ impl EditorView {
 
         let mut tree_items: Vec<AnyElement> = Vec::new();
 
-        if let Some(error) = &self.sidebar_error {
+        if let Some(error) = &self.sidebar.error {
             tree_items.push(
                 crate::ui::typography::label(
                     crate::style::TextStyle::new(
@@ -1264,67 +1267,68 @@ impl EditorView {
             );
         }
         if has_root {
-            let create_parent = if self.sidebar_edit_in_file_list {
+            let create_parent = if self.sidebar.edit_in_file_list {
                 None
             } else {
-                match &self.sidebar_edit {
+                match &self.sidebar.edit {
                     Some(SidebarEditMode::CreateFile { parent, .. })
                     | Some(SidebarEditMode::CreateDir { parent, .. }) => Some(parent.clone()),
                     _ => None,
                 }
             };
             let create_depth = create_parent.as_ref().map(|p| {
-                p.strip_prefix(&self.sidebar_root)
+                p.strip_prefix(&self.sidebar.root)
                     .map(|rel| rel.components().count() + 1)
                     .unwrap_or(1)
             });
-            let create_editor = if self.sidebar_edit_in_file_list {
+            let create_editor = if self.sidebar.edit_in_file_list {
                 None
             } else {
-                match &self.sidebar_edit {
+                match &self.sidebar.edit {
                     Some(SidebarEditMode::CreateFile { editor, .. })
                     | Some(SidebarEditMode::CreateDir { editor, .. }) => Some(editor.clone()),
                     _ => None,
                 }
             };
             let create_is_dir =
-                matches!(&self.sidebar_edit, Some(SidebarEditMode::CreateDir { .. }));
+                matches!(&self.sidebar.edit, Some(SidebarEditMode::CreateDir { .. }));
 
             let items = items.unwrap_or_default();
-            if let Some(reveal_path) = self.pending_sidebar_reveal_path.clone()
+            if let Some(reveal_path) = self.sidebar.pending_reveal_path.clone()
                 && let Some(index) = items.iter().position(|item| item.path == reveal_path)
             {
                 if self.ensure_sidebar_item_minimally_visible(index, items.len()) {
                     cx.notify();
                 }
-                self.pending_sidebar_reveal_path = None;
+                self.sidebar.pending_reveal_path = None;
             }
-            if self.sidebar_directory_loading.is_empty()
-                && !self.sidebar_directory_refresh_pending
-                && !self.sidebar_items_dirty
+            if self.sidebar.directory_loading.is_empty()
+                && !self.sidebar.directory_refresh_pending
+                && !self.sidebar.items_dirty
             {
                 self.resolve_pending_sidebar_scroll_anchor(&items);
             }
             // Restore before virtualization and prepaint, not after rows have
             // already captured their paint and hit-test positions.
-            if let Some(top) = self.pending_sidebar_scroll_top.get() {
-                let offset = self.sidebar_scroll_handle.offset();
-                self.sidebar_scroll_handle
+            if let Some(top) = self.sidebar.pending_scroll_top.get() {
+                let offset = self.sidebar.scroll_handle.offset();
+                self.sidebar
+                    .scroll_handle
                     .set_offset(gpui::point(offset.x, px(-top)));
-                if self.sidebar_directory_loading.is_empty()
-                    && !self.sidebar_directory_refresh_pending
-                    && !self.sidebar_items_dirty
+                if self.sidebar.directory_loading.is_empty()
+                    && !self.sidebar.directory_refresh_pending
+                    && !self.sidebar.items_dirty
                 {
-                    self.pending_sidebar_scroll_top.set(None);
+                    self.sidebar.pending_scroll_top.set(None);
                 }
             }
-            let render_all_items = self.sidebar_edit.is_some() && !self.sidebar_edit_in_file_list;
+            let render_all_items = self.sidebar.edit.is_some() && !self.sidebar.edit_in_file_list;
             let (items, tree_motion) = self.sidebar_tree_frame(items);
             let item_guide_levels = self.sidebar_motion_guide_levels(&items);
 
             if render_all_items {
                 let mut injected = false;
-                if create_parent.as_ref() == Some(&self.sidebar_root)
+                if create_parent.as_ref() == Some(&self.sidebar.root)
                     && let Some(ref editor) = create_editor
                 {
                     tree_items.push(self.render_sidebar_edit_row(editor, 1, create_is_dir, cx));
@@ -1364,21 +1368,22 @@ impl EditorView {
                 // Clamp the scroll offset so collapsing the starred section or
                 // filtering the tree (which shrinks the content) does not leave the
                 // list scrolled past its end, which would make items jump upward.
-                let viewport_height = f32::from(self.sidebar_scroll_handle.bounds().size.height);
-                let refresh_scroll_pending = self.pending_sidebar_scroll_top.get().is_some()
-                    || !self.sidebar_directory_loading.is_empty()
-                    || self.sidebar_directory_refresh_pending;
+                let viewport_height = f32::from(self.sidebar.scroll_handle.bounds().size.height);
+                let refresh_scroll_pending = self.sidebar.pending_scroll_top.get().is_some()
+                    || !self.sidebar.directory_loading.is_empty()
+                    || self.sidebar.directory_refresh_pending;
                 if viewport_height > 0.0 && !refresh_scroll_pending {
-                    let scroll_y = -f32::from(self.sidebar_scroll_handle.offset().y);
+                    let scroll_y = -f32::from(self.sidebar.scroll_handle.offset().y);
                     let max_scroll = (content_height - viewport_height).max(0.0);
                     if scroll_y > max_scroll + 0.5 {
-                        let offset = self.sidebar_scroll_handle.offset();
-                        self.sidebar_scroll_handle
+                        let offset = self.sidebar.scroll_handle.offset();
+                        self.sidebar
+                            .scroll_handle
                             .set_offset(gpui::point(offset.x, px(-max_scroll)));
                     }
                 }
                 let list_window = super::list_viewport::fixed_list_window(
-                    &self.sidebar_scroll_handle,
+                    &self.sidebar.scroll_handle,
                     self.last_window_height,
                     prefix_height,
                     item_height,
@@ -1388,7 +1393,7 @@ impl EditorView {
                 );
                 let shifted_window = tree_motion.as_ref().map(|motion| {
                     super::list_viewport::fixed_list_window(
-                        &self.sidebar_scroll_handle,
+                        &self.sidebar.scroll_handle,
                         self.last_window_height,
                         prefix_height + motion.offset(item_height),
                         item_height,
@@ -1467,7 +1472,7 @@ impl EditorView {
 
         let sidebar_scrollbar = self.render_scrollbar_for_handle(
             PanelScrollbarKind::Sidebar,
-            &self.sidebar_scroll_handle,
+            &self.sidebar.scroll_handle,
             self.sidebar_scrollbar_track_height(),
             0.0,
             self.scaled(self.styles.self_drawn.scrollbar.right_margin_px),
@@ -1482,11 +1487,11 @@ impl EditorView {
             .flex_col()
             .relative()
             .bg(ss.sidebar_bg)
-            .when(self.sidebar_resizing, |this| {
+            .when(self.sidebar.resizing, |this| {
                 this.border_r(px(self.scaled(ss.sidebar_resize_active_indicator_width_px)))
                     .border_color(ss.sidebar_resize_active_indicator_color)
             })
-            .when(!self.sidebar_resizing, |this| {
+            .when(!self.sidebar.resizing, |this| {
                 this.border_r(px(ss.sidebar_resize_indicator_width_px))
                     .border_color(ss.sidebar_resize_indicator_color)
             })
@@ -1511,27 +1516,27 @@ impl EditorView {
                             .flex_1()
                             .min_h(px(0.0))
                             .overflow_y_scroll()
-                            .track_scroll(&self.sidebar_scroll_handle)
+                            .track_scroll(&self.sidebar.scroll_handle)
                             .on_scroll(cx.listener(|this, _, _, cx| {
-                                if this.sidebar_starred_motion.take().is_some() {
+                                if this.sidebar.starred_motion.take().is_some() {
                                     cx.notify();
                                 }
-                                this.pending_sidebar_scroll_top.set(None);
-                                this.pending_sidebar_scroll_anchor = None;
-                                this.pending_sidebar_reveal_path = None;
+                                this.sidebar.pending_scroll_top.set(None);
+                                this.sidebar.pending_scroll_anchor = None;
+                                this.sidebar.pending_reveal_path = None;
                                 this.reveal_panel_scrollbar(PanelScrollbarKind::Sidebar, cx);
                             }))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
-                                    this.focused_sidebar_path = None;
+                                    this.sidebar.focused_path = None;
                                     this.focused_workspace_root = None;
                                     this.clear_sidebar_drag_state(cx);
                                     cx.notify();
                                 }),
                             )
                             .on_mouse_down(MouseButton::Right, {
-                                let root = self.sidebar_root.clone();
+                                let root = self.sidebar.root.clone();
                                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                     if !root.as_os_str().is_empty() {
                                         this.open_workspace_resource_context_menu(
@@ -1546,7 +1551,7 @@ impl EditorView {
                             .drag_over::<DraggedSidebarItems>(move |style, _, _, _| style)
                             .drag_over::<ExternalPaths>(move |style, _, _, _| style)
                             .on_drag_move({
-                                let root = self.sidebar_root.clone();
+                                let root = self.sidebar.root.clone();
                                 cx.listener(
                                     move |this,
                                           event: &DragMoveEvent<DraggedSidebarItems>,
@@ -1584,7 +1589,7 @@ impl EditorView {
                                 )
                             })
                             .on_drag_move({
-                                let root = self.sidebar_root.clone();
+                                let root = self.sidebar.root.clone();
                                 cx.listener(
                                     move |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
                                         if event.bounds.contains(&event.event.position) {
@@ -1619,7 +1624,7 @@ impl EditorView {
                                 )
                             })
                             .on_drop({
-                                let root = self.sidebar_root.clone();
+                                let root = self.sidebar.root.clone();
                                 cx.listener(move |this, dragged: &DraggedSidebarItems, _, cx| {
                                     let paths = dragged.paths.clone();
                                     this.clear_sidebar_drag_state(cx);
@@ -1627,7 +1632,7 @@ impl EditorView {
                                 })
                             })
                             .on_drop({
-                                let root = self.sidebar_root.clone();
+                                let root = self.sidebar.root.clone();
                                 cx.listener(move |this, dragged: &ExternalPaths, _, cx| {
                                     let paths = dragged.paths().to_vec();
                                     this.clear_sidebar_drag_state(cx);

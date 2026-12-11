@@ -195,9 +195,9 @@ fn open_launch_paths_with_policy(
         // A window launched just to open outside files should not greet the
         // user with an unrelated workspace. This is decided before any I/O so
         // the sidebar never flashes; opened directories re-show it anyway.
-        if fresh_window && !launch_paths_touch_workspace(&editor.sidebar_root, &paths) {
-            editor.sidebar_visible = false;
-            editor.sidebar_resizing = false;
+        if fresh_window && !launch_paths_touch_workspace(&editor.sidebar.root, &paths) {
+            editor.sidebar.visible = false;
+            editor.sidebar.resizing = false;
             editor.set_sidebar_width_immediately(0.0);
             cx.notify();
         }

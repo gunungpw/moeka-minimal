@@ -266,7 +266,7 @@ impl EditorView {
     }
 
     pub(crate) fn run_quick_open_search(&mut self, cx: &mut Context<Self>) {
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if root.as_os_str().is_empty() {
             self.quick_open_results.clear();
             self.quick_open_selected_index = 0;
@@ -317,7 +317,7 @@ impl EditorView {
                 if !this.quick_open_visible {
                     return;
                 }
-                if this.sidebar_root != root {
+                if this.sidebar.root != root {
                     this.run_quick_open_search(cx);
                     return;
                 }
@@ -391,7 +391,7 @@ impl EditorView {
                 let is_selected = index == self.quick_open_selected_index;
                 let path = result.path.clone();
                 let relative_path = path
-                    .strip_prefix(&self.sidebar_root)
+                    .strip_prefix(&self.sidebar.root)
                     .unwrap_or(path.as_path())
                     .display()
                     .to_string();

@@ -291,7 +291,7 @@ impl EditorView {
     }
 
     pub(super) fn workspace_search_target_width(&self) -> f32 {
-        if !self.workspace_search_visible || !self.sidebar_visible {
+        if !self.workspace_search_visible || !self.sidebar.visible {
             return 0.0;
         }
         self.workspace_search_preferred_width()
@@ -366,7 +366,7 @@ impl EditorView {
     pub(crate) fn set_workspace_search_panel_width(&mut self, width: f32) {
         self.app_settings.workspace_search_width = Some(width);
         self.set_workspace_search_width_immediately(
-            if self.workspace_search_visible && self.sidebar_visible {
+            if self.workspace_search_visible && self.sidebar.visible {
                 width
             } else {
                 0.0
@@ -385,7 +385,7 @@ impl EditorView {
 
     pub(crate) fn sort_workspace_search_results(&mut self) {
         self.workspace_search_disclosure.borrow_mut().take();
-        let sort_mode = self.sidebar_sort_mode;
+        let sort_mode = self.sidebar.sort_mode;
         sort_search_results(&mut self.workspace_search_results, sort_mode);
     }
 
@@ -399,7 +399,7 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_workspace_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_root.as_os_str().is_empty() {
+        if self.sidebar.root.as_os_str().is_empty() {
             self.workspace_search_visible = false;
             self.workspace_search_task = None;
             cx.notify();
@@ -413,8 +413,8 @@ impl EditorView {
 
         // The search column sits beside the sidebar, so the sidebar only has to
         // be brought back when it was hidden entirely.
-        if !self.sidebar_visible {
-            self.sidebar_visible = true;
+        if !self.sidebar.visible {
+            self.sidebar.visible = true;
             self.sync_sidebar_width_animation(cx);
         }
         if self.workspace_search_editor.is_none() {
@@ -954,7 +954,7 @@ impl EditorView {
         {
             return;
         }
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         self.workspace_search_task = Some(cx.spawn(async move |this, cx| {
             let scanned =
                 crate::platform::fs_task::run("Continue search", path.clone(), move || {
@@ -980,7 +980,7 @@ impl EditorView {
                     return;
                 }
                 this.workspace_search_task = None;
-                if this.sidebar_root != root {
+                if this.sidebar.root != root {
                     cx.notify();
                     return;
                 }
@@ -1113,7 +1113,7 @@ impl EditorView {
             return;
         }
 
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if root.as_os_str().is_empty() {
             self.workspace_search_results.clear();
             self.workspace_search_staging_results.clear();
@@ -1160,7 +1160,7 @@ impl EditorView {
                     return;
                 }
                 this.workspace_search_task = None;
-                if this.sidebar_root != fallback_root {
+                if this.sidebar.root != fallback_root {
                     this.workspace_search_has_more = false;
                     cx.notify();
                     return;
@@ -1187,7 +1187,7 @@ impl EditorView {
         let whole_word = self.workspace_search_whole_word;
         let use_regex = self.workspace_search_use_regex;
         let path_filter = self.workspace_search_path_filter().unwrap_or_default();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if file_watch::operation_suppressed("Search workspace", &root) {
             self.workspace_search_has_more = false;
             self.workspace_search_staging_results.clear();
@@ -1217,7 +1217,7 @@ impl EditorView {
                 if this.workspace_search_epoch != epoch {
                     // The query may have changed, but a blocked read still
                     // describes this workspace and must stop replacement work.
-                    if this.sidebar_root == root
+                    if this.sidebar.root == root
                         && let Err(error) = batch
                     {
                         this.notify_fs_error("Search workspace", &root, error, cx);
@@ -1225,7 +1225,7 @@ impl EditorView {
                     return;
                 }
                 this.workspace_search_task = None;
-                if this.sidebar_root != root {
+                if this.sidebar.root != root {
                     this.workspace_search_has_more = false;
                     cx.notify();
                     return;
@@ -1262,7 +1262,7 @@ impl EditorView {
     /// Moves the fully scanned staging results into view.
     fn publish_workspace_search_results(&mut self) {
         let mut results = std::mem::take(&mut self.workspace_search_staging_results);
-        sort_search_results(&mut results, self.sidebar_sort_mode);
+        sort_search_results(&mut results, self.sidebar.sort_mode);
         self.workspace_search_results = results;
         self.workspace_search_render_limit = super::list_viewport::SEARCH_LIST_POLICY.initial_count;
         self.workspace_search_scroll_handle.scroll_to_item(0);
@@ -1368,7 +1368,7 @@ impl EditorView {
             .w(px(self.workspace_search_layout_width))
             .flex_none()
             .when(
-                !self.workspace_search_visible || !self.sidebar_visible,
+                !self.workspace_search_visible || !self.sidebar.visible,
                 crate::ui::interaction::inert_activation,
             )
             .child(self.render_workspace_search(cx))

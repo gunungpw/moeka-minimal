@@ -27,7 +27,7 @@ impl EditorView {
     }
 
     fn open_today_daily_note(&mut self, cx: &mut Context<Self>) {
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if root.as_os_str().is_empty() {
             self.notify_error(self.message(MessageKey::DailyNoteFailed), cx);
             return;

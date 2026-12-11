@@ -14,8 +14,8 @@ impl EditorView {
         paths: &[PathBuf],
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.sidebar_root.as_os_str().is_empty()
-            && paths.iter().any(|path| self.sidebar_root.starts_with(path))
+        if !self.sidebar.root.as_os_str().is_empty()
+            && paths.iter().any(|path| self.sidebar.root.starts_with(path))
         {
             self.notify_error(
                 crate::i18n::runtime::RuntimeText::WorkspaceRootProtected.to_string(),

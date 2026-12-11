@@ -2303,7 +2303,7 @@ impl EditorElement {
 
                 if window.is_window_active()
                     && editor.focus_handle.is_focused(window)
-                    && editor.focused_sidebar_path.is_none()
+                    && editor.sidebar.focused_path.is_none()
                 {
                     for &cur_offset in &all_cursor_offsets {
                         if cur_offset < line_start_offset || cur_offset > line_end_offset {
@@ -4769,7 +4769,8 @@ impl EditorElement {
                                                                             .focus_handle
                                                                             .is_focused(window)
                                                                         && editor
-                                                                            .focused_sidebar_path
+                                                                            .sidebar
+                                                                            .focused_path
                                                                             .is_none()
                                                                     {
                                                                         if cur_off
@@ -5845,7 +5846,7 @@ impl EditorElement {
                 || is_front_matter_line
                     && window.is_window_active()
                     && editor.focus_handle.is_focused(window)
-                    && editor.focused_sidebar_path.is_none()
+                    && editor.sidebar.focused_path.is_none()
             {
                 for &cur_offset in &all_cursor_offsets {
                     if cur_offset < line_start_offset || cur_offset > line_end_offset {
@@ -7560,7 +7561,7 @@ impl Element for EditorElement {
                     && diff_hitboxes.iter().any(|hitbox| hitbox.is_hovered(window))
                 {
                     editor_entity.update(cx, |this, cx| {
-                        this.focused_sidebar_path = None;
+                        this.sidebar.focused_path = None;
                         this.focused_workspace_root = None;
                         window.focus(&this.focus_handle, cx);
                         this.handle_line_diff_mouse_down(event, window, cx);

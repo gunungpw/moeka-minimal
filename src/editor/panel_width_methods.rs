@@ -10,24 +10,24 @@ impl EditorView {
 
     /// The custom width shared by all left sidebar modes.
     pub(crate) fn active_sidebar_custom_width(&self) -> Option<f32> {
-        self.sidebar_custom_width
+        self.sidebar.custom_width
     }
 
     pub(crate) fn set_active_sidebar_custom_width(&mut self, width: f32) {
-        self.sidebar_custom_width = Some(width);
+        self.sidebar.custom_width = Some(width);
     }
 
     pub(crate) fn sidebar_width(&self) -> f32 {
-        self.sidebar_display_width.max(0.0)
+        self.sidebar.display_width.max(0.0)
     }
 
     pub(crate) fn sidebar_layout_width(&self) -> f32 {
-        if self.sidebar_resizing {
-            self.sidebar_display_width.max(0.0)
-        } else if self.sidebar_width_task.is_some() {
-            self.sidebar_layout_width.max(0.0)
+        if self.sidebar.resizing {
+            self.sidebar.display_width.max(0.0)
+        } else if self.sidebar.width_task.is_some() {
+            self.sidebar.layout_width.max(0.0)
         } else {
-            self.sidebar_display_width.max(0.0)
+            self.sidebar.display_width.max(0.0)
         }
     }
 
@@ -36,8 +36,8 @@ impl EditorView {
         // `workspaces` list: a root restored from a previous session can still
         // be valid when the list is empty. Requiring a registered workspace
         // here hides the whole sidebar after SSH workspaces are removed.
-        self.sidebar_visible
-            || self.sidebar_width_task.is_some()
+        self.sidebar.visible
+            || self.sidebar.width_task.is_some()
             || self.sidebar_width() > 0.5
             || self.workspace_search_panel_width() > 0.5
     }
@@ -115,11 +115,11 @@ impl EditorView {
     }
 
     pub(crate) fn set_sidebar_width_immediately(&mut self, width: f32) {
-        self.sidebar_width_epoch += 1;
-        self.sidebar_display_width = width.max(0.0);
-        self.sidebar_layout_width = self.sidebar_display_width;
-        self.sidebar_width_target = self.sidebar_display_width;
-        self.sidebar_width_task = None;
+        self.sidebar.width_epoch += 1;
+        self.sidebar.display_width = width.max(0.0);
+        self.sidebar.layout_width = self.sidebar.display_width;
+        self.sidebar.width_target = self.sidebar.display_width;
+        self.sidebar.width_task = None;
     }
 
     pub(crate) fn set_utility_panel_width_immediately(&mut self, width: f32) {
@@ -132,15 +132,15 @@ impl EditorView {
 
     pub(crate) fn sync_panel_display_state(&mut self) {
         self.set_workspace_search_width_immediately(self.workspace_search_target_width());
-        let sidebar_width = if self.sidebar_visible {
+        let sidebar_width = if self.sidebar.visible {
             self.sidebar_target_width()
         } else {
             0.0
         };
-        self.sidebar_display_width = sidebar_width;
-        self.sidebar_layout_width = sidebar_width;
-        self.sidebar_width_target = sidebar_width;
-        self.sidebar_width_task = None;
+        self.sidebar.display_width = sidebar_width;
+        self.sidebar.layout_width = sidebar_width;
+        self.sidebar.width_target = sidebar_width;
+        self.sidebar.width_task = None;
 
         let file_list_width = if self.file_list_visible {
             self.file_list_target_width()
@@ -165,9 +165,9 @@ impl EditorView {
     }
 
     pub(crate) fn sync_sidebar_width_animation(&mut self, cx: &mut Context<Self>) {
-        let visible = self.sidebar_visible;
+        let visible = self.sidebar.visible;
         if !self.animations_enabled() {
-            self.sidebar_width_epoch = self.sidebar_width_epoch.wrapping_add(1);
+            self.sidebar.width_epoch = self.sidebar.width_epoch.wrapping_add(1);
             self.set_sidebar_width_immediately(if visible {
                 self.sidebar_target_width()
             } else {
@@ -180,21 +180,21 @@ impl EditorView {
         } else {
             0.0
         };
-        if (self.sidebar_display_width - target).abs() <= 0.01
-            && (self.sidebar_width_target - target).abs() <= 0.01
+        if (self.sidebar.display_width - target).abs() <= 0.01
+            && (self.sidebar.width_target - target).abs() <= 0.01
         {
-            self.sidebar_display_width = target;
-            self.sidebar_width_target = target;
+            self.sidebar.display_width = target;
+            self.sidebar.width_target = target;
             return;
         }
 
-        let start = self.sidebar_display_width;
-        self.sidebar_width_target = target;
-        self.sidebar_layout_width = if target > start { target } else { start };
-        self.sidebar_width_epoch += 1;
-        let epoch = self.sidebar_width_epoch;
+        let start = self.sidebar.display_width;
+        self.sidebar.width_target = target;
+        self.sidebar.layout_width = if target > start { target } else { start };
+        self.sidebar.width_epoch += 1;
+        let epoch = self.sidebar.width_epoch;
         let duration_ms = self.styles.sidebar.sidebar_visibility_animation_ms.max(1);
-        self.sidebar_width_task = Some(cx.spawn(async move |this, cx| {
+        self.sidebar.width_task = Some(cx.spawn(async move |this, cx| {
             let started_at = Instant::now();
             loop {
                 let t = (started_at.elapsed().as_secs_f32() * 1000.0 / duration_ms as f32)
@@ -202,14 +202,14 @@ impl EditorView {
                 let ease = ease_in_out_cubic(t);
                 let done = this
                     .update(cx, |this, cx| {
-                        if this.sidebar_width_epoch != epoch {
+                        if this.sidebar.width_epoch != epoch {
                             return true;
                         }
 
-                        this.sidebar_display_width = start + (target - start) * ease;
+                        this.sidebar.display_width = start + (target - start) * ease;
                         if t >= 1.0 {
-                            this.sidebar_display_width = target;
-                            this.sidebar_width_task = None;
+                            this.sidebar.display_width = target;
+                            this.sidebar.width_task = None;
                             this.notify_panel_presentation(cx);
                             return true;
                         }

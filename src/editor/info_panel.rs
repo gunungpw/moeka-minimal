@@ -341,7 +341,7 @@ impl EditorView {
             outline_heading_count: self.outline_headings_cache.borrow().len(),
             info_panel_primary_rows,
             info_panel_reference_items,
-            sidebar_items: self.sidebar_items_cache.len(),
+            sidebar_items: self.sidebar.items_cache.len(),
             file_list_items: self.file_list_items.len(),
             open_tabs: self.all_tabs().count(),
         }
@@ -481,10 +481,10 @@ impl EditorView {
             return Some(file_dir.join(expanded));
         }
 
-        Some(if self.sidebar_root.as_os_str().is_empty() {
+        Some(if self.sidebar.root.as_os_str().is_empty() {
             expanded.clone()
         } else {
-            self.sidebar_root.join(&expanded)
+            self.sidebar.root.join(&expanded)
         })
     }
 
@@ -676,7 +676,7 @@ impl EditorView {
                 // Display the lexical target; resolving a wiki name must not walk
                 // an unavailable workspace from the render path.
                 let (path, _) = split_markdown_target(&wiki_link.target_path);
-                let resolved_path = self.sidebar_root.join(path);
+                let resolved_path = self.sidebar.root.join(path);
 
                 let target = InfoPanelReferenceTarget::LocalPath(resolved_path.clone());
 

@@ -45,18 +45,19 @@ impl EditorView {
         {
             self.current_file_path = Some(new_path);
         }
-        if let Some(path) = self.focused_sidebar_path.as_deref()
+        if let Some(path) = self.sidebar.focused_path.as_deref()
             && let Some(new_path) = Self::rewrite_moved_path(path, &from, &to)
         {
-            self.focused_sidebar_path = Some(new_path);
+            self.sidebar.focused_path = Some(new_path);
         }
-        if let Some(path) = self.sidebar_selection_anchor.as_deref()
+        if let Some(path) = self.sidebar.selection_anchor.as_deref()
             && let Some(new_path) = Self::rewrite_moved_path(path, &from, &to)
         {
-            self.sidebar_selection_anchor = Some(new_path);
+            self.sidebar.selection_anchor = Some(new_path);
         }
-        self.selected_sidebar_paths = self
-            .selected_sidebar_paths
+        self.sidebar.selected_paths = self
+            .sidebar
+            .selected_paths
             .iter()
             .map(|path| Self::rewrite_moved_path(path, &from, &to).unwrap_or_else(|| path.clone()))
             .collect();
@@ -77,7 +78,7 @@ impl EditorView {
     }
 
     pub(super) fn is_sidebar_item_selected(&self, item_path: &Path) -> bool {
-        self.selected_sidebar_paths.contains(item_path)
+        self.sidebar.selected_paths.contains(item_path)
     }
 
     pub(super) fn sidebar_select_item(&mut self, path: &Path, shift: bool, cmd: bool) {
@@ -101,15 +102,15 @@ impl EditorView {
         let path_buf = path.to_path_buf();
 
         super::file_tree::select_tree_item(
-            &mut self.selected_sidebar_paths,
-            &mut self.sidebar_selection_anchor,
+            &mut self.sidebar.selected_paths,
+            &mut self.sidebar.selection_anchor,
             &path_buf,
             paths,
             shift,
             cmd,
         );
 
-        self.focused_sidebar_path = Some(path_buf);
+        self.sidebar.focused_path = Some(path_buf);
     }
 
     pub(super) fn filter_nested_paths(paths: &HashSet<PathBuf>) -> Vec<PathBuf> {
@@ -225,18 +226,19 @@ impl EditorView {
             self.rewrite_open_tab_paths_after_move(&src, &dst);
 
             let old_selected: Vec<PathBuf> = self
-                .selected_sidebar_paths
+                .sidebar
+                .selected_paths
                 .iter()
                 .filter(|path| Self::normalize_sidebar_path(path).starts_with(&src))
                 .cloned()
                 .collect();
             for old in old_selected {
-                self.selected_sidebar_paths.remove(&old);
+                self.sidebar.selected_paths.remove(&old);
                 let normalized_old = Self::normalize_sidebar_path(&old);
                 let relative = normalized_old
                     .strip_prefix(&src)
                     .unwrap_or(normalized_old.as_path());
-                self.selected_sidebar_paths.insert(dst.join(relative));
+                self.sidebar.selected_paths.insert(dst.join(relative));
             }
 
             if self
@@ -253,23 +255,24 @@ impl EditorView {
             }
 
             if self
-                .sidebar_selection_anchor
+                .sidebar
+                .selection_anchor
                 .as_ref()
                 .is_some_and(|path| Self::normalize_sidebar_path(path).starts_with(&src))
-                && let Some(anchor) = self.sidebar_selection_anchor.as_ref()
+                && let Some(anchor) = self.sidebar.selection_anchor.as_ref()
             {
                 let normalized_anchor = Self::normalize_sidebar_path(anchor);
                 let relative = normalized_anchor
                     .strip_prefix(&src)
                     .unwrap_or(normalized_anchor.as_path());
-                self.sidebar_selection_anchor = Some(dst.join(relative));
+                self.sidebar.selection_anchor = Some(dst.join(relative));
             }
         }
         self.apply_workspace_link_rewrites(rewrite_context, &successful_mappings, cx);
         self.context_menu = None;
         self.invalidate_sidebar_items_cache();
         if let Some(reveal_path) = first_revealed_path {
-            let mut moved_selection = self.selected_sidebar_paths.clone();
+            let mut moved_selection = self.sidebar.selected_paths.clone();
             if !moved_selection.contains(&reveal_path) {
                 moved_selection.insert(reveal_path.clone());
             }
@@ -278,9 +281,9 @@ impl EditorView {
                 self.file_list_pending_reveal_path = Some(reveal_path.clone());
                 self.file_list_dirty = true;
             }
-            self.selected_sidebar_paths = moved_selection;
-            self.focused_sidebar_path = Some(reveal_path.clone());
-            self.sidebar_selection_anchor = Some(reveal_path);
+            self.sidebar.selected_paths = moved_selection;
+            self.sidebar.focused_path = Some(reveal_path.clone());
+            self.sidebar.selection_anchor = Some(reveal_path);
         }
         cx.notify();
     }

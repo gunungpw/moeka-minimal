@@ -268,12 +268,9 @@ pub struct EditorView {
     pub(crate) table_source: Option<table_source::TableSource>,
     pub(crate) image_cache: HashMap<String, Option<Arc<RenderImage>>>,
     pub(crate) retired_images: Vec<Arc<RenderImage>>,
-    pub(crate) sidebar_root: PathBuf,
+    pub(crate) sidebar: sidebar_state::SidebarState,
     pub(crate) expanded_dirs: HashSet<PathBuf>,
-    /// All selected sidebar paths.
-    pub(crate) selected_sidebar_paths: HashSet<PathBuf>,
     pub(crate) current_file_path: Option<PathBuf>,
-    pub(crate) sidebar_error: Option<sidebar_tree::SidebarFsError>,
     pub(crate) tabs: Vec<OpenTab>,
     pub(crate) tab_layout_cache: HashMap<String, (LineDisplayCache, f32)>,
     pub(crate) active_tab_id: Option<String>,
@@ -339,8 +336,6 @@ pub struct EditorView {
     pub(crate) context_menu_opacity_target: f32,
     pub(crate) context_menu_opacity_epoch: usize,
     pub(crate) context_menu_opacity_task: Option<Task<()>>,
-    pub(crate) sidebar_edit: Option<SidebarEditMode>,
-    pub(crate) sidebar_edit_blur_sub: Option<gpui::Subscription>,
     pub(crate) file_clipboard: Option<FileClipboard>,
     pub(crate) resource_clipboard: Option<ResourceClipboard>,
     pub(crate) multi_cursor_clipboard: Option<MultiCursorClipboard>,
@@ -401,19 +396,12 @@ pub struct EditorView {
     pub(crate) pending_editor_scrollbar_drag_position: Option<Point<Pixels>>,
     pub(crate) editor_scrollbar_drag_task: Option<Task<()>>,
     pub(crate) panel_scrollbars: HashMap<PanelScrollbarKind, PanelScrollbarState>,
-    pub(crate) sidebar_custom_width: Option<f32>,
     /// Time of the last grouped typing checkpoint, used to coalesce rapid
     /// single-character edits into a single undo step (time-interval grouping).
     pub(crate) last_typing_checkpoint_time: Option<Instant>,
     /// Predicted cursor offset after the last grouped typing checkpoint. A new
     /// edit is only coalesced if it continues contiguously from this offset.
     pub(crate) last_typing_checkpoint_offset: Option<usize>,
-    pub(crate) sidebar_resizing: bool,
-    pub(crate) sidebar_display_width: f32,
-    pub(crate) sidebar_layout_width: f32,
-    pub(crate) sidebar_width_target: f32,
-    pub(crate) sidebar_width_epoch: usize,
-    pub(crate) sidebar_width_task: Option<Task<()>>,
     pub(crate) heading_submenu_open: bool,
     pub(crate) slash_menu_start: Option<usize>,
     pub(crate) slash_menu_anchor: Option<SlashMenuAnchor>,
@@ -425,7 +413,6 @@ pub struct EditorView {
     pub(crate) wiki_link_recent_task: Option<Task<()>>,
     pub(crate) wiki_link_search_task: Option<Task<()>>,
     pub(crate) menu_selected_index: usize,
-    pub(crate) sidebar_visible: bool,
     pub(crate) editor_left_aligned: bool,
     pub(crate) reading_mode: bool,
     pub(crate) source_mode: bool,
@@ -444,56 +431,13 @@ pub struct EditorView {
     pub(crate) session_restore: session_store::SessionRestoreState,
     pub(crate) pending_close_tab_ids: Vec<String>,
     pub(crate) close_tab_return_to: Option<String>,
-    /// Last selected sidebar path, which owns focus.
-    pub(crate) focused_sidebar_path: Option<PathBuf>,
-    pub(crate) suppress_next_sidebar_sync_path: Option<PathBuf>,
-    /// Anchor for a contiguous Shift selection.
-    pub(crate) sidebar_selection_anchor: Option<PathBuf>,
-    pub(crate) sidebar_sort_mode: SidebarSortMode,
     pub(crate) file_list_display_mode: FileListDisplayMode,
-    pub(crate) sidebar_starred_collapsed: bool,
-    pub(crate) sidebar_starred_scroll_handle: ScrollHandle,
     pub(crate) focused_starred_path: Option<PathBuf>,
     /// Keyboard focus on the notes-folder header row (the one folder root).
     pub(crate) focused_workspace_root: Option<PathBuf>,
-    /// Drag-hover target directory, used only for highlighting.
-    pub(crate) sidebar_drag_hover_target: Option<PathBuf>,
-    /// Drag-hover directory awaiting delayed expansion.
-    pub(crate) sidebar_drag_expand_hover_dir: Option<PathBuf>,
-    /// Child hit position for the current drag move; prevents the tree from clearing hover in the same frame.
-    pub(crate) sidebar_drag_child_hover_position: Option<(f32, f32)>,
-    /// Autoscroll task for dragging near the visible sidebar edge.
-    pub(crate) sidebar_drag_scroll_task: Option<Task<()>>,
     pub(crate) selection_drag_scroll_task: Option<Task<()>>,
     pub(crate) selection_drag_position: Option<Point<Pixels>>,
     pub(crate) suppress_fold_for_empty_selection_drag: bool,
-    /// Delayed drag-hover expansion task.
-    pub(crate) sidebar_drag_expand_task: Option<Task<()>>,
-    /// Directories automatically expanded on drag hover and eligible to collapse afterward.
-    pub(crate) sidebar_drag_auto_expanded_dirs: HashSet<PathBuf>,
-    /// Shared so the render path can take a handle per frame instead of deep
-    /// copying every entry (and its `PathBuf`) on each repaint.
-    pub(crate) sidebar_items_cache: Rc<Vec<SidebarItem>>,
-    sidebar_filter: sidebar_filter::SidebarFilter,
-    sidebar_motion_view: Option<gpui::Entity<sidebar_motion::SidebarMotionView>>,
-    sidebar_tree_motion: Option<sidebar_motion::TreeMotion>,
-    sidebar_starred_motion: Option<sidebar_motion::StarredMotion>,
-    sidebar_guide_cache: Option<(Rc<Vec<SidebarItem>>, Rc<Vec<HashSet<usize>>>)>,
-    pub(crate) sidebar_items_dirty: bool,
-    pub(crate) sidebar_directory_children:
-        HashMap<PathBuf, Vec<sidebar_tree::SidebarDirectoryChild>>,
-    pub(crate) sidebar_directory_loading: HashSet<PathBuf>,
-    pub(crate) sidebar_directory_epoch: usize,
-    pub(crate) sidebar_directory_refresh_pending: bool,
-    /// Markdown file count directly inside each directory, shown as a badge
-    /// next to FileTree directory rows while the FileList pane is open.
-    pub(crate) sidebar_dir_file_counts: HashMap<PathBuf, usize>,
-    pub(crate) sidebar_dir_file_counts_loading: HashSet<PathBuf>,
-    pub(crate) sidebar_dir_file_counts_dirty: HashSet<PathBuf>,
-    pub(crate) sidebar_scroll_handle: ScrollHandle,
-    pub(crate) pending_sidebar_scroll_top: Rc<Cell<Option<f32>>>,
-    pub(crate) pending_sidebar_scroll_anchor: Option<PendingSidebarScrollAnchor>,
-    pub(crate) pending_sidebar_reveal_path: Option<PathBuf>,
     pub(crate) tab_bar_scroll_handle: ScrollHandle,
     /// FileList pane (right of the file tree): current directory and cached items.
     pub(crate) file_list_dir: PathBuf,
@@ -522,9 +466,6 @@ pub struct EditorView {
     /// When set, the pending FileList reveal centers the row instead of only
     /// bringing it minimally into view ("reveal in tree" navigation).
     pub(crate) file_list_pending_reveal_centered: bool,
-    /// True while the active `sidebar_edit` (create/rename input) should render
-    /// inside the FileList pane instead of the file tree.
-    pub(crate) sidebar_edit_in_file_list: bool,
     /// True when the currently open sidebar context menu was opened from a
     /// FileList item (used to route the follow-up rename/create input row).
     pub(crate) file_list_menu_origin: bool,
@@ -1027,11 +968,54 @@ impl EditorView {
             table_source: None,
             image_cache: HashMap::new(),
             retired_images: Vec::new(),
-            sidebar_root: sidebar_root.clone(),
+            sidebar: sidebar_state::SidebarState {
+                root: sidebar_root.clone(),
+                selected_paths: HashSet::new(),
+                error: sidebar_error,
+                edit: None,
+                edit_blur_sub: None,
+                custom_width: None,
+                resizing: false,
+                display_width: 0.0,
+                layout_width: 0.0,
+                width_target: 0.0,
+                width_epoch: 0,
+                width_task: None,
+                visible: false,
+                focused_path: None,
+                suppress_next_sync_path: None,
+                selection_anchor: None,
+                sort_mode: app_settings.sidebar_sort_mode(),
+                starred_collapsed: false,
+                starred_scroll_handle: ScrollHandle::new(),
+                drag_hover_target: None,
+                drag_expand_hover_dir: None,
+                drag_child_hover_position: None,
+                drag_scroll_task: None,
+                drag_expand_task: None,
+                drag_auto_expanded_dirs: HashSet::new(),
+                items_cache: Rc::new(Vec::new()),
+                filter: sidebar_filter::SidebarFilter::default(),
+                motion_view: None,
+                tree_motion: None,
+                starred_motion: None,
+                guide_cache: None,
+                items_dirty: true,
+                directory_children: HashMap::new(),
+                directory_loading: HashSet::new(),
+                dir_file_counts: HashMap::new(),
+                dir_file_counts_loading: HashSet::new(),
+                dir_file_counts_dirty: HashSet::new(),
+                directory_epoch: 0,
+                directory_refresh_pending: false,
+                scroll_handle: ScrollHandle::new(),
+                pending_scroll_top: Rc::new(Cell::new(None)),
+                pending_scroll_anchor: None,
+                pending_reveal_path: None,
+                edit_in_file_list: false,
+            },
             expanded_dirs,
-            selected_sidebar_paths: HashSet::new(),
             current_file_path: None,
-            sidebar_error,
             tabs: vec![welcome_tab],
             tab_layout_cache: HashMap::new(),
             active_tab_id: Some(WELCOME_TAB_ID.to_string()),
@@ -1093,8 +1077,6 @@ impl EditorView {
             context_menu_opacity_target: 0.0,
             context_menu_opacity_epoch: 0,
             context_menu_opacity_task: None,
-            sidebar_edit: None,
-            sidebar_edit_blur_sub: None,
             file_clipboard: None,
             resource_clipboard: None,
             multi_cursor_clipboard: None,
@@ -1162,15 +1144,8 @@ impl EditorView {
                     )
                 })
                 .collect(),
-            sidebar_custom_width: None,
             last_typing_checkpoint_time: None,
             last_typing_checkpoint_offset: None,
-            sidebar_resizing: false,
-            sidebar_display_width: 0.0,
-            sidebar_layout_width: 0.0,
-            sidebar_width_target: 0.0,
-            sidebar_width_epoch: 0,
-            sidebar_width_task: None,
             heading_submenu_open: false,
             menu_selected_index: 0,
             slash_menu_start: None,
@@ -1182,7 +1157,6 @@ impl EditorView {
             wiki_link_search_results: Vec::new(),
             wiki_link_recent_task: None,
             wiki_link_search_task: None,
-            sidebar_visible: false,
             editor_left_aligned: app_settings.default_left_align,
             reading_mode: false,
             source_mode: false,
@@ -1201,42 +1175,12 @@ impl EditorView {
             session_restore: Default::default(),
             pending_close_tab_ids: Vec::new(),
             close_tab_return_to: None,
-            focused_sidebar_path: None,
-            suppress_next_sidebar_sync_path: None,
-            sidebar_selection_anchor: None,
-            sidebar_sort_mode: app_settings.sidebar_sort_mode(),
             file_list_display_mode: app_settings.file_list_display_mode(),
-            sidebar_starred_collapsed: false,
-            sidebar_starred_scroll_handle: ScrollHandle::new(),
             focused_starred_path: None,
             focused_workspace_root: None,
-            sidebar_drag_hover_target: None,
-            sidebar_drag_expand_hover_dir: None,
-            sidebar_drag_child_hover_position: None,
-            sidebar_drag_scroll_task: None,
             selection_drag_scroll_task: None,
             selection_drag_position: None,
             suppress_fold_for_empty_selection_drag: false,
-            sidebar_drag_expand_task: None,
-            sidebar_drag_auto_expanded_dirs: HashSet::new(),
-            sidebar_items_cache: Rc::new(Vec::new()),
-            sidebar_filter: sidebar_filter::SidebarFilter::default(),
-            sidebar_motion_view: None,
-            sidebar_tree_motion: None,
-            sidebar_starred_motion: None,
-            sidebar_guide_cache: None,
-            sidebar_items_dirty: true,
-            sidebar_directory_children: HashMap::new(),
-            sidebar_directory_loading: HashSet::new(),
-            sidebar_dir_file_counts: HashMap::new(),
-            sidebar_dir_file_counts_loading: HashSet::new(),
-            sidebar_dir_file_counts_dirty: HashSet::new(),
-            sidebar_directory_epoch: 0,
-            sidebar_directory_refresh_pending: false,
-            sidebar_scroll_handle: ScrollHandle::new(),
-            pending_sidebar_scroll_top: Rc::new(Cell::new(None)),
-            pending_sidebar_scroll_anchor: None,
-            pending_sidebar_reveal_path: None,
             tab_bar_scroll_handle: ScrollHandle::new(),
             file_list_dir: PathBuf::new(),
             file_list_items: Vec::new(),
@@ -1260,7 +1204,6 @@ impl EditorView {
             file_list_resize_grab_offset_x: 0.0,
             file_list_pending_reveal_path: None,
             file_list_pending_reveal_centered: false,
-            sidebar_edit_in_file_list: false,
             file_list_menu_origin: false,
             _watcher_task: None,
             temp_save_tasks: HashMap::new(),
@@ -1457,7 +1400,7 @@ impl EditorView {
             if restore_session {
                 session_store::restore_session(&mut this, cx);
             }
-            this.sidebar_starred_collapsed = this.app_settings.starred_collapsed;
+            this.sidebar.starred_collapsed = this.app_settings.starred_collapsed;
             if this.decorations.is_empty() {
                 this.reparse();
             }
@@ -1785,7 +1728,7 @@ impl EditorView {
         self.image_cache.insert(path.clone(), None);
         let source = navigation_io::DocumentContext::capture(self);
         let current_file = self.current_file_path.clone();
-        let workspace_root = self.sidebar_root.clone();
+        let workspace_root = self.sidebar.root.clone();
         let workspaces = if workspace_root.as_os_str().is_empty() {
             Vec::new()
         } else {
@@ -2002,7 +1945,7 @@ impl EditorView {
             let styles = self.search_menu_text_input_styles();
             editor.update(cx, |input, cx| input.set_styles(styles, cx));
         }
-        if let Some(sidebar_edit) = &self.sidebar_edit {
+        if let Some(sidebar_edit) = &self.sidebar.edit {
             let styles = self.sidebar_edit_text_input_styles();
             sidebar_edit
                 .editor()
@@ -2141,14 +2084,14 @@ impl EditorView {
             loop {
                 let Ok(request) = this.update(cx, |editor, _| {
                     let mut directories = HashSet::new();
-                    if !editor.sidebar_root.as_os_str().is_empty() {
-                        directories.insert(editor.sidebar_root.clone());
+                    if !editor.sidebar.root.as_os_str().is_empty() {
+                        directories.insert(editor.sidebar.root.clone());
                         for dir in &editor.expanded_dirs {
-                            if dir.starts_with(&editor.sidebar_root) && directories.len() < 64 {
+                            if dir.starts_with(&editor.sidebar.root) && directories.len() < 64 {
                                 directories.insert(dir.clone());
                             }
                         }
-                        for item in editor.sidebar_items_cache.iter() {
+                        for item in editor.sidebar.items_cache.iter() {
                             if item.is_dir && directories.len() < 64 {
                                 directories.insert(item.path.clone());
                             }
@@ -2162,7 +2105,7 @@ impl EditorView {
                         })
                         .flatten();
                     file_watch::WatchRequest {
-                        root: editor.sidebar_root.clone(),
+                        root: editor.sidebar.root.clone(),
                         directories,
                         file_list_dir,
                         documents: editor
@@ -2187,7 +2130,7 @@ impl EditorView {
                     });
                 if this
                     .update(cx, |editor, cx| {
-                        if editor.sidebar_root != root {
+                        if editor.sidebar.root != root {
                             watcher.request_rescan();
                             return;
                         }
@@ -2260,7 +2203,7 @@ impl EditorView {
     }
 
     fn path_contains_ignored_workspace_component(&self, path: &Path) -> bool {
-        let Ok(relative_path) = path.strip_prefix(&self.sidebar_root) else {
+        let Ok(relative_path) = path.strip_prefix(&self.sidebar.root) else {
             return false;
         };
 
@@ -2320,7 +2263,7 @@ impl EditorView {
     ) {
         let mut renamed_any = false;
         for (from, to) in Self::fs_rename_mappings(events) {
-            if from.starts_with(&self.sidebar_root) {
+            if from.starts_with(&self.sidebar.root) {
                 self.rewrite_open_tab_paths_after_move(&from, &to);
                 renamed_any = true;
             }
@@ -2425,7 +2368,7 @@ impl EditorView {
 
     pub(crate) fn handle_fs_events(&mut self, changed_paths: &[PathBuf], cx: &mut Context<Self>) {
         let changed_paths = changed_paths.to_vec();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if changed_paths.is_empty()
             || file_watch::operation_suppressed("Refresh changed files", &root)
         {
@@ -2445,7 +2388,7 @@ impl EditorView {
                 })
                 .await;
             this.update(cx, |editor, cx| {
-                if editor.sidebar_root != root {
+                if editor.sidebar.root != root {
                     return;
                 }
                 match observed {
@@ -2487,7 +2430,7 @@ impl EditorView {
         let mut changed_paths_in_workspace = Vec::new();
         let mut seen_paths_in_workspace = HashSet::new();
         for path in changed_paths.iter().map(PathBuf::as_path) {
-            if self.sidebar_root.as_os_str().is_empty() || !path.starts_with(&self.sidebar_root) {
+            if self.sidebar.root.as_os_str().is_empty() || !path.starts_with(&self.sidebar.root) {
                 continue;
             }
             if self.is_internal_temp_change_path(path) {
@@ -3205,7 +3148,7 @@ impl EditorView {
             .clone();
         let source_context = navigation_io::DocumentContext::capture(self);
         let fallback_text = item.text();
-        let workspace_root = self.sidebar_root.clone();
+        let workspace_root = self.sidebar.root.clone();
         let pane_id = self.current_pane_id();
         let tab_id = self.active_tab_id.clone();
         let cursor_offset = self.cursor.offset;
@@ -3281,7 +3224,7 @@ impl EditorView {
             return;
         };
         let current_file = current_file.to_path_buf();
-        let workspace_root = self.sidebar_root.clone();
+        let workspace_root = self.sidebar.root.clone();
         let policy = self.app_settings.attachment_policy();
         let bookmark = self
             .app_settings
@@ -5735,7 +5678,7 @@ impl EditorView {
         if (clamped - self.ui_scale).abs() < f32::EPSILON {
             return;
         }
-        if let Some(ref mut w) = self.sidebar_custom_width {
+        if let Some(ref mut w) = self.sidebar.custom_width {
             *w = *w * (clamped / self.ui_scale);
         }
         if let Some(ref mut w) = self.file_list_custom_width {
@@ -6520,7 +6463,7 @@ impl EditorView {
         let selected_text = self.buffer.text_for_range(range.clone()).to_string();
         let pane_id = self.current_pane_id();
         let tab_id = self.active_tab_id.clone();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let source = self
             .current_file_path
             .clone()

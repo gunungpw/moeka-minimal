@@ -185,7 +185,7 @@ pub(super) fn filter_match_ranges(name: &str, query: &str) -> Vec<Range<usize>> 
 
 impl EditorView {
     pub(super) fn sidebar_filter_match_ranges(&self, name: &str) -> Vec<Range<usize>> {
-        filter_match_ranges(name, &self.sidebar_filter.query)
+        filter_match_ranges(name, &self.sidebar.filter.query)
     }
 
     pub(super) fn focus_sidebar_filter(
@@ -193,10 +193,10 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_visible = true;
+        self.sidebar.visible = true;
         self.sync_sidebar_width_animation(cx);
         self.ensure_sidebar_filter_input(cx);
-        if let Some(input) = &self.sidebar_filter.input {
+        if let Some(input) = &self.sidebar.filter.input {
             let handle = input.read(cx).focus_handle.clone();
             handle.focus(window, cx);
         }
@@ -204,17 +204,17 @@ impl EditorView {
     }
 
     pub(super) fn invalidate_sidebar_filter_index(&mut self) {
-        self.sidebar_filter.cancel.store(true, Ordering::Relaxed);
-        self.sidebar_filter.generation = self.sidebar_filter.generation.wrapping_add(1);
-        self.sidebar_filter.index = None;
-        self.sidebar_filter.requested_epoch = None;
+        self.sidebar.filter.cancel.store(true, Ordering::Relaxed);
+        self.sidebar.filter.generation = self.sidebar.filter.generation.wrapping_add(1);
+        self.sidebar.filter.index = None;
+        self.sidebar.filter.requested_epoch = None;
     }
     pub(super) fn sidebar_filter_active(&self) -> bool {
-        !self.sidebar_filter.query.is_empty()
+        !self.sidebar.filter.query.is_empty()
     }
 
     pub(super) fn sync_sidebar_filter_input(&self, cx: &mut Context<Self>) {
-        if let Some(input) = &self.sidebar_filter.input {
+        if let Some(input) = &self.sidebar.filter.input {
             let styles = self
                 .styles
                 .input_styles(crate::style::InputRole::SidebarFilter, self.ui_scale);
@@ -227,25 +227,25 @@ impl EditorView {
     }
 
     pub(super) fn reset_sidebar_filter(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_filter.cancel.store(true, Ordering::Relaxed);
-        self.sidebar_filter.generation = self.sidebar_filter.generation.wrapping_add(1);
-        self.sidebar_filter.query.clear();
-        self.sidebar_filter.index = None;
-        self.sidebar_filter.requested_epoch = None;
-        self.sidebar_filter.debounce = None;
-        self.sidebar_filter.matches.clear();
-        self.sidebar_filter.collapsed.clear();
-        self.sidebar_filter.items = Rc::new(Vec::new());
-        if let Some(input) = &self.sidebar_filter.input {
+        self.sidebar.filter.cancel.store(true, Ordering::Relaxed);
+        self.sidebar.filter.generation = self.sidebar.filter.generation.wrapping_add(1);
+        self.sidebar.filter.query.clear();
+        self.sidebar.filter.index = None;
+        self.sidebar.filter.requested_epoch = None;
+        self.sidebar.filter.debounce = None;
+        self.sidebar.filter.matches.clear();
+        self.sidebar.filter.collapsed.clear();
+        self.sidebar.filter.items = Rc::new(Vec::new());
+        if let Some(input) = &self.sidebar.filter.input {
             input.update(cx, |input, cx| input.set_text("", cx));
         }
     }
 
     pub(super) fn toggle_filtered_directory(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.sidebar_filter.collapsed.insert(path.clone()) {
-            self.sidebar_filter.collapsed.remove(&path);
+        if !self.sidebar.filter.collapsed.insert(path.clone()) {
+            self.sidebar.filter.collapsed.remove(&path);
         }
-        self.sidebar_filter.rebuild_visible();
+        self.sidebar.filter.rebuild_visible();
         cx.notify();
     }
 
@@ -254,8 +254,9 @@ impl EditorView {
         collapsed: bool,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_filter.collapsed = if collapsed {
-            self.sidebar_filter
+        self.sidebar.filter.collapsed = if collapsed {
+            self.sidebar
+                .filter
                 .matches
                 .iter()
                 .filter(|item| item.is_dir)
@@ -265,32 +266,32 @@ impl EditorView {
             HashSet::new()
         };
         self.context_menu = None;
-        self.sidebar_filter.rebuild_visible();
+        self.sidebar.filter.rebuild_visible();
         cx.notify();
     }
 
     pub(super) fn ensure_sidebar_filter_current(&mut self, cx: &mut Context<Self>) {
         if self.sidebar_filter_active()
-            && self.sidebar_filter.requested_epoch != Some(self.sidebar_directory_epoch)
+            && self.sidebar.filter.requested_epoch != Some(self.sidebar.directory_epoch)
         {
             self.schedule_sidebar_filter(cx);
         }
     }
 
     fn schedule_sidebar_filter(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_filter.cancel.store(true, Ordering::Relaxed);
-        self.sidebar_filter.generation = self.sidebar_filter.generation.wrapping_add(1);
-        self.sidebar_filter.requested_epoch = Some(self.sidebar_directory_epoch);
-        self.sidebar_filter.debounce = None;
+        self.sidebar.filter.cancel.store(true, Ordering::Relaxed);
+        self.sidebar.filter.generation = self.sidebar.filter.generation.wrapping_add(1);
+        self.sidebar.filter.requested_epoch = Some(self.sidebar.directory_epoch);
+        self.sidebar.filter.debounce = None;
         if !self.sidebar_filter_active() {
-            self.sidebar_filter.collapsed.clear();
-            self.sidebar_filter.matches.clear();
-            self.sidebar_filter.items = Rc::new(Vec::new());
+            self.sidebar.filter.collapsed.clear();
+            self.sidebar.filter.matches.clear();
+            self.sidebar.filter.items = Rc::new(Vec::new());
             cx.notify();
             return;
         }
-        self.sidebar_tree_motion = None;
-        self.sidebar_filter.debounce = Some(cx.spawn(async move |this, cx| {
+        self.sidebar.tree_motion = None;
+        self.sidebar.filter.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(FILTER_DELAY).await;
             this.update(cx, |this, cx| this.start_sidebar_filter(cx))
                 .ok();
@@ -299,28 +300,29 @@ impl EditorView {
 
     fn start_sidebar_filter(&mut self, cx: &mut Context<Self>) {
         // A canceled mount-backed read keeps its slot until it really finishes.
-        if self.sidebar_filter.running || !self.sidebar_filter_active() {
+        if self.sidebar.filter.running || !self.sidebar_filter_active() {
             return;
         }
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if root.as_os_str().is_empty() {
             return;
         }
-        let epoch = self.sidebar_directory_epoch;
-        let generation = self.sidebar_filter.generation;
-        let query = self.sidebar_filter.query.clone();
-        let sort = self.sidebar_sort_mode;
-        let collapsed = self.sidebar_filter.collapsed.clone();
+        let epoch = self.sidebar.directory_epoch;
+        let generation = self.sidebar.filter.generation;
+        let query = self.sidebar.filter.query.clone();
+        let sort = self.sidebar.sort_mode;
+        let collapsed = self.sidebar.filter.collapsed.clone();
         let index = self
-            .sidebar_filter
+            .sidebar
+            .filter
             .index
             .as_ref()
             .filter(|(index_epoch, _)| *index_epoch == epoch)
             .map(|(_, index)| index.clone());
         let cancel = Arc::new(AtomicBool::new(false));
-        self.sidebar_filter.cancel = cancel.clone();
+        self.sidebar.filter.cancel = cancel.clone();
         let request = cancel.clone();
-        self.sidebar_filter.running = true;
+        self.sidebar.filter.running = true;
         cx.spawn(async move |this, cx| {
             let scan_root = root.clone();
             let background_collapsed = collapsed.clone();
@@ -349,22 +351,22 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if !Arc::ptr_eq(&this.sidebar_filter.cancel, &request) {
+                if !Arc::ptr_eq(&this.sidebar.filter.cancel, &request) {
                     return;
                 }
-                this.sidebar_filter.running = false;
-                let current = this.sidebar_root == root
-                    && this.sidebar_directory_epoch == epoch
-                    && this.sidebar_filter.generation == generation;
+                this.sidebar.filter.running = false;
+                let current = this.sidebar.root == root
+                    && this.sidebar.directory_epoch == epoch
+                    && this.sidebar.filter.generation == generation;
                 if current {
                     match result {
                         Ok(Some((index, items, visible))) => {
-                            this.sidebar_filter.index = Some((epoch, index));
-                            this.sidebar_filter.matches = items;
-                            if this.sidebar_filter.collapsed == collapsed {
-                                this.sidebar_filter.items = Rc::new(visible);
+                            this.sidebar.filter.index = Some((epoch, index));
+                            this.sidebar.filter.matches = items;
+                            if this.sidebar.filter.collapsed == collapsed {
+                                this.sidebar.filter.items = Rc::new(visible);
                             } else {
-                                this.sidebar_filter.rebuild_visible();
+                                this.sidebar.filter.rebuild_visible();
                             }
                             this.clear_sidebar_fs_error("Filter sidebar files", &root);
                         }
@@ -384,7 +386,8 @@ impl EditorView {
     }
 
     fn sidebar_filter_has_text(&self, cx: &gpui::App) -> bool {
-        self.sidebar_filter
+        self.sidebar
+            .filter
             .input
             .as_ref()
             .is_some_and(|input| !input.read(cx).text().is_empty())
@@ -392,17 +395,18 @@ impl EditorView {
 
     fn update_sidebar_filter_query(&mut self, cx: &mut Context<Self>) {
         let query = self
-            .sidebar_filter
+            .sidebar
+            .filter
             .input
             .as_ref()
             .map(|input| input.read(cx).text().trim().to_lowercase())
             .unwrap_or_default();
-        if self.sidebar_filter.query != query {
-            self.pending_sidebar_scroll_anchor = None;
-            self.pending_sidebar_scroll_top.set(None);
+        if self.sidebar.filter.query != query {
+            self.sidebar.pending_scroll_anchor = None;
+            self.sidebar.pending_scroll_top.set(None);
             self.active_sidebar_scrollbar_handle()
                 .set_offset(gpui::point(px(0.0), px(0.0)));
-            self.sidebar_filter.query = query;
+            self.sidebar.filter.query = query;
             self.schedule_sidebar_filter(cx);
         }
         cx.notify();
@@ -410,17 +414,17 @@ impl EditorView {
 
     fn clear_sidebar_filter(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         self.clear_sidebar_filter_text(cx);
-        if let Some(input) = &self.sidebar_filter.input {
+        if let Some(input) = &self.sidebar.filter.input {
             let handle = input.read(cx).focus_handle.clone();
             handle.focus(window, cx);
         }
     }
 
     pub(super) fn clear_sidebar_filter_text(&mut self, cx: &mut Context<Self>) {
-        if !self.sidebar_filter_has_text(cx) && self.sidebar_filter.query.is_empty() {
+        if !self.sidebar_filter_has_text(cx) && self.sidebar.filter.query.is_empty() {
             return;
         }
-        if let Some(input) = &self.sidebar_filter.input {
+        if let Some(input) = &self.sidebar.filter.input {
             input.update(cx, |input, cx| input.set_text("", cx));
         }
         self.update_sidebar_filter_query(cx);
@@ -444,7 +448,7 @@ impl EditorView {
                 ),
                 FILETREE_SEARCH_SVG_PATH,
             ))
-            .when_some(self.sidebar_filter.input.as_ref(), |this, input| {
+            .when_some(self.sidebar.filter.input.as_ref(), |this, input| {
                 this.child(div().flex_1().min_w(px(0.0)).child(input.clone()))
             })
             .when(self.sidebar_filter_has_text(cx), |this| {
@@ -464,7 +468,7 @@ impl EditorView {
     }
 
     pub(super) fn ensure_sidebar_filter_input(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar_filter.input.is_some() {
+        if self.sidebar.filter.input.is_some() {
             return;
         }
         let styles = self
@@ -472,9 +476,9 @@ impl EditorView {
             .input_styles(crate::style::InputRole::SidebarFilter, self.ui_scale);
         let placeholder = self.t(crate::i18n::TextKey::SidebarFilterPlaceholder);
         let input = cx.new(|cx| crate::text_input::TextInput::new(styles, placeholder, cx));
-        self.sidebar_filter.input = Some(input.clone());
+        self.sidebar.filter.input = Some(input.clone());
         cx.subscribe(&input, |this, input, event, cx| {
-            if this.sidebar_filter.input.as_ref() != Some(&input) {
+            if this.sidebar.filter.input.as_ref() != Some(&input) {
                 return;
             }
             match event {
@@ -691,12 +695,12 @@ mod tests {
         .map(PathBuf::from)
         .collect();
         let input = editor.update(cx, |editor, cx| {
-            editor.sidebar_root = "workspace".into();
+            editor.sidebar.root = "workspace".into();
             editor.app_settings.starred_files = stars.clone();
-            editor.sidebar_items_dirty = false;
-            editor.sidebar_items_cache = Rc::new(vec![entries()[7].item.clone()]);
+            editor.sidebar.items_dirty = false;
+            editor.sidebar.items_cache = Rc::new(vec![entries()[7].item.clone()]);
             editor.ensure_sidebar_filter_input(cx);
-            editor.sidebar_filter.input.clone().unwrap()
+            editor.sidebar.filter.input.clone().unwrap()
         });
         let (_, window_cx) = cx.add_window_view(|_, _| FilterHarness(editor.clone()));
         window_cx.run_until_parked();
@@ -778,7 +782,7 @@ mod tests {
                 assert!(input.read(cx).focus_handle.is_focused(window));
                 assert!(!editor.sidebar_filter_has_text(cx));
                 assert!(!editor.sidebar_filter_active());
-                assert!(editor.sidebar_filter.debounce.is_none());
+                assert!(editor.sidebar.filter.debounce.is_none());
                 assert_eq!(editor.visible_starred_sidebar_files().len(), 4);
             });
             window_cx.update(|_, cx| {
@@ -812,7 +816,7 @@ mod tests {
                 );
                 assert_eq!(editor.sidebar_filter_active(), blur);
                 if !blur {
-                    assert!(editor.sidebar_filter.debounce.is_none());
+                    assert!(editor.sidebar.filter.debounce.is_none());
                     assert_eq!(editor.visible_starred_sidebar_files().len(), 4);
                 }
                 assert_eq!(input.read(cx).focus_handle.is_focused(window), !blur);
@@ -850,12 +854,12 @@ mod tests {
         let editor = cx
             .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, false, Some(""), false)));
         let input = editor.update(cx, |editor, cx| {
-            editor.sidebar_root = "workspace".into();
-            editor.expanded_dirs = HashSet::from([editor.sidebar_root.clone()]);
-            editor.sidebar_items_dirty = false;
-            editor.sidebar_items_cache = Rc::new(vec![entries()[7].item.clone()]);
+            editor.sidebar.root = "workspace".into();
+            editor.expanded_dirs = HashSet::from([editor.sidebar.root.clone()]);
+            editor.sidebar.items_dirty = false;
+            editor.sidebar.items_cache = Rc::new(vec![entries()[7].item.clone()]);
             editor.ensure_sidebar_filter_input(cx);
-            editor.sidebar_filter.input.clone().unwrap()
+            editor.sidebar.filter.input.clone().unwrap()
         });
         for query in ["n", "no", "note"] {
             input.update(cx, |input, cx| {
@@ -864,18 +868,18 @@ mod tests {
             });
         }
         editor.update(cx, |editor, _| {
-            assert_eq!(editor.sidebar_filter.query, "note");
-            assert!(!editor.sidebar_filter.running);
-            assert!(editor.sidebar_filter.debounce.is_some());
+            assert_eq!(editor.sidebar.filter.query, "note");
+            assert!(!editor.sidebar.filter.running);
+            assert!(editor.sidebar.filter.debounce.is_some());
         });
         cx.executor().run_until_parked();
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(149));
         cx.executor().run_until_parked();
         editor.update(cx, |editor, cx| {
-            assert!(!editor.sidebar_filter.running);
+            assert!(!editor.sidebar.filter.running);
             let original_expanded = editor.expanded_dirs.clone();
-            editor.sidebar_filter.matches = entries().into_iter().map(|entry| entry.item).collect();
+            editor.sidebar.filter.matches = entries().into_iter().map(|entry| entry.item).collect();
             editor.toggle_filtered_directory("a".into(), cx);
             assert_eq!(editor.expanded_dirs, original_expanded);
             editor.collapse_all_dirs(cx);
@@ -889,7 +893,7 @@ mod tests {
             cx.emit(crate::text_input::TextInputEvent::Changed);
         });
         editor.update(cx, |editor, _| {
-            assert!(editor.sidebar_filter.debounce.is_none());
+            assert!(editor.sidebar.filter.debounce.is_none());
             assert!(!editor.sidebar_filter_active());
             assert_eq!(editor.sidebar_items()[0].name, "root.md");
         });
@@ -898,15 +902,15 @@ mod tests {
             cx.emit(crate::text_input::TextInputEvent::Changed);
         });
         editor.update(cx, |editor, cx| {
-            let generation = editor.sidebar_filter.generation;
+            let generation = editor.sidebar.filter.generation;
             editor.invalidate_sidebar_filter_index();
-            assert!(editor.sidebar_filter.generation != generation);
-            assert!(editor.sidebar_filter.cancel.load(Ordering::Relaxed));
+            assert!(editor.sidebar.filter.generation != generation);
+            assert!(editor.sidebar.filter.cancel.load(Ordering::Relaxed));
             editor.reset_sidebar_filter(cx);
             assert_eq!(input.read(cx).text(), "");
             assert!(!editor.sidebar_filter_active());
-            assert!(editor.sidebar_filter.index.is_none());
-            assert!(editor.sidebar_filter.debounce.is_none());
+            assert!(editor.sidebar.filter.index.is_none());
+            assert!(editor.sidebar.filter.debounce.is_none());
         });
     }
 }

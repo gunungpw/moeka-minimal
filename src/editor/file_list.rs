@@ -864,7 +864,7 @@ impl EditorView {
     /// Rendered width of the FileList pane. Follows the sidebar show/hide
     /// animation proportionally.
     pub(crate) fn file_list_width(&self) -> f32 {
-        if self.sidebar_root.as_os_str().is_empty() {
+        if self.sidebar.root.as_os_str().is_empty() {
             return 0.0;
         }
         let sidebar_target = self.sidebar_target_width();
@@ -891,7 +891,7 @@ impl EditorView {
     /// Lexically constrain selection to the workspace. The asynchronous load
     /// validates availability; render must not stat a network mount.
     pub(crate) fn file_list_effective_dir(&self) -> PathBuf {
-        effective_file_list_dir(&self.sidebar_root, &self.file_list_dir)
+        effective_file_list_dir(&self.sidebar.root, &self.file_list_dir)
     }
 
     /// Points the FileList at `path` (a directory, or the parent when given a
@@ -911,7 +911,7 @@ impl EditorView {
         is_dir: bool,
         cx: &mut Context<Self>,
     ) {
-        let dir = file_list_dir_for_entry(&self.sidebar_root, path, is_dir);
+        let dir = file_list_dir_for_entry(&self.sidebar.root, path, is_dir);
         if !is_dir && is_markdown_file(path) {
             self.pending_file_list_scroll_top.set(None);
             self.file_list_pending_reveal_path = Some(path.to_path_buf());
@@ -938,7 +938,7 @@ impl EditorView {
         if !self.file_list_dirty
             && (self.file_list_task.is_some()
                 || self.file_list_loaded_dir.as_deref() == Some(dir.as_path())
-                || self.sidebar_error.is_some())
+                || self.sidebar.error.is_some())
         {
             return;
         }
@@ -953,9 +953,9 @@ impl EditorView {
         self.file_list_images.retain(|_, image| image.is_some());
         self.file_list_detail_task = None;
         let epoch = self.file_list_epoch;
-        let sort_mode = self.sidebar_sort_mode;
+        let sort_mode = self.sidebar.sort_mode;
         let loaded_dir = dir.clone();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let task = cx.spawn(async move |this, cx| {
             let background_dir = loaded_dir.clone();
             let items = crate::platform::fs_task::run(
@@ -965,7 +965,7 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.file_list_epoch != epoch || this.sidebar_root != root {
+                if this.file_list_epoch != epoch || this.sidebar.root != root {
                     return;
                 }
                 this.file_list_task = None;
@@ -1022,7 +1022,7 @@ impl EditorView {
         }
 
         let epoch = self.file_list_epoch;
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let dir = self.file_list_effective_dir();
         self.file_list_detail_task = Some(cx.spawn(async move |this, cx| {
             let details = crate::platform::fs_task::run_background(
@@ -1048,7 +1048,7 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.file_list_epoch != epoch || this.sidebar_root != root {
+                if this.file_list_epoch != epoch || this.sidebar.root != root {
                     return;
                 }
                 this.file_list_detail_task = None;
@@ -1127,7 +1127,7 @@ impl EditorView {
         }
 
         let epoch = self.file_list_epoch;
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let dir = self.file_list_effective_dir();
         self.file_list_detail_task = Some(cx.spawn(async move |this, cx| {
             let details = crate::platform::fs_task::run_background(
@@ -1137,7 +1137,7 @@ impl EditorView {
             )
             .await;
             this.update(cx, |this, cx| {
-                if this.file_list_epoch != epoch || this.sidebar_root != root {
+                if this.file_list_epoch != epoch || this.sidebar.root != root {
                     return;
                 }
                 this.file_list_detail_task = None;
@@ -1182,7 +1182,7 @@ impl EditorView {
     fn render_file_list_header(&self, dir: &Path, cx: &mut Context<Self>) -> AnyElement {
         self.render_resource_file_list_header(
             moeka_fs::path::ResourcePath::local(dir),
-            dir == self.sidebar_root.as_path(),
+            dir == self.sidebar.root.as_path(),
             self.file_list_items.len(),
             cx,
         )
@@ -1302,7 +1302,7 @@ impl EditorView {
         }
 
         for image_path in &details.image_paths {
-            let cache_key = FileListImageKey::new(&self.sidebar_root, item, image_path);
+            let cache_key = FileListImageKey::new(&self.sidebar.root, item, image_path);
             match self.file_list_images.get(&cache_key) {
                 Some(Some(image)) => {
                     let image_size = self.scaled(self.file_list_item_content_height_px());
@@ -1348,7 +1348,7 @@ impl EditorView {
         }
 
         self.file_list_images.insert(cache_key.clone(), None);
-        let workspace_root = self.sidebar_root.clone();
+        let workspace_root = self.sidebar.root.clone();
         let workspaces = if workspace_root.as_os_str().is_empty() {
             Vec::new()
         } else {
@@ -1361,7 +1361,7 @@ impl EditorView {
             let maybe_image = loop {
                 if !this
                     .update(cx, |editor, _| {
-                        editor.sidebar_root == workspace_root && editor.file_list_epoch == epoch
+                        editor.sidebar.root == workspace_root && editor.file_list_epoch == epoch
                     })
                     .unwrap_or(false)
                 {
@@ -1417,7 +1417,7 @@ impl EditorView {
             };
 
             this.update(cx, |this, cx| {
-                if this.sidebar_root != workspace_root
+                if this.sidebar.root != workspace_root
                     || this.file_list_epoch != epoch
                     || !this
                         .file_list_items
@@ -1495,7 +1495,7 @@ impl EditorView {
             ss.file_row(),
             self.file_list_item_height_px(),
             item.selected,
-            self.sidebar_resizing || self.file_list_resizing,
+            self.sidebar.resizing || self.file_list_resizing,
             self.ui_scale,
         )
         .child(
@@ -1584,8 +1584,8 @@ impl EditorView {
     }
 
     fn render_file_list_item(&mut self, item: &FileListItem, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(SidebarEditMode::Rename { path, editor }) = &self.sidebar_edit
-            && self.sidebar_edit_in_file_list
+        if let Some(SidebarEditMode::Rename { path, editor }) = &self.sidebar.edit
+            && self.sidebar.edit_in_file_list
             && path == &item.path
         {
             return self.render_file_list_edit_row(editor);
@@ -1594,8 +1594,9 @@ impl EditorView {
         let thumbnail = self.file_list_item_image(item, cx);
         let click_path = path.clone();
         let context_menu_path = path.clone();
-        let mut drag_paths = if self.selected_sidebar_paths.contains(&path) {
-            self.selected_sidebar_paths
+        let mut drag_paths = if self.sidebar.selected_paths.contains(&path) {
+            self.sidebar
+                .selected_paths
                 .iter()
                 .cloned()
                 .collect::<Vec<_>>()
@@ -1634,7 +1635,7 @@ impl EditorView {
                     // sidebar sync: activating the tab should reveal the
                     // file in the FileTree so the two panes stay linked.
                     if event.click_count() >= 2 {
-                        this.focused_sidebar_path = None;
+                        this.sidebar.focused_path = None;
                         this.focused_workspace_root = None;
                         this.open_path_in_permanent_tab(click_path.clone(), true, cx);
                         this.move_cursor_to_first_line_end();
@@ -1652,14 +1653,14 @@ impl EditorView {
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
-                if !this.selected_sidebar_paths.contains(&context_menu_path) {
+                if !this.sidebar.selected_paths.contains(&context_menu_path) {
                     this.select_file_list_resource(
                         &moeka_fs::path::ResourcePath::local(&context_menu_path),
                         false,
                         false,
                     );
                 }
-                this.focused_sidebar_path = Some(context_menu_path.clone());
+                this.sidebar.focused_path = Some(context_menu_path.clone());
                 this.open_file_tree_resource_context_menu(
                     moeka_fs::path::ResourcePath::local(&context_menu_path),
                     false,
@@ -1670,7 +1671,7 @@ impl EditorView {
                 this.file_list_menu_origin = true;
             }),
         )
-        .when(!self.sidebar_resizing && !self.file_list_resizing, |this| {
+        .when(!self.sidebar.resizing && !self.file_list_resizing, |this| {
             let ghost_style = self.styles.drag_preview(false, self.ui_scale);
             this.on_drag(
                 DraggedSidebarItems { paths: drag_paths },
@@ -1693,9 +1694,9 @@ impl EditorView {
         let ss = self.styles.sidebar.clone();
         let dir = self.file_list_effective_dir();
 
-        let create_editor = match &self.sidebar_edit {
+        let create_editor = match &self.sidebar.edit {
             Some(SidebarEditMode::CreateFile { parent, editor })
-                if self.sidebar_edit_in_file_list && *parent == dir =>
+                if self.sidebar.edit_in_file_list && *parent == dir =>
             {
                 Some(editor.clone())
             }

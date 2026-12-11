@@ -25,13 +25,13 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = directory.path().to_path_buf();
-                editor.expanded_dirs.insert(editor.sidebar_root.clone());
-                editor.selected_sidebar_paths.insert(source.clone());
-                editor.sidebar_visible = true;
+                editor.sidebar.root = directory.path().to_path_buf();
+                editor.expanded_dirs.insert(editor.sidebar.root.clone());
+                editor.sidebar.selected_paths.insert(source.clone());
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                editor.sidebar_items_cache = Rc::new(vec![
+                editor.sidebar.items_cache = Rc::new(vec![
                     SidebarItem {
                         name: "source.md".into(),
                         path: source.clone(),
@@ -47,7 +47,7 @@ mod tests {
                         is_expanded: false,
                     },
                 ]);
-                editor.sidebar_items_dirty = false;
+                editor.sidebar.items_dirty = false;
                 editor
             })
         });
@@ -70,7 +70,7 @@ mod tests {
         }
         cx.update(|_, cx| {
             assert_eq!(
-                editor.read(cx).sidebar_drag_expand_hover_dir.as_ref(),
+                editor.read(cx).sidebar.drag_expand_hover_dir.as_ref(),
                 Some(&target)
             );
         });
@@ -93,11 +93,11 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_visible = true;
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.starred_files = vec![local.clone()];
-                editor.sidebar_starred_collapsed = false;
+                editor.sidebar.starred_collapsed = false;
                 editor.styles.ui.spec.animations_enabled = false;
                 editor
             })
@@ -130,7 +130,7 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_visible = true;
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.ui_language = UiLanguage::English;
@@ -226,14 +226,14 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = root.clone();
+                editor.sidebar.root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
-                editor.sidebar_visible = true;
-                editor.sidebar_custom_width = Some(320.0);
+                editor.sidebar.visible = true;
+                editor.sidebar.custom_width = Some(320.0);
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.simple_mode = true;
-                editor.sidebar_items_cache = Rc::new(
+                editor.sidebar.items_cache = Rc::new(
                     (0..100)
                         .map(|index| SidebarItem {
                             name: format!("folder-{index}"),
@@ -244,7 +244,7 @@ mod tests {
                         })
                         .collect(),
                 );
-                editor.sidebar_items_dirty = false;
+                editor.sidebar.items_dirty = false;
                 editor
             })
         });
@@ -253,7 +253,7 @@ mod tests {
         });
         cx.update(|_, cx| {
             editor.update(cx, |editor, cx| {
-                editor.pending_sidebar_scroll_top.set(Some(500.0));
+                editor.sidebar.pending_scroll_top.set(Some(500.0));
                 cx.notify();
             })
         });
@@ -263,10 +263,10 @@ mod tests {
         let row = cx.debug_bounds(selector).expect("restored visible row");
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let expected = editor.sidebar_scroll_handle.bounds().origin.y
+                let expected = editor.sidebar.scroll_handle.bounds().origin.y
                     + px(20.0 * editor.sidebar_item_height_px())
-                    + editor.sidebar_scroll_handle.offset().y;
-                assert_eq!(editor.sidebar_scroll_handle.offset().y, px(-500.0));
+                    + editor.sidebar.scroll_handle.offset().y;
+                assert_eq!(editor.sidebar.scroll_handle.offset().y, px(-500.0));
                 // GPUI 0.3.0 snaps element sizes to whole pixels, so each
                 // of the 20 rows accumulates up to 0.5px of rounding
                 // against the fractional logical height; allow that
@@ -303,8 +303,8 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = root.clone();
-                editor.sidebar_visible = true;
+                editor.sidebar.root = root.clone();
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor
@@ -350,14 +350,14 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = roots[0].clone();
+                editor.sidebar.root = roots[0].clone();
                 editor.expanded_dirs.insert(roots[0].clone());
-                editor.sidebar_visible = true;
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.simple_mode = true;
                 editor.app_settings.starred_files = stars.to_vec();
-                editor.sidebar_starred_collapsed = false;
+                editor.sidebar.starred_collapsed = false;
                 editor
             })
         });
@@ -386,14 +386,14 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                assert_eq!(editor.sidebar_root, roots[0]);
+                assert_eq!(editor.sidebar.root, roots[0]);
                 assert_eq!(editor.visible_starred_sidebar_files(), stars);
                 assert_eq!(
                     editor.focused_starred_path.as_deref(),
                     Some(stars[1].as_path())
                 );
                 assert_eq!(
-                    editor.suppress_next_sidebar_sync_path.as_deref(),
+                    editor.sidebar.suppress_next_sync_path.as_deref(),
                     Some(stars[1].as_path())
                 );
             })
@@ -417,14 +417,14 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = root.clone();
+                editor.sidebar.root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
-                editor.sidebar_visible = true;
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.simple_mode = true;
                 editor.app_settings.starred_files.clear();
-                editor.sidebar_items_cache = Rc::new(
+                editor.sidebar.items_cache = Rc::new(
                     (0..100)
                         .map(|index| SidebarItem {
                             path: root.join(format!("file-{index}.md")),
@@ -435,7 +435,7 @@ mod tests {
                         })
                         .collect(),
                 );
-                editor.sidebar_items_dirty = false;
+                editor.sidebar.items_dirty = false;
                 editor
             })
         });
@@ -467,18 +467,18 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = root.clone();
-                editor.sidebar_visible = true;
+                editor.sidebar.root = root.clone();
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
-                editor.sidebar_items_cache = Rc::new(vec![SidebarItem {
+                editor.sidebar.items_cache = Rc::new(vec![SidebarItem {
                     name: "folder".into(),
                     path: child.clone(),
                     depth: 1,
                     is_dir: true,
                     is_expanded: false,
                 }]);
-                editor.sidebar_items_dirty = false;
+                editor.sidebar.items_dirty = false;
                 editor.sidebar_select_item(&child, false, false);
                 editor
             })
@@ -501,7 +501,7 @@ mod tests {
                 assert!(editor.file_tree_resource_selected(&root_resource));
                 assert!(!editor.file_tree_resource_selected(&child_resource));
                 assert!(!editor.file_tree_resource_focused(&child_resource));
-                assert!(editor.selected_sidebar_paths.contains(&child));
+                assert!(editor.sidebar.selected_paths.contains(&child));
                 editor.sidebar_nav_right(cx);
                 assert!(!editor.file_tree_resource_selected(&root_resource));
                 assert!(editor.file_tree_resource_selected(&child_resource));
@@ -516,7 +516,7 @@ mod tests {
                 assert!(!editor.file_tree_resource_selected(&root_resource));
                 assert!(editor.file_tree_resource_selected(&child_resource));
                 assert!(editor.file_tree_resource_focused(&child_resource));
-                assert_eq!(editor.sidebar_root, root);
+                assert_eq!(editor.sidebar.root, root);
             })
         });
     }
@@ -531,23 +531,23 @@ mod tests {
         let editor = cx.update(|cx| {
             cx.new(|cx| {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some(""), false);
-                editor.sidebar_root = root.clone();
+                editor.sidebar.root = root.clone();
                 editor.expanded_dirs.insert(root.clone());
-                editor.sidebar_visible = true;
+                editor.sidebar.visible = true;
                 editor.set_sidebar_width_immediately(320.0);
                 editor.last_window_height = 600.0;
                 editor.app_settings.starred_files.clear();
                 editor.file_list_visible = true;
                 editor.file_list_dir = root.join("nested");
                 editor.file_list_pending_reveal_path = Some(root.join("nested/file.md"));
-                editor.sidebar_items_cache = Rc::new(vec![SidebarItem {
+                editor.sidebar.items_cache = Rc::new(vec![SidebarItem {
                     name: "folder".into(),
                     path: root.join("folder"),
                     depth: 1,
                     is_dir: true,
                     is_expanded: false,
                 }]);
-                editor.sidebar_items_dirty = false;
+                editor.sidebar.items_dirty = false;
                 editor
             })
         });
@@ -562,7 +562,7 @@ mod tests {
         cx.simulate_click(bounds.center(), Default::default());
         cx.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                assert_eq!(editor.sidebar_root, root);
+                assert_eq!(editor.sidebar.root, root);
                 assert_eq!(editor.file_list_dir, root);
                 assert!(editor.file_list_pending_reveal_path.is_none());
                 editor.file_list_dir = root.join("nested");
@@ -602,15 +602,15 @@ impl EditorView {
     pub(super) fn navigate_workspace_tree(&mut self, delta: isize, cx: &mut Context<Self>) {
         let children = self.sidebar_items();
         let mut rows = Vec::new();
-        if !self.sidebar_starred_collapsed {
+        if !self.sidebar.starred_collapsed {
             rows.extend(
                 self.visible_starred_sidebar_files()
                     .into_iter()
                     .map(|path| (TreeEntryKind::Starred, path)),
             );
         }
-        if !self.sidebar_root.as_os_str().is_empty() {
-            rows.push((TreeEntryKind::Workspace, self.sidebar_root.clone()));
+        if !self.sidebar.root.as_os_str().is_empty() {
+            rows.push((TreeEntryKind::Workspace, self.sidebar.root.clone()));
         }
         rows.extend(
             children
@@ -624,7 +624,7 @@ impl EditorView {
             rows.iter()
                 .position(|(kind, path)| *kind == TreeEntryKind::Workspace && path == root)
         } else {
-            self.focused_sidebar_path.as_ref().and_then(|path| {
+            self.sidebar.focused_path.as_ref().and_then(|path| {
                 let target_kind = if self.focused_starred_path.as_ref() == Some(path) {
                     TreeEntryKind::Starred
                 } else {
@@ -647,7 +647,7 @@ impl EditorView {
         } else {
             self.focused_starred_path = None;
             self.focused_workspace_root = None;
-            self.focused_sidebar_path = Some(path.clone());
+            self.sidebar.focused_path = Some(path.clone());
             if let Some(index) = children.iter().position(|item| item.path == path) {
                 self.ensure_sidebar_item_minimally_visible(index, children.len());
             }
@@ -660,7 +660,7 @@ impl EditorView {
         root: PathBuf,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let active = root == self.sidebar_root;
+        let active = root == self.sidebar.root;
         let ss = &self.styles.sidebar;
         let name = root
             .file_name()
@@ -682,7 +682,7 @@ impl EditorView {
                 focused: false,
                 drag_over: false,
                 cut: false,
-                resizing: self.sidebar_resizing,
+                resizing: self.sidebar.resizing,
             },
             self.ui_scale,
         )
@@ -754,7 +754,7 @@ impl EditorView {
             - self.scaled(self.styles.sidebar.sidebar_header_height_px)
             - self.sidebar_item_height_px()
             - self.styles.workspace_roots_separator().thickness_px
-            - self.sidebar_starred_section_height(!self.sidebar_root.as_os_str().is_empty())
+            - self.sidebar_starred_section_height(!self.sidebar.root.as_os_str().is_empty())
             - self.sidebar_item_height_px() * self.styles.sidebar.sidebar_min_tree_rows)
             .max(0.0);
         div()
@@ -771,10 +771,10 @@ impl EditorView {
                     .clamp(0.0, 0.5)))
             .flex()
             .flex_col()
-            .children(if self.sidebar_root.as_os_str().is_empty() {
+            .children(if self.sidebar.root.as_os_str().is_empty() {
                 Vec::new()
             } else {
-                vec![self.render_workspace_root(self.sidebar_root.clone(), cx)]
+                vec![self.render_workspace_root(self.sidebar.root.clone(), cx)]
             })
             .into_any_element()
     }

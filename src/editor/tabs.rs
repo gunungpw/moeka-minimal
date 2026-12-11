@@ -122,15 +122,16 @@ impl EditorView {
     }
 
     pub(crate) fn sidebar_root_name(&self) -> String {
-        if self.sidebar_root.as_os_str().is_empty() {
+        if self.sidebar.root.as_os_str().is_empty() {
             return self.t(crate::i18n::TextKey::OpenFolder).to_string();
         }
 
-        self.sidebar_root
+        self.sidebar
+            .root
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| self.sidebar_root.display().to_string())
+            .unwrap_or_else(|| self.sidebar.root.display().to_string())
     }
 
     pub(crate) fn active_tab_index(&self) -> Option<usize> {
@@ -157,13 +158,13 @@ impl EditorView {
     }
 
     pub(crate) fn request_editor_focus(&mut self, cx: &mut Context<Self>) {
-        self.focused_sidebar_path = None;
+        self.sidebar.focused_path = None;
         self.focused_workspace_root = None;
         self.pending_editor_focus = true;
         cx.notify();
         let pane = self.current_pane_id();
         let tab = self.active_tab_id.clone();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(16))
@@ -172,8 +173,8 @@ impl EditorView {
             let _ = this.update(cx, |this, cx| {
                 if this.current_pane_id() != pane
                     || this.active_tab_id != tab
-                    || this.sidebar_root != root
-                    || this.focused_sidebar_path.is_some()
+                    || this.sidebar.root != root
+                    || this.sidebar.focused_path.is_some()
                     || this.focused_workspace_root.is_some()
                 {
                     return;
@@ -197,7 +198,7 @@ impl EditorView {
             return;
         }
 
-        self.focused_sidebar_path = None;
+        self.sidebar.focused_path = None;
         self.focused_workspace_root = None;
         window.prevent_default();
         cx.stop_propagation();
@@ -897,15 +898,16 @@ impl EditorView {
         }
         if let Some(path) = tab_path {
             let suppress_sidebar_sync = self
-                .suppress_next_sidebar_sync_path
+                .sidebar
+                .suppress_next_sync_path
                 .as_ref()
                 .is_some_and(|suppressed| suppressed == &path);
             if suppress_sidebar_sync {
-                self.suppress_next_sidebar_sync_path = None;
+                self.sidebar.suppress_next_sync_path = None;
                 self.set_file_list_dir_for_path(&path, cx);
-                self.selected_sidebar_paths.clear();
-                self.selected_sidebar_paths.insert(path.clone());
-                self.sidebar_selection_anchor = Some(path.clone());
+                self.sidebar.selected_paths.clear();
+                self.sidebar.selected_paths.insert(path.clone());
+                self.sidebar.selection_anchor = Some(path.clone());
             } else {
                 self.sync_path_in_sidebar_state(path, cx);
             }

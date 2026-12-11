@@ -453,7 +453,7 @@ impl EditorView {
     }
 
     pub(super) fn active_sidebar_scrollbar_handle(&self) -> &ScrollHandle {
-        &self.sidebar_scroll_handle
+        &self.sidebar.scroll_handle
     }
 
     fn active_file_list_scroll_handle(&self) -> &ScrollHandle {

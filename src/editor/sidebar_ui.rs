@@ -26,7 +26,7 @@ impl EditorView {
 
         self.open_context_menu(ContextMenu { position, kind }, clear_sidebar_edit, cx);
         if clear_sidebar_edit {
-            self.sidebar_edit = None;
+            self.sidebar.edit = None;
         }
     }
 

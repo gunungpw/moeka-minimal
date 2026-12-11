@@ -225,8 +225,8 @@ impl EditorView {
         if self.animations_enabled() {
             return;
         }
-        self.sidebar_tree_motion = None;
-        self.sidebar_starred_motion = None;
+        self.sidebar.tree_motion = None;
+        self.sidebar.starred_motion = None;
         self.workspace_search_disclosure.borrow_mut().take();
         self.outline_fold_motion.borrow_mut().take();
         self.sync_panel_display_state();

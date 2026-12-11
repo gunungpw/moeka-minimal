@@ -55,7 +55,7 @@ impl DocumentContext {
             pane_id: editor.current_pane_id(),
             tab_id: editor.active_tab_id.clone(),
             file: editor.current_file_path.clone(),
-            root: editor.sidebar_root.clone(),
+            root: editor.sidebar.root.clone(),
         }
     }
 
@@ -496,7 +496,7 @@ impl EditorView {
                                         path,
                                         editor.current_pane_id(),
                                         editor.preview_open_epoch,
-                                        editor.sidebar_root.clone(),
+                                        editor.sidebar.root.clone(),
                                         editor.active_tab_id.clone(),
                                     ))
                                 }
@@ -526,7 +526,7 @@ impl EditorView {
                         editor
                             .with_pane_if_alive(pane_id, |editor| {
                                 if editor.preview_open_epoch != open_epoch
-                                    || editor.sidebar_root != root
+                                    || editor.sidebar.root != root
                                 {
                                     return false;
                                 }

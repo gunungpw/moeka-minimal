@@ -206,7 +206,7 @@ mod filesystem_free_menu_tests {
                 let mut editor = EditorView::new_with_mode(cx, true, false, Some("draft"), false);
                 editor.ui_language = UiLanguage::English;
                 editor.styles.ui.spec.animations_enabled = false;
-                editor.sidebar_root = PathBuf::new();
+                editor.sidebar.root = PathBuf::new();
                 editor.last_window_width = 1000.0;
                 editor.last_window_height = 800.0;
                 editor
@@ -782,7 +782,7 @@ impl EditorView {
         // Menus opened from the FileList set this back to true right after.
         self.file_list_menu_origin = false;
         if clear_sidebar_edit {
-            self.sidebar_edit = None;
+            self.sidebar.edit = None;
         }
         self.context_menu_opacity = 0.0;
         self.animate_context_menu_opacity(1.0, false, cx);
@@ -1023,10 +1023,10 @@ impl EditorView {
             .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf);
-        let roots = if self.sidebar_root.as_os_str().is_empty() {
+        let roots = if self.sidebar.root.as_os_str().is_empty() {
             Vec::new()
         } else {
-            vec![self.sidebar_root.clone()]
+            vec![self.sidebar.root.clone()]
         };
         self.context_menu = None;
         cx.spawn(async move |this, cx| {
@@ -1092,7 +1092,7 @@ impl EditorView {
         lexical_menu_image_path(
             raw_path,
             self.current_file_path.as_deref().and_then(Path::parent),
-            (!self.sidebar_root.as_os_str().is_empty()).then_some(self.sidebar_root.as_path()),
+            (!self.sidebar.root.as_os_str().is_empty()).then_some(self.sidebar.root.as_path()),
         )
     }
 
@@ -1233,8 +1233,8 @@ impl EditorView {
     }
 
     pub(super) fn sidebar_context_paths(&self, path: &Path) -> Vec<PathBuf> {
-        let mut paths: Vec<PathBuf> = if self.selected_sidebar_paths.contains(path) {
-            self.selected_sidebar_paths.iter().cloned().collect()
+        let mut paths: Vec<PathBuf> = if self.sidebar.selected_paths.contains(path) {
+            self.sidebar.selected_paths.iter().cloned().collect()
         } else {
             vec![path.to_path_buf()]
         };
@@ -1285,7 +1285,7 @@ impl EditorView {
             return;
         };
         let file = self.current_file_path.clone();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let workspaces = if root.as_os_str().is_empty() {
             Vec::new()
         } else {
@@ -1601,8 +1601,8 @@ impl EditorView {
         use super::file_tree::ResourceMenuAction as Action;
         let is_root = is_root
             || is_dir
-                && !self.sidebar_root.as_os_str().is_empty()
-                && moeka_fs::path::ResourcePath::local(&self.sidebar_root) == resource;
+                && !self.sidebar.root.as_os_str().is_empty()
+                && moeka_fs::path::ResourcePath::local(&self.sidebar.root) == resource;
         let paths = self.resource_menu_paths(&resource, is_root);
         let count = paths.len();
         let star_paths = paths
@@ -2019,7 +2019,7 @@ impl EditorView {
         self.wiki_link_search_task = None;
         self.wiki_link_search_results.clear();
 
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         if root.as_os_str().is_empty() {
             self.wiki_link_recent_results.clear();
             cx.notify();
@@ -2041,7 +2041,7 @@ impl EditorView {
             .await;
 
             this.update(cx, |this, cx| {
-                if this.sidebar_root != requested_root || !this.wiki_link_query.trim().is_empty() {
+                if this.sidebar.root != requested_root || !this.wiki_link_query.trim().is_empty() {
                     return;
                 }
                 match results {
@@ -2067,7 +2067,7 @@ impl EditorView {
         self.wiki_link_search_task = None;
         self.wiki_link_recent_task = None;
 
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let query = self.wiki_link_query.clone();
         if root.as_os_str().is_empty() || query.trim().is_empty() {
             self.wiki_link_search_results.clear();
@@ -2088,7 +2088,7 @@ impl EditorView {
                 .await;
 
             this.update(cx, |this, cx| {
-                if this.sidebar_root != requested_root || this.wiki_link_query != requested_query {
+                if this.sidebar.root != requested_root || this.wiki_link_query != requested_query {
                     return;
                 }
                 match results {
@@ -2184,7 +2184,7 @@ impl EditorView {
         let tab_id = self.active_tab_id.clone();
         let source_mode = self.source_mode;
         let query = self.buffer.text_for_range(start + 2..query_end).to_string();
-        let root = self.sidebar_root.clone();
+        let root = self.sidebar.root.clone();
         let source = self
             .current_file_path
             .clone()
@@ -3230,7 +3230,7 @@ impl EditorView {
         }
         items.push(self.render_context_menu_separator());
 
-        if self.selected_sidebar_paths.len() <= 1 {
+        if self.sidebar.selected_paths.len() <= 1 {
             let rename_path = path.clone();
             items.push(self.render_context_menu_item(
                 self.t(crate::i18n::TextKey::Rename),
@@ -3300,7 +3300,7 @@ impl EditorView {
             let parent_dir = path
                 .parent()
                 .map(PathBuf::from)
-                .unwrap_or_else(|| self.sidebar_root.clone());
+                .unwrap_or_else(|| self.sidebar.root.clone());
             let paste_count = self
                 .file_clipboard
                 .as_ref()
@@ -4907,10 +4907,10 @@ impl EditorView {
                 ] {
                     items.push(self.render_context_menu_choice_item(
                         self.t(mode.label_key()),
-                        self.sidebar_sort_mode == mode,
+                        self.sidebar.sort_mode == mode,
                         cx,
                         move |this, _, cx| {
-                            this.sidebar_sort_mode = mode;
+                            this.sidebar.sort_mode = mode;
                             this.app_settings.set_sidebar_sort_mode(mode);
                             this.app_settings.save();
                             if this.workspace_search_visible {
@@ -4954,7 +4954,7 @@ impl EditorView {
             ContextMenuKind::SidebarCreate => {
                 let mut items = Vec::new();
                 {
-                    let parent = self.sidebar_root.clone();
+                    let parent = self.sidebar.root.clone();
                     items.push(self.render_context_menu_item_with_icon(
                         self.t(crate::i18n::TextKey::NewFile),
                         MENU_NEW_FILE_SVG_PATH,
@@ -4966,7 +4966,7 @@ impl EditorView {
                     ));
                 }
                 {
-                    let parent = self.sidebar_root.clone();
+                    let parent = self.sidebar.root.clone();
                     items.push(self.render_context_menu_item_with_icon(
                         self.t(crate::i18n::TextKey::MenuNewFolder),
                         MENU_NEW_FOLDER_SVG_PATH,

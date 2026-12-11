@@ -17,17 +17,18 @@ impl EditorView {
                 let should_continue = this
                     .update(cx, |editor, cx| {
                         let items = editor.sidebar_items();
-                        if parent == editor.sidebar_root {
-                            editor.pending_sidebar_scroll_top.set(None);
-                            editor.pending_sidebar_scroll_anchor = None;
-                            let offset = editor.sidebar_scroll_handle.offset();
+                        if parent == editor.sidebar.root {
+                            editor.sidebar.pending_scroll_top.set(None);
+                            editor.sidebar.pending_scroll_anchor = None;
+                            let offset = editor.sidebar.scroll_handle.offset();
                             if f32::from(offset.y).abs() >= 0.5 {
                                 editor
-                                    .sidebar_scroll_handle
+                                    .sidebar
+                                    .scroll_handle
                                     .set_offset(gpui::point(offset.x, gpui::px(0.0)));
                                 cx.notify();
                             }
-                            return editor.sidebar_edit.is_some();
+                            return editor.sidebar.edit.is_some();
                         }
                         let create_index = items
                             .iter()
@@ -41,7 +42,7 @@ impl EditorView {
                         {
                             cx.notify();
                         }
-                        editor.sidebar_edit.is_some()
+                        editor.sidebar.edit.is_some()
                     })
                     .unwrap_or(false);
 
@@ -90,13 +91,13 @@ impl EditorView {
             this.commit_sidebar_edit(cx);
         });
         window.focus(&focus_handle, cx);
-        self.sidebar_edit = Some(if starred_surface {
+        self.sidebar.edit = Some(if starred_surface {
             SidebarEditMode::RenameStarred { path, editor }
         } else {
             SidebarEditMode::Rename { path, editor }
         });
-        self.sidebar_edit_in_file_list = !starred_surface && self.file_list_menu_origin;
-        self.sidebar_edit_blur_sub = Some(blur_sub);
+        self.sidebar.edit_in_file_list = !starred_surface && self.file_list_menu_origin;
+        self.sidebar.edit_blur_sub = Some(blur_sub);
         self.context_menu = None;
         cx.notify();
     }
@@ -278,22 +279,25 @@ impl EditorView {
                 }
             });
         }
-        self.selected_sidebar_paths
+        self.sidebar
+            .selected_paths
             .retain(|selected| !deleted.iter().any(|path| selected.starts_with(path)));
 
         if self
-            .focused_sidebar_path
+            .sidebar
+            .focused_path
             .as_ref()
             .is_some_and(|focused| deleted.iter().any(|path| focused.starts_with(path)))
         {
-            self.focused_sidebar_path = None;
+            self.sidebar.focused_path = None;
         }
         if self
-            .sidebar_selection_anchor
+            .sidebar
+            .selection_anchor
             .as_ref()
             .is_some_and(|anchor| deleted.iter().any(|path| anchor.starts_with(path)))
         {
-            self.sidebar_selection_anchor = None;
+            self.sidebar.selection_anchor = None;
         }
 
         if self.tabs.is_empty() {
@@ -367,13 +371,13 @@ impl EditorView {
             this.commit_sidebar_edit(cx);
         });
         window.focus(&focus_handle, cx);
-        self.sidebar_edit = Some(SidebarEditMode::CreateFile {
+        self.sidebar.edit = Some(SidebarEditMode::CreateFile {
             parent: parent.clone(),
             editor,
         });
-        self.sidebar_edit_in_file_list = create_in_file_list;
+        self.sidebar.edit_in_file_list = create_in_file_list;
         self.file_list_menu_origin = false;
-        self.sidebar_edit_blur_sub = Some(blur_sub);
+        self.sidebar.edit_blur_sub = Some(blur_sub);
         self.context_menu = None;
         if !create_in_file_list {
             self.reveal_sidebar_create_row(parent, cx);
@@ -409,22 +413,22 @@ impl EditorView {
             this.commit_sidebar_edit(cx);
         });
         window.focus(&focus_handle, cx);
-        self.sidebar_edit = Some(SidebarEditMode::CreateDir {
+        self.sidebar.edit = Some(SidebarEditMode::CreateDir {
             parent: parent.clone(),
             editor,
         });
-        self.sidebar_edit_in_file_list = false;
-        self.sidebar_edit_blur_sub = Some(blur_sub);
+        self.sidebar.edit_in_file_list = false;
+        self.sidebar.edit_blur_sub = Some(blur_sub);
         self.context_menu = None;
         self.reveal_sidebar_create_row(parent, cx);
         cx.notify();
     }
 
     pub(crate) fn commit_sidebar_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.sidebar_edit.take() else {
+        let Some(edit) = self.sidebar.edit.take() else {
             return;
         };
-        self.sidebar_edit_blur_sub = None;
+        self.sidebar.edit_blur_sub = None;
         let value = edit.text(cx);
         match &edit {
             SidebarEditMode::Rename { path, .. } | SidebarEditMode::RenameStarred { path, .. } => {
@@ -521,7 +525,7 @@ impl EditorView {
                                 return;
                             }
                             if editor.workspace_root_for_path(&parent)
-                                != Some(editor.sidebar_root.clone())
+                                != Some(editor.sidebar.root.clone())
                             {
                                 return;
                             }
@@ -554,7 +558,7 @@ impl EditorView {
             self.notify_error(message, cx);
             return;
         }
-        if self.workspace_root_for_path(&parent) != Some(self.sidebar_root.clone()) {
+        if self.workspace_root_for_path(&parent) != Some(self.sidebar.root.clone()) {
             return;
         }
         self.schedule_sidebar_directory_refresh(parent.clone(), cx);
@@ -564,9 +568,9 @@ impl EditorView {
             self.file_list_dirty = true;
         }
         self.set_file_list_dir_for_path(&new_path, cx);
-        self.selected_sidebar_paths.clear();
-        self.selected_sidebar_paths.insert(new_path.clone());
-        self.sidebar_selection_anchor = Some(new_path.clone());
+        self.sidebar.selected_paths.clear();
+        self.sidebar.selected_paths.insert(new_path.clone());
+        self.sidebar.selection_anchor = Some(new_path.clone());
         self.reveal_path_in_sidebar(new_path.clone(), cx);
         self.open_sidebar_file(new_path, cx);
     }
@@ -598,8 +602,8 @@ impl EditorView {
         }
         self.invalidate_sidebar_items_cache();
         self.rewrite_open_tab_paths_after_move(&old_path, &new_path);
-        if self.selected_sidebar_paths.remove(&old_path) {
-            self.selected_sidebar_paths.insert(new_path.clone());
+        if self.sidebar.selected_paths.remove(&old_path) {
+            self.sidebar.selected_paths.insert(new_path.clone());
         }
         if let Some(current_path) = self.current_file_path.as_ref()
             && current_path.starts_with(&old_path)
@@ -618,8 +622,8 @@ impl EditorView {
     }
 
     pub(crate) fn cancel_sidebar_edit(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar_edit.take().is_some() {
-            self.sidebar_edit_blur_sub = None;
+        if self.sidebar.edit.take().is_some() {
+            self.sidebar.edit_blur_sub = None;
             cx.notify();
         }
     }
@@ -836,9 +840,9 @@ impl EditorView {
                 self.file_list_pending_reveal_path = Some(reveal_path.clone());
                 self.file_list_dirty = true;
             }
-            self.selected_sidebar_paths = copied_paths.into_iter().collect();
-            self.focused_sidebar_path = Some(reveal_path.clone());
-            self.sidebar_selection_anchor = Some(reveal_path);
+            self.sidebar.selected_paths = copied_paths.into_iter().collect();
+            self.sidebar.focused_path = Some(reveal_path.clone());
+            self.sidebar.selection_anchor = Some(reveal_path);
         }
         cx.notify();
     }
@@ -929,18 +933,19 @@ impl EditorView {
                     mappings.push(attachments::PathMapping::new(src.clone(), dst.clone()));
 
                     let old_selected: Vec<PathBuf> = self
-                        .selected_sidebar_paths
+                        .sidebar
+                        .selected_paths
                         .iter()
                         .filter(|path| Self::normalize_sidebar_path(path).starts_with(&src))
                         .cloned()
                         .collect();
                     for old in old_selected {
-                        self.selected_sidebar_paths.remove(&old);
+                        self.sidebar.selected_paths.remove(&old);
                         let normalized_old = Self::normalize_sidebar_path(&old);
                         let relative = normalized_old
                             .strip_prefix(&src)
                             .unwrap_or(normalized_old.as_path());
-                        self.selected_sidebar_paths.insert(dst.join(relative));
+                        self.sidebar.selected_paths.insert(dst.join(relative));
                     }
 
                     if self
@@ -957,16 +962,17 @@ impl EditorView {
                     }
 
                     if self
-                        .sidebar_selection_anchor
+                        .sidebar
+                        .selection_anchor
                         .as_ref()
                         .is_some_and(|path| Self::normalize_sidebar_path(path).starts_with(&src))
-                        && let Some(anchor) = self.sidebar_selection_anchor.as_ref()
+                        && let Some(anchor) = self.sidebar.selection_anchor.as_ref()
                     {
                         let normalized_anchor = Self::normalize_sidebar_path(anchor);
                         let relative = normalized_anchor
                             .strip_prefix(&src)
                             .unwrap_or(normalized_anchor.as_path());
-                        self.sidebar_selection_anchor = Some(dst.join(relative));
+                        self.sidebar.selection_anchor = Some(dst.join(relative));
                     }
                 }
                 Ok(()) => pasted_paths.push(dst),
@@ -994,9 +1000,9 @@ impl EditorView {
                 self.file_list_pending_reveal_path = Some(reveal_path.clone());
                 self.file_list_dirty = true;
             }
-            self.selected_sidebar_paths = pasted_paths.into_iter().collect();
-            self.focused_sidebar_path = Some(reveal_path.clone());
-            self.sidebar_selection_anchor = Some(reveal_path);
+            self.sidebar.selected_paths = pasted_paths.into_iter().collect();
+            self.sidebar.focused_path = Some(reveal_path.clone());
+            self.sidebar.selection_anchor = Some(reveal_path);
         }
         cx.notify();
     }
@@ -1067,18 +1073,18 @@ impl EditorView {
     /// Replace the one notes folder. Tabs and documents stay open; only the
     /// sidebar tree, file list and search scopes change.
     pub(crate) fn set_notes_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if path == self.sidebar_root {
+        if path == self.sidebar.root {
             return;
         }
-        let reveal_sidebar = !self.sidebar_visible;
+        let reveal_sidebar = !self.sidebar.visible;
         self.focused_starred_path = None;
         fs_task::register_workspace_root(&path);
-        self.sidebar_root = path.clone();
+        self.sidebar.root = path.clone();
         self.reset_sidebar_filter(cx);
         self.file_list_dir = path.clone();
         self.file_list_loaded_dir = None;
-        self.sidebar_visible = true;
-        self.sidebar_resizing = false;
+        self.sidebar.visible = true;
+        self.sidebar.resizing = false;
         self.workspace_search_visible = false;
         self.workspace_search_query.clear();
         self.workspace_search_results.clear();
@@ -1101,20 +1107,21 @@ impl EditorView {
         }
         self.expanded_dirs.clear();
         self.expanded_dirs.insert(path);
-        self.selected_sidebar_paths.clear();
-        self.focused_sidebar_path = None;
-        self.sidebar_selection_anchor = None;
-        self.sidebar_error = None;
+        self.sidebar.selected_paths.clear();
+        self.sidebar.focused_path = None;
+        self.sidebar.selection_anchor = None;
+        self.sidebar.error = None;
         // This is intentional navigation to a different root: unlike a
         // refresh, old directory children must not remain visible.
-        self.sidebar_directory_children.clear();
-        self.sidebar_items_cache = Rc::new(Vec::new());
-        self.sidebar_items_dirty = true;
+        self.sidebar.directory_children.clear();
+        self.sidebar.items_cache = Rc::new(Vec::new());
+        self.sidebar.items_dirty = true;
         self.invalidate_sidebar_items_cache();
-        self.pending_sidebar_scroll_top.set(None);
-        self.pending_sidebar_scroll_anchor = None;
+        self.sidebar.pending_scroll_top.set(None);
+        self.sidebar.pending_scroll_anchor = None;
         self.pending_file_list_scroll_top.set(None);
-        self.sidebar_scroll_handle
+        self.sidebar
+            .scroll_handle
             .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         self.file_list_scroll_handle
             .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));

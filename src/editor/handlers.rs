@@ -1069,7 +1069,7 @@ impl EditorView {
             self.dismiss_search(window, cx);
             return;
         }
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             self.cancel_sidebar_edit(cx);
             return;
         }
@@ -1087,7 +1087,7 @@ impl EditorView {
             return;
         }
         if self.sidebar_has_keyboard_focus() {
-            self.focused_sidebar_path = None;
+            self.sidebar.focused_path = None;
             self.focused_workspace_root = None;
             cx.notify();
             return;
@@ -2016,7 +2016,7 @@ impl EditorView {
 
     pub(crate) fn on_enter(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_has_keyboard_focus() {
-            if self.sidebar_edit.is_some() {
+            if self.sidebar.edit.is_some() {
                 self.commit_sidebar_edit(cx);
             } else {
                 self.sidebar_confirm_focused(cx);
@@ -2049,7 +2049,7 @@ impl EditorView {
             self.dismiss_slash_menu(cx);
         }
         if self.source_mode {
-            if self.sidebar_edit.is_some() {
+            if self.sidebar.edit.is_some() {
                 self.commit_sidebar_edit(cx);
                 return;
             }
@@ -2082,7 +2082,7 @@ impl EditorView {
             self.pause_blinking(cx);
             return;
         }
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             self.commit_sidebar_edit(cx);
             return;
         }
@@ -2827,7 +2827,7 @@ impl EditorView {
         let line_height = (self.base_font_size()
             * self.styles.editor.editor_paragraph_line_height_factor)
             .max(1.0);
-        let use_editor_geometry = self.focused_sidebar_path.is_none()
+        let use_editor_geometry = self.sidebar.focused_path.is_none()
             && self.wiki_link_start.is_none()
             && self.slash_menu_start.is_none()
             && !self.has_extra_cursors();
@@ -3250,7 +3250,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.sidebar_root.as_os_str().is_empty() {
+        if !self.sidebar.root.as_os_str().is_empty() {
             self.toggle_sidebar_visibility(cx);
         } else {
             self.pick_workspace_folder(cx);
@@ -3364,7 +3364,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         self.unfold_cursor_regions();
@@ -3401,7 +3401,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         if !self.begin_content_edit(cx) {
@@ -3432,7 +3432,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         if !self.begin_content_edit(cx) {
@@ -3461,7 +3461,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         if !self.begin_content_edit(cx) {
@@ -3507,7 +3507,7 @@ impl EditorView {
     }
 
     fn copy_selected_lines(&mut self, upward: bool, cx: &mut Context<Self>) {
-        if self.sidebar_edit.is_some() || !self.begin_content_edit(cx) {
+        if self.sidebar.edit.is_some() || !self.begin_content_edit(cx) {
             return;
         }
         if self.has_extra_cursors() || self.cursor.has_selection() {
@@ -3594,7 +3594,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         if !self.begin_content_edit(cx) {
@@ -3684,7 +3684,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         if !self.begin_content_edit(cx) {
@@ -3724,7 +3724,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             return;
         }
         if !self.begin_content_edit(cx) {
@@ -4194,16 +4194,17 @@ impl EditorView {
 
     fn sidebar_action_parent(&self) -> std::path::PathBuf {
         let target = self
-            .focused_sidebar_path
+            .sidebar
+            .focused_path
             .clone()
-            .unwrap_or_else(|| self.sidebar_root.clone());
+            .unwrap_or_else(|| self.sidebar.root.clone());
         if self.sidebar_cached_path_is_dir(&target) == Some(true) {
             target
         } else {
             target
                 .parent()
                 .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| self.sidebar_root.clone())
+                .unwrap_or_else(|| self.sidebar.root.clone())
         }
     }
 
@@ -4237,9 +4238,10 @@ impl EditorView {
             return;
         }
         if let Some(path) = self
-            .focused_sidebar_path
+            .sidebar
+            .focused_path
             .clone()
-            .filter(|path| path != &self.sidebar_root)
+            .filter(|path| path != &self.sidebar.root)
         {
             if self.focused_starred_path.as_ref() == Some(&path) {
                 self.start_starred_rename(path, window, cx);
@@ -4256,9 +4258,10 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if self
-            .focused_sidebar_path
+            .sidebar
+            .focused_path
             .as_ref()
-            .is_some_and(|path| path != &self.sidebar_root)
+            .is_some_and(|path| path != &self.sidebar.root)
         {
             self.sidebar_delete_focused(cx);
         }

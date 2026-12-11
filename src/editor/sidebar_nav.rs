@@ -4,11 +4,11 @@ use super::*;
 
 impl EditorView {
     pub(crate) fn sidebar_has_keyboard_focus(&self) -> bool {
-        self.focused_sidebar_path.is_some() || self.focused_workspace_root.is_some()
+        self.sidebar.focused_path.is_some() || self.focused_workspace_root.is_some()
     }
 
     pub(crate) fn clear_sidebar_keyboard_focus(&mut self) {
-        self.focused_sidebar_path = None;
+        self.sidebar.focused_path = None;
         self.focused_workspace_root = None;
     }
 
@@ -21,7 +21,7 @@ impl EditorView {
     }
 
     pub(crate) fn sidebar_nav_left(&mut self, cx: &mut Context<Self>) {
-        if self.focused_starred_path.as_ref() == self.focused_sidebar_path.as_ref()
+        if self.focused_starred_path.as_ref() == self.sidebar.focused_path.as_ref()
             && self.focused_starred_path.is_some()
         {
             return;
@@ -29,7 +29,7 @@ impl EditorView {
         if self.focused_workspace_root.is_some() {
             return;
         }
-        let path = match self.focused_sidebar_path.clone() {
+        let path = match self.sidebar.focused_path.clone() {
             Some(path) => path,
             None => return,
         };
@@ -37,13 +37,13 @@ impl EditorView {
         if self.sidebar_cached_path_is_dir(&path) == Some(true) && is_expanded {
             self.toggle_sidebar_directory(path, cx);
         } else if let Some(parent) = path.parent()
-            && parent.starts_with(&self.sidebar_root)
+            && parent.starts_with(&self.sidebar.root)
         {
-            if parent == self.sidebar_root {
+            if parent == self.sidebar.root {
                 self.focus_workspace_row(parent.to_path_buf(), cx);
                 return;
             }
-            self.focused_sidebar_path = Some(parent.to_path_buf());
+            self.sidebar.focused_path = Some(parent.to_path_buf());
             let items = self.sidebar_items();
             if let Some(index) = items.iter().position(|item| item.path == parent)
                 && self.ensure_sidebar_item_minimally_visible(index, items.len())
@@ -55,17 +55,17 @@ impl EditorView {
     }
 
     pub(crate) fn sidebar_nav_right(&mut self, cx: &mut Context<Self>) {
-        if self.focused_starred_path.as_ref() == self.focused_sidebar_path.as_ref()
+        if self.focused_starred_path.as_ref() == self.sidebar.focused_path.as_ref()
             && self.focused_starred_path.is_some()
         {
             self.sidebar_confirm_focused(cx);
             return;
         }
         if let Some(root) = self.focused_workspace_root.clone() {
-            if root == self.sidebar_root {
+            if root == self.sidebar.root {
                 let items = self.sidebar_items();
                 if let Some(first) = items.first() {
-                    self.focused_sidebar_path = Some(first.path.clone());
+                    self.sidebar.focused_path = Some(first.path.clone());
                     self.focused_workspace_root = None;
                     self.ensure_sidebar_item_minimally_visible(0, items.len());
                     cx.notify();
@@ -75,7 +75,7 @@ impl EditorView {
             }
             return;
         }
-        let path = match self.focused_sidebar_path.clone() {
+        let path = match self.sidebar.focused_path.clone() {
             Some(path) => path,
             None => return,
         };
@@ -86,7 +86,7 @@ impl EditorView {
             } else {
                 let items = self.sidebar_items();
                 if let Some(child) = items.iter().find(|item| item.path.parent() == Some(&path)) {
-                    self.focused_sidebar_path = Some(child.path.clone());
+                    self.sidebar.focused_path = Some(child.path.clone());
                     if let Some(index) = items.iter().position(|item| item.path == child.path)
                         && self.ensure_sidebar_item_minimally_visible(index, items.len())
                     {
@@ -100,7 +100,7 @@ impl EditorView {
 
     pub(crate) fn sidebar_confirm_focused(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.focused_starred_path.clone()
-            && self.focused_sidebar_path.as_ref() == Some(&path)
+            && self.sidebar.focused_path.as_ref() == Some(&path)
         {
             self.open_sidebar_file(path, cx);
             return;
@@ -109,11 +109,11 @@ impl EditorView {
             self.activate_workspace_row(root, cx);
             return;
         }
-        let path = match self.focused_sidebar_path.clone() {
+        let path = match self.sidebar.focused_path.clone() {
             Some(path) => path,
             None => return,
         };
-        if self.sidebar_edit.is_some() {
+        if self.sidebar.edit.is_some() {
             self.commit_sidebar_edit(cx);
         } else {
             self.sidebar_select_item(&path, false, false);
@@ -129,7 +129,7 @@ impl EditorView {
         if self.focused_workspace_root.is_some() {
             return;
         }
-        let path = match self.focused_sidebar_path.clone() {
+        let path = match self.sidebar.focused_path.clone() {
             Some(path) => path,
             None => return,
         };

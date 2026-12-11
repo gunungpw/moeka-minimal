@@ -1832,16 +1832,16 @@ impl EditorView {
     }
 
     pub(crate) fn toggle_sidebar_visibility(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar_root.as_os_str().is_empty() {
-            self.sidebar_visible = false;
-            self.sidebar_resizing = false;
+        if self.sidebar.root.as_os_str().is_empty() {
+            self.sidebar.visible = false;
+            self.sidebar.resizing = false;
             self.sync_sidebar_width_animation(cx);
             cx.notify();
             return;
         }
-        self.sidebar_visible = !self.sidebar_visible;
-        if !self.sidebar_visible {
-            self.sidebar_resizing = false;
+        self.sidebar.visible = !self.sidebar.visible;
+        if !self.sidebar.visible {
+            self.sidebar.resizing = false;
         }
         self.sync_sidebar_width_animation(cx);
         cx.notify();
