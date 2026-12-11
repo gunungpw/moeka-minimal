@@ -1,6 +1,6 @@
 //! Bounded isolation for mount-sensitive blocking work. A deadline stops waiting,
 //! not a kernel syscall: the worker retains its admission slot until it exits.
-use crate::i18n::runtime::{operation_text, rt};
+use moeka_i18n::runtime::{operation_text, rt};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -14,9 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
-pub(crate) const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const REQUEST_TIMEOUT: Duration = QUEUE_TIMEOUT.saturating_add(DEFAULT_TIMEOUT);
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
+pub const QUEUE_TIMEOUT: Duration = Duration::from_secs(10);
+pub const REQUEST_TIMEOUT: Duration = QUEUE_TIMEOUT.saturating_add(DEFAULT_TIMEOUT);
 const MAX_WORKERS: usize = 32;
 const MAX_SCOPE_WORKERS: usize = 8;
 const MAX_BACKGROUND_WORKERS: usize = 16;
@@ -50,7 +50,7 @@ fn not_started(error: io::Error) -> io::Error {
 }
 
 /// Only runner admission/setup failures prove that the closure never ran.
-pub(crate) fn did_not_start(error: &io::Error) -> bool {
+pub fn did_not_start(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|inner| inner.is::<NotStarted>())
@@ -84,7 +84,7 @@ fn admission() -> &'static Mutex<Admission> {
 }
 
 /// Scope selection is lexical: never stat a mount to decide whether I/O is safe.
-pub(crate) fn register_workspace_root(root: &Path) {
+pub fn register_workspace_root(root: &Path) {
     if root.as_os_str().is_empty() {
         return;
     }
@@ -96,9 +96,9 @@ pub(crate) fn register_workspace_root(root: &Path) {
 
 /// Test-only quiescence: wait until no fs permits are outstanding, so
 /// background completions cannot wake a finished test's scheduler.
-#[cfg(test)]
+#[cfg(any(test, feature = "gpui-test-support"))]
 #[allow(dead_code)] // only gpui-test-support tests call this
-pub(crate) fn wait_for_idle() {
+pub fn wait_for_idle() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         let idle = {
@@ -112,7 +112,7 @@ pub(crate) fn wait_for_idle() {
     }
 }
 
-pub(crate) fn format_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
+pub fn format_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
     let text = error.to_string();
     let localized_prefix = format!("{} '{}'", operation_text(operation), path.display());
     let curly_prefix = format!("{operation} ‘{}’", path.display());
@@ -351,7 +351,7 @@ thread_local! {
 
 /// Check between phases, especially before a copy fallback or destructive step.
 /// This cannot interrupt a syscall already in progress.
-pub(crate) fn check_deadline() -> io::Result<()> {
+pub fn check_deadline() -> io::Result<()> {
     CURRENT_JOB.with(|current| {
         if let Some(job) = current.borrow().as_ref()
             && Instant::now() >= job.deadline
@@ -550,7 +550,7 @@ impl Future for WaitPermit<'_> {
                         .is_err()
                     {
                         return Poll::Ready(Err(io::Error::other(
-                            crate::i18n::runtime::RuntimeText::TaskNotStarted.to_string(),
+                            moeka_i18n::runtime::RuntimeText::TaskNotStarted.to_string(),
                         )));
                     }
                     self.registration = Some(registration);
@@ -652,7 +652,7 @@ impl<T> Drop for Job<T> {
     }
 }
 
-pub(crate) async fn run<T: Send + 'static>(
+pub async fn run<T: Send + 'static>(
     operation: &'static str,
     path: PathBuf,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -661,7 +661,7 @@ pub(crate) async fn run<T: Send + 'static>(
 }
 
 /// Optional previews/indexing cannot consume the slots reserved for user I/O.
-pub(crate) async fn run_background<T: Send + 'static>(
+pub async fn run_background<T: Send + 'static>(
     operation: &'static str,
     path: PathBuf,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -677,7 +677,7 @@ pub(crate) async fn run_background<T: Send + 'static>(
     .await
 }
 
-pub(crate) async fn run_write<T: Send + 'static>(
+pub async fn run_write<T: Send + 'static>(
     operation: &'static str,
     path: PathBuf,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -685,7 +685,7 @@ pub(crate) async fn run_write<T: Send + 'static>(
     run_with_timeout(operation, path, Duration::from_secs(30), work).await
 }
 
-pub(crate) async fn run_background_anyhow<T: Send + 'static>(
+pub async fn run_background_anyhow<T: Send + 'static>(
     operation: &'static str,
     path: PathBuf,
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
@@ -693,7 +693,7 @@ pub(crate) async fn run_background_anyhow<T: Send + 'static>(
     run_background(operation, path, move || Ok(work())).await?
 }
 
-pub(crate) async fn run_anyhow<T: Send + 'static>(
+pub async fn run_anyhow<T: Send + 'static>(
     operation: &'static str,
     path: PathBuf,
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
@@ -704,7 +704,7 @@ pub(crate) async fn run_anyhow<T: Send + 'static>(
     .await?)
 }
 
-pub(crate) async fn run_with_timeout<T: Send + 'static>(
+pub async fn run_with_timeout<T: Send + 'static>(
     operation: &'static str,
     path: PathBuf,
     timeout: Duration,
@@ -769,7 +769,7 @@ async fn run_queued<T: Send + 'static>(
         })
         .map_err(|_| {
             not_started(io::Error::other(
-                crate::i18n::runtime::RuntimeText::TaskNotStarted.to_string(),
+                moeka_i18n::runtime::RuntimeText::TaskNotStarted.to_string(),
             ))
         })?;
     let worker_result = shared.clone();
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn localized_worker_errors_preserve_io_kind_path_and_admission_identity() {
-        use crate::i18n::{UiLanguage, runtime};
+        use moeka_i18n::{UiLanguage, runtime};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes.md");
         let error = block_on(run("read document", path.clone(), || {

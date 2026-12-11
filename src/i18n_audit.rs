@@ -39,7 +39,9 @@ fn reviewed_fixture(file: &str, text: &str) -> bool {
                 | "unknown Trash failure"
                 | "locked child"
         ),
-        "platform/trash.rs" => matches!(
+        // The Trash tests moved with the trait split: the core crate keeps
+        // the orchestration fixtures, the Windows crate the COM-worker ones.
+        "platform/trash.rs" | "trash.rs" => matches!(
             text,
             "no trash"
                 | "trashItemAtURL: volume doesn't have one"

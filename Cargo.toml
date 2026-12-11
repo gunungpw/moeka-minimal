@@ -32,9 +32,13 @@ path = "src/main.rs"
 
 [features]
 # Mac App Store channel: drops the capabilities the sandbox forbids.
-mas = []
+mas = ["moeka-platform/mas"]
 # Opt in to GPUI's test platform for event-dispatch regression tests.
-gpui-test-support = ["gpui/test-support", "moeka-ui/gpui-test-support"]
+gpui-test-support = [
+  "gpui/test-support",
+  "moeka-ui/gpui-test-support",
+  "moeka-platform/gpui-test-support",
+]
 # Opt in to the runtime CPU profiler (pprof); off in release builds.
 profiling = ["dep:pprof"]
 
@@ -48,7 +52,6 @@ moeka-text = { path = "crates/moeka-text" }
 moeka-theme = { path = "crates/moeka-theme" }
 moeka-ui = { path = "crates/moeka-ui" }
 anyhow = "1"
-base64 = "0.22"
 # Moeka embeds its own Windows manifest; keep GPUI's other default features.
 # Official release from the GPUI repository (not crates.io, which lags).
 gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = [
@@ -61,7 +64,6 @@ pulldown-cmark = { version = "0.13.0", default-features = false, features = [
   "html",
 ] }
 unicode-segmentation = "1.10"
-icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 image = "0.25"
 notify = "8"
 rfd = "0.15"

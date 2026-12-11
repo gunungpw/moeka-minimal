@@ -5,7 +5,19 @@
 //! facade layer.
 
 #[cfg(windows)]
+pub mod clipboard;
+#[cfg(windows)]
+pub mod dialog;
+#[cfg(windows)]
 pub mod image_decode;
+#[cfg(windows)]
+pub mod motion;
+#[cfg(windows)]
+pub mod shell;
+#[cfg(windows)]
+pub mod trash;
+#[cfg(windows)]
+pub mod window_chrome;
 pub mod windows_single_instance;
 
 /// Windows Imaging Component HEIF/AVIF decoder.

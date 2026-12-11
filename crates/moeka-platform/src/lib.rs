@@ -4,6 +4,14 @@
 //! `moeka-platform-macos`, and `moeka-platform-linux`; the app crate
 //! selects one with `cfg(target_os)` and calls through this trait.
 
+pub mod capabilities;
+pub mod file_url;
+pub mod fs_task;
+pub mod keys;
+pub mod security_scope;
+pub mod shell;
+pub mod trash;
+
 use anyhow::Context as _;
 use image::DynamicImage;
 

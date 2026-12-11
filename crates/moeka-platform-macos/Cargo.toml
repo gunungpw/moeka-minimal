@@ -11,7 +11,14 @@ description = "macOS platform wiring for Moeka (NSWorkspace, ImageIO decoding)"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 anyhow = "1"
+base64 = "0.22"
+block = "0.1"
+libc = "0.2"
+moeka-fs = { path = "../moeka-fs" }
 image = "0.25"
 moeka-i18n = { path = "../moeka-i18n" }
 moeka-platform = { path = "../moeka-platform" }
 objc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

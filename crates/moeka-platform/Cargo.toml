@@ -7,7 +7,21 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Shared platform services and native-decoder trait for Moeka"
 
+[features]
+# Mac App Store channel: drops the capabilities the sandbox forbids.
+mas = []
+# Exposes test-only quiescence helpers (fs_task::wait_for_idle) to the app
+# crate's gpui-test-support tests.
+gpui-test-support = []
+
 [dependencies]
 anyhow = "1"
 image = "0.25"
+moeka-fs = { path = "../moeka-fs" }
 moeka-i18n = { path = "../moeka-i18n" }
+percent-encoding = "2"
+
+[dev-dependencies]
+regex = "1"
+tempfile = "3"
+trash = "5"

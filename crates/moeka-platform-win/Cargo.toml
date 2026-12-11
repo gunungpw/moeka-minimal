@@ -13,6 +13,9 @@ serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 anyhow = "1"
+moeka-fs = { path = "../moeka-fs" }
+opener = { version = "0.8", features = ["reveal"] }
+trash = "5"
 image = "0.25"
 moeka-platform = { path = "../moeka-platform" }
 windows = { version = "0.61", features = [
@@ -39,3 +42,6 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+tempfile = "3"

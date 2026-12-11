@@ -2,13 +2,14 @@
 //!
 //! gpui leaves both of these to the embedder on most targets: `start_window_move`
 //! and `titlebar_double_click` are empty defaults outside Linux, and `zoom` only
-//! ever maximizes on Windows, so it can never restore.
+//! ever maximizes on Windows, so it can never restore. The OS calls live in
+//! `moeka-platform-{macos,win}` operating on raw window pointers; this facade
+//! only extracts the handle from the gpui window.
 
 use gpui::Window;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn start_drag(window: &Window) {
-    use objc::{class, msg_send, sel, sel_impl};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let Ok(handle) = HasWindowHandle::window_handle(window) else {
@@ -17,15 +18,7 @@ pub(crate) fn start_drag(window: &Window) {
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
         return;
     };
-    unsafe {
-        let ns_view = appkit.ns_view.as_ptr() as *mut objc::runtime::Object;
-        let ns_window: *mut objc::runtime::Object = msg_send![ns_view, window];
-        let app: *mut objc::runtime::Object = msg_send![class!(NSApplication), sharedApplication];
-        let event: *mut objc::runtime::Object = msg_send![app, currentEvent];
-        if !ns_window.is_null() && !event.is_null() {
-            let () = msg_send![ns_window, performWindowDragWithEvent: event];
-        }
-    }
+    moeka_platform_macos::window_chrome::start_drag(appkit.ns_view.as_ptr());
 }
 
 #[cfg(target_os = "macos")]
@@ -33,93 +26,45 @@ pub(crate) fn toggle_maximize(window: &Window) {
     window.titlebar_double_click();
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn start_drag(window: &Window) {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_SYSCOMMAND};
-
-    // SC_MOVE | HTCAPTION: hands the press to the system move loop, which is
-    // what brings Aero Snap along.
-    const SC_MOVE_BY_MOUSE: usize = 0xF012;
-
-    let Some(hwnd) = hwnd(window) else {
-        return;
-    };
-    unsafe {
-        // gpui captures the mouse on button down; the move loop needs it back.
-        ReleaseCapture();
-        PostMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE_BY_MOUSE, 0);
-    }
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) fn toggle_maximize(window: &Window) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IsZoomed, SW_MAXIMIZE, SW_RESTORE, ShowWindowAsync,
-    };
-
-    let Some(hwnd) = hwnd(window) else {
-        return;
-    };
-    unsafe {
-        let command = if IsZoomed(hwnd) != 0 {
-            SW_RESTORE
-        } else {
-            SW_MAXIMIZE
-        };
-        ShowWindowAsync(hwnd, command);
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn hwnd(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+#[cfg(windows)]
+fn hwnd(window: &Window) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let handle = HasWindowHandle::window_handle(window).ok()?;
     match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as _),
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get() as *mut std::ffi::c_void),
         _ => None,
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn start_drag(window: &Window) {
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    // gpui captures the mouse on button down; the move loop needs it back.
+    // (ReleaseCapture happens inside the backend, before the message.)
+    moeka_platform_win::window_chrome::start_drag(hwnd);
+}
+
+#[cfg(windows)]
+pub(crate) fn toggle_maximize(window: &Window) {
+    let Some(hwnd) = hwnd(window) else {
+        return;
+    };
+    moeka_platform_win::window_chrome::toggle_maximize(hwnd);
 }
 
 /// Points the taskbar and Alt+Tab at an icon rendered for their real size.
 ///
 /// gpui loads a single `LR_DEFAULTSIZE` icon into the window class, which is
 /// 32px at the system DPI; everything larger is upscaled from that one bitmap.
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 pub(crate) fn apply_icon(window: &Window) {
-    use std::ptr;
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        ICON_BIG, ICON_SMALL, IMAGE_ICON, LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON,
-        SM_CYSMICON, SendMessageW, WM_SETICON,
-    };
-
     let Some(hwnd) = hwnd(window) else {
         return;
     };
-    unsafe {
-        let module = GetModuleHandleW(ptr::null());
-        let dpi = GetDpiForWindow(hwnd);
-        for (which, cx_metric, cy_metric) in [
-            (ICON_BIG, SM_CXICON, SM_CYICON),
-            (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
-        ] {
-            // The id `build.rs` gives the `RT_GROUP_ICON` resource.
-            let icon = LoadImageW(
-                module as _,
-                1 as *const u16,
-                IMAGE_ICON,
-                GetSystemMetricsForDpi(cx_metric, dpi),
-                GetSystemMetricsForDpi(cy_metric, dpi),
-                0,
-            );
-            if !icon.is_null() {
-                SendMessageW(hwnd, WM_SETICON, which as usize, icon as isize);
-            }
-        }
-    }
+    moeka_platform_win::window_chrome::apply_icon(hwnd);
 }
 
 #[cfg(not(target_os = "windows"))]

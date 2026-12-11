@@ -3421,14 +3421,12 @@ name = "moeka"
 version = "0.1.41"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "block",
  "chrono",
  "core-graphics",
  "directories",
  "gpui",
  "gpui_platform",
- "icu_segmenter",
  "image",
  "libc",
  "libloading",
@@ -3516,7 +3514,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
+ "moeka-fs",
  "moeka-i18n",
+ "percent-encoding",
+ "regex",
+ "tempfile",
+ "trash",
 ]
 
 [[package]]
@@ -3525,9 +3528,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
+ "libc",
  "libloading",
+ "moeka-fs",
  "moeka-i18n",
  "moeka-platform",
+ "opener",
+ "tempfile",
 ]
 
 [[package]]
@@ -3535,10 +3542,15 @@ name = "moeka-platform-macos"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "block",
  "image",
+ "libc",
+ "moeka-fs",
  "moeka-i18n",
  "moeka-platform",
  "objc",
+ "tempfile",
 ]
 
 [[package]]
@@ -3547,9 +3559,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
+ "moeka-fs",
  "moeka-i18n",
  "moeka-platform",
+ "opener",
  "serde_json",
+ "tempfile",
+ "trash",
  "windows 0.61.3",
  "windows-sys 0.61.2",
 ]

@@ -11,7 +11,14 @@ description = "Linux platform wiring for Moeka (libheif decoding)"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 anyhow = "1"
+tempfile = "3"
+libc = "0.2"
+moeka-fs = { path = "../moeka-fs" }
+opener = { version = "0.8", features = ["reveal"] }
 image = "0.25"
 libloading = "0.8"
 moeka-i18n = { path = "../moeka-i18n" }
 moeka-platform = { path = "../moeka-platform" }
+
+[dev-dependencies]
+tempfile = "3"

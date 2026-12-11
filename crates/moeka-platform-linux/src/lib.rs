@@ -5,7 +5,17 @@
 //! facade layer.
 
 #[cfg(target_os = "linux")]
+pub mod clipboard;
+#[cfg(target_os = "linux")]
+pub mod dialog;
+#[cfg(target_os = "linux")]
 pub mod image_decode;
+#[cfg(target_os = "linux")]
+pub mod motion;
+#[cfg(target_os = "linux")]
+pub mod shell;
+#[cfg(target_os = "linux")]
+pub mod trash;
 
 /// libheif HEIF/AVIF decoder (loaded dynamically at runtime).
 #[cfg(target_os = "linux")]

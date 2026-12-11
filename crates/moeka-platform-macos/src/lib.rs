@@ -5,9 +5,21 @@
 //! facade layer.
 
 #[cfg(target_os = "macos")]
+pub mod clipboard;
+#[cfg(target_os = "macos")]
 pub mod image_decode;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod motion;
+#[cfg(target_os = "macos")]
+pub mod security_scope;
+#[cfg(target_os = "macos")]
+pub mod shell;
+#[cfg(target_os = "macos")]
+pub mod trash;
+#[cfg(target_os = "macos")]
+pub mod window_chrome;
 
 #[cfg(target_os = "macos")]
 pub use image_decode::encode_test_heic;

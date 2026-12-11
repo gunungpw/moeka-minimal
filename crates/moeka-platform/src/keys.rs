@@ -9,9 +9,9 @@
 macro_rules! platform_key {
     ($name:ident, $macos:expr, $other:expr) => {
         #[cfg(target_os = "macos")]
-        pub(crate) const $name: &str = $macos;
+        pub const $name: &str = $macos;
         #[cfg(not(target_os = "macos"))]
-        pub(crate) const $name: &str = $other;
+        pub const $name: &str = $other;
     };
 }
 
@@ -50,7 +50,7 @@ platform_key!(SIDEBAR_DELETE, "cmd-backspace", "delete");
 ///
 /// They only work where Command is the primary modifier; elsewhere
 /// Control+A/F/V are select-all, find and paste.
-pub(crate) const EMACS_BINDINGS: bool = cfg!(target_os = "macos");
+pub const EMACS_BINDINGS: bool = cfg!(target_os = "macos");
 
 #[cfg(test)]
 mod tests {
