@@ -2188,7 +2188,7 @@ impl EditorView {
             .current_file_path
             .clone()
             .unwrap_or_else(|| root.join(".untitled.md"));
-        let mut policy = self.app_settings.workspace_link_policy();
+        let mut policy = super::attachments::workspace_link_policy_for(&self.app_settings);
         policy.link_syntax = super::attachments::AttachmentLinkSyntax::WikiLink;
         cx.spawn(async move |this, cx| {
             let target: anyhow::Result<String> = crate::platform::fs_task::run_anyhow(

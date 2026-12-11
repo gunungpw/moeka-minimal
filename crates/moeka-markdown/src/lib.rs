@@ -3,7 +3,9 @@
 //! the only workspace dependency is `moeka-fs` (for the shared
 //! image-extension list).
 
+pub mod edit_plans;
 pub mod front_matter;
+pub mod incremental;
 pub mod markdown;
 pub mod markdown_format;
 pub mod table_ops;

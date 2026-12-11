@@ -5,6 +5,7 @@
 pub mod actions;
 pub mod fonts;
 pub mod style;
+pub mod text_input;
 pub mod ui;
 pub mod wrapped_line;
 

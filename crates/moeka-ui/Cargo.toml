@@ -11,6 +11,8 @@ description = "Shared UI controls, styles, and text wrapping for Moeka"
 gpui-test-support = ["gpui/test-support"]
 
 [dependencies]
+moeka-i18n = { path = "../moeka-i18n" }
+moeka-text = { path = "../moeka-text" }
 moeka-theme = { path = "../moeka-theme" }
 gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }

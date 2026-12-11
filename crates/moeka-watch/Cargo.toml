@@ -1,0 +1,19 @@
+[package]
+name = "moeka-watch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Filesystem watching service for Moeka"
+
+[dependencies]
+gpui = { git = "https://github.com/zed-industries/gpui", tag = "v0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+moeka-fs = { path = "../moeka-fs" }
+moeka-i18n = { path = "../moeka-i18n" }
+moeka-platform = { path = "../moeka-platform" }
+moeka-session = { path = "../moeka-session" }
+notify = "8"
+
+[dev-dependencies]
+tempfile = "3"

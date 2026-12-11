@@ -6,7 +6,7 @@ use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_enco
 
 use crate::markdown::{LocalLinkSyntax, parse_local_link_targets};
 
-use super::{file_ops, should_skip_path};
+use super::{AppSettings, file_ops, should_skip_path};
 
 pub(crate) const MARKDOWN_PATH_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b' ')
@@ -111,6 +111,34 @@ impl Drop for AttachmentPolicyAccess {
     }
 }
 
+/// Attachment policy for the configured settings (moved from
+/// `AppSettings::attachment_policy` when settings moved to
+/// moeka-session; the policy types stay here).
+pub(crate) fn attachment_policy_for(settings: &AppSettings) -> AttachmentPolicy {
+    let mut policy = AttachmentPolicy::from_settings(
+        &settings.attachment_location,
+        &settings.attachment_folder,
+        &settings.attachment_external_folder,
+        &settings.link_syntax,
+        &settings.link_path_style,
+        false,
+    );
+    policy.folder_template = settings.attachment_folder_template.clone();
+    policy
+}
+
+/// Workspace-relative link policy for the configured settings
+/// (moved from `AppSettings::workspace_link_policy`).
+pub(crate) fn workspace_link_policy_for(settings: &AppSettings) -> AttachmentPolicy {
+    AttachmentPolicy::from_settings(
+        "workspace_folder",
+        &settings.attachment_folder,
+        "",
+        &settings.link_syntax,
+        &settings.link_path_style,
+        false,
+    )
+}
 impl AttachmentPolicy {
     pub(crate) fn from_settings(
         location: &str,
@@ -1446,5 +1474,111 @@ mod tests {
             rewritten,
             "[file](../../assets/file.pdf) ![](https://example.com/image.png)"
         );
+    }
+}
+
+#[cfg(test)]
+mod attachment_policy_settings_tests {
+    use super::*;
+
+    use crate::editor::AppSettings;
+
+    #[test]
+    fn attachment_policy_respects_link_settings_and_preserves_defaults() {
+        let policy = attachment_policy_for(&AppSettings::default());
+
+        assert_eq!(policy.link_syntax, AttachmentLinkSyntax::Markdown);
+        assert_eq!(policy.path_style, AttachmentPathStyle::Relative);
+        assert!(!policy.automatically_update_links);
+        let wiki = attachment_policy_for(&AppSettings {
+            link_syntax: "wikilink".into(),
+            link_path_style: "shortest".into(),
+            ..AppSettings::default()
+        });
+        assert_eq!(wiki.link_syntax, AttachmentLinkSyntax::WikiLink);
+        assert_eq!(wiki.path_style, AttachmentPathStyle::Shortest);
+
+        let external = AppSettings {
+            attachment_location: "external_folder".into(),
+            link_syntax: "wikilink".into(),
+            link_path_style: "shortest".into(),
+            ..AppSettings::default()
+        };
+        assert_eq!(
+            attachment_policy_for(&external).link_syntax,
+            AttachmentLinkSyntax::Markdown
+        );
+        assert_eq!(
+            workspace_link_policy_for(&external).link_syntax,
+            AttachmentLinkSyntax::WikiLink
+        );
+        assert_eq!(
+            workspace_link_policy_for(&external).path_style,
+            AttachmentPathStyle::Shortest
+        );
+    }
+
+    #[test]
+    fn attachment_templates_preserve_legacy_literal_directories_and_roundtrip() {
+        let workspace = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let notes = workspace.path().join("notes");
+        moeka_fs::local::native::create_dir(&notes).unwrap();
+        let note = notes.join("document.md");
+        for (location, base, folder) in [
+            ("current_file", "current_file", ""),
+            (
+                "current_file_subfolder",
+                "current_file",
+                "assets/${fileName}",
+            ),
+            ("workspace_root", "workspace_root", ""),
+            ("workspace_folder", "workspace_root", "assets/${fileName}"),
+            ("external_folder", "external_folder", ""),
+        ] {
+            let yaml = format!(
+                "attachment_location: {location}\nattachment_folder: 'assets/${{fileName}}'\n",
+            );
+            let mut settings: AppSettings = serde_yaml_ng::from_str(&yaml).unwrap();
+            settings.attachment_external_folder = external.path().to_str().unwrap().into();
+            assert_eq!(settings.attachment_base_location(), base);
+            assert_eq!(
+                settings.effective_attachment_folder_template(),
+                folder.replace('$', "$$"),
+            );
+            assert_eq!(settings.attachment_folder_template, None);
+            let original = attachment_policy_for(&settings)
+                .target_directory(workspace.path(), &note)
+                .unwrap();
+            let serialized = serde_yaml_ng::to_string(&settings).unwrap();
+            assert!(!serialized.contains("attachment_folder_template"));
+            let restored: AppSettings = serde_yaml_ng::from_str(&serialized).unwrap();
+            assert_eq!(restored, settings);
+
+            settings.attachment_folder_template =
+                Some(settings.effective_attachment_folder_template());
+            settings.attachment_location = base.into();
+            assert_eq!(
+                attachment_policy_for(&settings)
+                    .target_directory(workspace.path(), &note)
+                    .unwrap(),
+                original,
+            );
+            settings.attachment_folder_template = Some("photo/${folderName}/${fileName}".into());
+            let restored: AppSettings =
+                serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&settings).unwrap()).unwrap();
+            assert_eq!(restored, settings);
+            let expected_base = match base {
+                "current_file" => notes.as_path(),
+                "external_folder" => external.path(),
+                _ => workspace.path(),
+            };
+            assert_eq!(
+                attachment_policy_for(&restored)
+                    .target_directory(workspace.path(), &note)
+                    .unwrap(),
+                expected_base.join("photo/notes/document"),
+            );
+        }
     }
 }

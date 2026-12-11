@@ -4,15 +4,7 @@ use gpui::{Pixels, Point};
 
 use super::{config_store, history_store};
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct EditorSnapshot {
-    pub text: String,
-    pub cursor_offset: usize,
-    pub cursor_anchor: usize,
-    pub scroll_offset: f32,
-    #[serde(default)]
-    pub extra_cursors: Vec<(usize, usize)>,
-}
+pub(crate) use moeka_session::history_store::EditorSnapshot;
 
 pub(crate) use moeka_line_diff::WrapBoundaryAffinityKind;
 

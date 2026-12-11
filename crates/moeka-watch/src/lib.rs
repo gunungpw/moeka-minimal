@@ -1,3 +1,7 @@
+//! Filesystem watching service: bounded per-window watcher
+//! registry over notify with polling fallback, plus document
+//! observation helpers. Extracted from the binary crate.
+
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -9,10 +13,14 @@ use std::{
     },
 };
 
+use moeka_fs::search::should_skip_path;
+use moeka_platform::fs_task;
+use moeka_session::atomic_write::is_atomic_write_temp_path;
+use moeka_session::history_store::EditorSnapshot;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
-pub(super) fn refresh_clean_snapshot(
-    snapshot: &mut super::EditorSnapshot,
+pub fn refresh_clean_snapshot(
+    snapshot: &mut EditorSnapshot,
     is_dirty: bool,
     new_text: String,
 ) -> bool {
@@ -31,7 +39,7 @@ pub(super) fn refresh_clean_snapshot(
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct WatchRequest {
+pub struct WatchRequest {
     pub root: PathBuf,
     pub directories: HashSet<PathBuf>,
     pub file_list_dir: Option<PathBuf>,
@@ -39,7 +47,7 @@ pub(super) struct WatchRequest {
 }
 
 #[derive(Debug)]
-pub(super) enum FileObservation {
+pub enum FileObservation {
     File(Vec<u8>),
     Directory,
     Missing,
@@ -80,17 +88,17 @@ fn observation_error(error: io::Error) -> FileObservation {
     moeka_fs::local::Observation::from_error(error).into()
 }
 
-pub(super) fn observe_paths(
+pub fn observe_paths(
     paths: impl IntoIterator<Item = PathBuf>,
 ) -> io::Result<HashMap<PathBuf, FileObservation>> {
     let mut observations = HashMap::new();
     for path in paths {
-        crate::platform::fs_task::check_deadline()?;
+        fs_task::check_deadline()?;
         if observations.contains_key(&path) {
             continue;
         }
         let observation = moeka_fs::local::LocalFilesystem
-            .observe(&path, &crate::platform::fs_task::check_deadline)?
+            .observe(&path, &fs_task::check_deadline)?
             .into();
         observations.insert(path, observation);
     }
@@ -103,7 +111,7 @@ fn recent_errors() -> &'static Mutex<HashMap<(&'static str, PathBuf), std::time:
     ERRORS.get_or_init(Default::default)
 }
 
-pub(super) fn operation_suppressed(operation: &'static str, path: &Path) -> bool {
+pub fn operation_suppressed(operation: &'static str, path: &Path) -> bool {
     recent_errors()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -111,7 +119,7 @@ pub(super) fn operation_suppressed(operation: &'static str, path: &Path) -> bool
         .is_some_and(|last| last.elapsed() < std::time::Duration::from_secs(30))
 }
 
-pub(super) fn error_notification_due(operation: &'static str, path: &Path) -> bool {
+pub fn error_notification_due(operation: &'static str, path: &Path) -> bool {
     use std::time::{Duration, Instant};
     let now = Instant::now();
     let mut errors = recent_errors()
@@ -185,7 +193,7 @@ fn watch_state(
         if entries.len() >= MAX_WATCH_SERVICES {
             Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
-                crate::i18n::runtime::rt!(TaskBusy, "FileWatch", MAX_WATCH_SERVICES),
+                moeka_i18n::runtime::rt!(TaskBusy, "FileWatch", MAX_WATCH_SERVICES),
             ))
         } else {
             let state = Arc::new(Mutex::new(None));
@@ -232,7 +240,7 @@ fn retire_watch(registry: &Mutex<Vec<WatchEntry>>, owner: &Weak<()>) -> io::Resu
         .map_err(|_| {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
-                crate::i18n::runtime::rt!(TaskBusy, "FileWatch"),
+                moeka_i18n::runtime::rt!(TaskBusy, "FileWatch"),
             )
         })?
         .take();
@@ -245,7 +253,7 @@ fn retire_watch(registry: &Mutex<Vec<WatchEntry>>, owner: &Weak<()>) -> io::Resu
     Ok(())
 }
 
-pub(super) fn retire_abandoned(executor: &gpui::BackgroundExecutor) {
+pub fn retire_abandoned(executor: &gpui::BackgroundExecutor) {
     let retirements = {
         let entries = watch_registry()
             .lock()
@@ -268,7 +276,7 @@ pub(super) fn retire_abandoned(executor: &gpui::BackgroundExecutor) {
         executor
             .spawn(async move {
                 let path = retirement.root.clone();
-                let _ = crate::platform::fs_task::run("Retire file watcher", path, move || {
+                let _ = fs_task::run("Retire file watcher", path, move || {
                     // Keep the scheduling permit in the worker even after timeout.
                     let retirement = retirement;
                     retire_watch(watch_registry(), &retirement.owner)
@@ -279,7 +287,7 @@ pub(super) fn retire_abandoned(executor: &gpui::BackgroundExecutor) {
     }
 }
 #[derive(Default)]
-pub(super) struct WatchService {
+pub struct WatchService {
     lifetime: Arc<()>,
     rescan_after_error: Arc<AtomicBool>,
 }
@@ -288,27 +296,25 @@ impl WatchService {
     pub async fn poll(&self, request: WatchRequest) -> io::Result<WatchBatch> {
         let lifetime = self.lifetime.clone();
         let rescan = self.rescan_after_error.clone();
-        let outcome =
-            crate::platform::fs_task::run("Watch files", request.root.clone(), move || {
-                let state = watch_state(watch_registry(), &lifetime, &request.root)?;
-                let mut state = state.try_lock().map_err(|_| {
-                    io::Error::new(
-                        io::ErrorKind::WouldBlock,
-                        crate::i18n::runtime::rt!(TaskBusy, "FileWatch"),
-                    )
-                })?;
-                if state.is_none() {
-                    *state = Some(
-                        FileWatch::new().map_err(|error| io::Error::other(error.to_string()))?,
-                    );
-                }
-                let watcher = state.as_mut().expect("watcher initialized above");
-                if rescan.swap(false, Ordering::Relaxed) {
-                    watcher.overflowed.store(true, Ordering::Relaxed);
-                }
-                watcher.poll(request)
-            })
-            .await;
+        let outcome = fs_task::run("Watch files", request.root.clone(), move || {
+            let state = watch_state(watch_registry(), &lifetime, &request.root)?;
+            let mut state = state.try_lock().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    moeka_i18n::runtime::rt!(TaskBusy, "FileWatch"),
+                )
+            })?;
+            if state.is_none() {
+                *state =
+                    Some(FileWatch::new().map_err(|error| io::Error::other(error.to_string()))?);
+            }
+            let watcher = state.as_mut().expect("watcher initialized above");
+            if rescan.swap(false, Ordering::Relaxed) {
+                watcher.overflowed.store(true, Ordering::Relaxed);
+            }
+            watcher.poll(request)
+        })
+        .await;
         // A timed-out worker may have drained events or advanced fingerprints
         // before its result was discarded. Reconcile every document on retry.
         if outcome.is_err() {
@@ -322,7 +328,7 @@ impl WatchService {
     }
 }
 
-pub(super) struct WatchBatch {
+pub struct WatchBatch {
     pub events: Vec<Event>,
     pub documents_to_check: Vec<PathBuf>,
     pub contents: HashMap<PathBuf, FileObservation>,
@@ -351,7 +357,7 @@ fn probe_doc_stamp(path: &Path) -> io::Result<DocStamp> {
             len: metadata.len(),
             modified: metadata.modified().ok(),
         }),
-        Ok(_) => Err(io::Error::other(crate::i18n::runtime::RuntimeText::NotFile)),
+        Ok(_) => Err(io::Error::other(moeka_i18n::runtime::RuntimeText::NotFile)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(DocStamp::Missing),
         Err(error) => Err(error),
     }
@@ -378,13 +384,11 @@ fn read_dir_snapshot(dir: &Path) -> io::Result<Option<HashMap<std::ffi::OsString
     };
     let mut snapshot = HashMap::new();
     for entry in entries.take(MAX_DIR_SNAPSHOT_ENTRIES) {
-        crate::platform::fs_task::check_deadline()?;
+        fs_task::check_deadline()?;
         let entry = entry?;
         let is_dir = entry.file_type()?.is_dir();
         let path = entry.path();
-        if super::should_skip_path(&path, is_dir)
-            || super::file_ops::is_atomic_write_temp_path(&path)
-        {
+        if should_skip_path(&path, is_dir) || is_atomic_write_temp_path(&path) {
             continue;
         }
         snapshot.insert(entry.file_name(), is_dir);
@@ -402,15 +406,15 @@ fn read_file_list_markdown_stamps(
     };
     let mut stamps = HashMap::new();
     for entry in entries.take(MAX_FILE_LIST_STAMP_ENTRIES) {
-        crate::platform::fs_task::check_deadline()?;
+        fs_task::check_deadline()?;
         let entry = entry?;
         if entry.file_type()?.is_dir() {
             continue;
         }
         let path = entry.path();
-        if super::should_skip_path(&path, false)
-            || super::file_ops::is_atomic_write_temp_path(&path)
-            || !super::is_markdown_file(&path)
+        if should_skip_path(&path, false)
+            || is_atomic_write_temp_path(&path)
+            || !moeka_fs::content::is_markdown_path(&path)
         {
             continue;
         }
@@ -449,7 +453,7 @@ fn effective_watched_directories(request: &WatchRequest) -> Vec<PathBuf> {
     dirs
 }
 
-pub(super) struct FileWatch {
+pub struct FileWatch {
     watcher: RecommendedWatcher,
     events: Receiver<notify::Result<Event>>,
     watched: HashMap<PathBuf, RecursiveMode>,
@@ -688,7 +692,7 @@ impl FileWatch {
     }
 
     pub fn poll(&mut self, request: WatchRequest) -> io::Result<WatchBatch> {
-        crate::platform::fs_task::check_deadline()?;
+        fs_task::check_deadline()?;
         let watch_configuration_changed = self
             .request
             .as_ref()
@@ -716,9 +720,9 @@ impl FileWatch {
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         for path in obsolete {
-            crate::platform::fs_task::check_deadline()?;
+            fs_task::check_deadline()?;
             self.watcher.unwatch(&path).map_err(|error| {
-                io::Error::other(crate::i18n::runtime::rt!(
+                io::Error::other(moeka_i18n::runtime::rt!(
                     FileAction,
                     "FileWatch.unwatch",
                     path.display(),
@@ -731,7 +735,7 @@ impl FileWatch {
             if self.watched.contains_key(&path) || self.poll_only_targets.contains_key(&path) {
                 continue;
             }
-            crate::platform::fs_task::check_deadline()?;
+            fs_task::check_deadline()?;
             match self.watcher.watch(&path, mode) {
                 Ok(()) => {
                     self.watched.insert(path, mode);
@@ -744,7 +748,7 @@ impl FileWatch {
                         self.poll_only_targets.insert(path, mode);
                         checks.extend(request.documents.iter().cloned());
                     } else {
-                        return Err(io::Error::other(crate::i18n::runtime::rt!(
+                        return Err(io::Error::other(moeka_i18n::runtime::rt!(
                             FileAction,
                             "FileWatch.watch",
                             path.display(),
@@ -758,7 +762,7 @@ impl FileWatch {
         if watch_configuration_changed {
             self.resolved_documents.clear();
             for path in &request.documents {
-                crate::platform::fs_task::check_deadline()?;
+                fs_task::check_deadline()?;
                 self.resolved_documents
                     .push((path.clone(), resolved_path(path)));
             }
@@ -780,7 +784,7 @@ impl FileWatch {
             }
         }
         for result in self.events.try_iter().take(256) {
-            crate::platform::fs_task::check_deadline()?;
+            fs_task::check_deadline()?;
             match result {
                 Ok(mut event) => {
                     if matches!(event.kind, notify::EventKind::Access(_)) {
@@ -809,7 +813,7 @@ impl FileWatch {
                     events.push(event);
                 }
                 Err(error) => {
-                    return Err(io::Error::other(crate::i18n::runtime::rt!(
+                    return Err(io::Error::other(moeka_i18n::runtime::rt!(
                         FileAction,
                         "FileWatch.event",
                         error
@@ -919,11 +923,11 @@ impl FileWatch {
                 .min_by_key(|(_, checked)| **checked)
                 .map(|(path, _)| path.clone());
             for path in &request.documents {
-                crate::platform::fs_task::check_deadline()?;
+                fs_task::check_deadline()?;
                 let stamp = match probe_doc_stamp(path) {
                     Ok(stamp) => stamp,
                     Err(error) => {
-                        return Err(io::Error::other(crate::i18n::runtime::rt!(
+                        return Err(io::Error::other(moeka_i18n::runtime::rt!(
                             InspectPath,
                             path.display(),
                             error
@@ -948,7 +952,7 @@ impl FileWatch {
                     FileObservation::File(bytes) => Some(file_fingerprint(bytes)),
                     FileObservation::Missing => None,
                     FileObservation::Unavailable(error) => {
-                        return Err(io::Error::other(crate::i18n::runtime::rt!(
+                        return Err(io::Error::other(moeka_i18n::runtime::rt!(
                             InspectPath,
                             path.display(),
                             error
@@ -989,7 +993,7 @@ impl FileWatch {
                         .paths
                         .iter()
                         .filter(|path| {
-                            super::is_markdown_file(path)
+                            moeka_fs::content::is_markdown_path(path)
                                 || path
                                     .parent()
                                     .is_some_and(|parent| open_doc_parents.contains(parent))
@@ -1299,7 +1303,7 @@ mod tests {
 
     #[test]
     fn clean_tabs_reload_but_dirty_tabs_and_unchanged_snapshots_are_preserved() {
-        let mut snapshot = super::super::EditorSnapshot {
+        let mut snapshot = super::EditorSnapshot {
             text: "local draft".into(),
             cursor_offset: 11,
             cursor_anchor: 7,
@@ -1324,7 +1328,7 @@ mod tests {
 
     #[test]
     fn external_reload_clamps_all_cursor_offsets_to_utf8_boundaries() {
-        let mut snapshot = super::super::EditorSnapshot {
+        let mut snapshot = super::EditorSnapshot {
             text: "previous ascii document".into(),
             cursor_offset: 2,
             cursor_anchor: 4,
@@ -1357,7 +1361,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("note.md");
         moeka_fs::local::native::write(&path, "old").unwrap();
-        let mut snapshot = super::super::EditorSnapshot {
+        let mut snapshot = super::EditorSnapshot {
             text: "old".into(),
             ..Default::default()
         };

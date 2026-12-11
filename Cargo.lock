@@ -3373,6 +3373,7 @@ dependencies = [
  "image",
  "libc",
  "libloading",
+ "moeka-fold",
  "moeka-fs",
  "moeka-i18n",
  "moeka-line-diff",
@@ -3381,15 +3382,18 @@ dependencies = [
  "moeka-platform-linux",
  "moeka-platform-macos",
  "moeka-platform-win",
+ "moeka-profiler",
+ "moeka-search",
+ "moeka-session",
  "moeka-text",
  "moeka-theme",
  "moeka-ui",
+ "moeka-watch",
  "notify",
  "objc",
  "opener",
  "percent-encoding",
  "pinyin",
- "pprof",
  "pulldown-cmark",
  "raw-window-handle",
  "regex",
@@ -3405,6 +3409,17 @@ dependencies = [
  "usvg",
  "windows 0.61.3",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "moeka-fold"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "moeka-markdown",
+ "moeka-text",
+ "pulldown-cmark",
+ "serde_yaml_ng",
 ]
 
 [[package]]
@@ -3444,6 +3459,7 @@ dependencies = [
  "chrono",
  "emojis",
  "moeka-fs",
+ "moeka-text",
  "pulldown-cmark",
  "regex",
  "serde",
@@ -3514,6 +3530,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "moeka-profiler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "moeka-fs",
+ "moeka-i18n",
+ "pprof",
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
+name = "moeka-search"
+version = "0.1.0"
+dependencies = [
+ "moeka-fs",
+ "moeka-markdown",
+ "moeka-platform",
+ "moeka-session",
+ "moeka-text",
+ "regex",
+]
+
+[[package]]
+name = "moeka-session"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "moeka-fs",
+ "moeka-i18n",
+ "moeka-platform",
+ "moeka-text",
+ "moeka-theme",
+ "moeka-ui",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "tempfile",
+]
+
+[[package]]
 name = "moeka-text"
 version = "0.1.0"
 dependencies = [
@@ -3533,9 +3592,24 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "icu_segmenter",
+ "moeka-i18n",
+ "moeka-text",
  "moeka-theme",
  "serde",
  "smallvec",
+]
+
+[[package]]
+name = "moeka-watch"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "moeka-fs",
+ "moeka-i18n",
+ "moeka-platform",
+ "moeka-session",
+ "notify",
+ "tempfile",
 ]
 
 [[package]]

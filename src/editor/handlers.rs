@@ -1160,7 +1160,7 @@ impl EditorView {
             return;
         }
 
-        match RuntimeProfiler::start_manual() {
+        match RuntimeProfiler::start_manual(super::config_paths::cache_dir().join("profiles")) {
             Ok(profiler) => {
                 let output_dir = profiler.output_dir().to_path_buf();
                 let stop_shortcut = crate::editor::shortcut::display_shortcut_from_keystroke(

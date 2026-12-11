@@ -1,20 +1,20 @@
 use std::path::{Path, PathBuf};
 
-use crate::i18n::{UiLanguage, default_language_code};
-use crate::theme::{EditorThemeMode, Theme, ThemeKind};
+use moeka_i18n::{UiLanguage, default_language_code};
+use moeka_theme::{EditorThemeMode, Theme, ThemeKind};
 
-use super::{FileListDisplayMode, SidebarSortMode, config_store};
+use crate::config_store;
 
 /// How the light/dark appearance is chosen. `Manual` keeps whatever theme the
 /// user last picked; `Auto` mirrors the OS appearance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ThemeMode {
+pub enum ThemeMode {
     Auto,
     Manual,
 }
 
 impl ThemeMode {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Manual => "manual",
@@ -31,9 +31,9 @@ impl ThemeMode {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct AppSettings {
+pub struct AppSettings {
     #[serde(default)]
-    pub ui_corners: crate::style::UiCorners,
+    pub ui_corners: moeka_ui::style::UiCorners,
     #[serde(default = "default_theme")]
     pub theme: String,
     /// `auto` follows the system appearance; `light`/`dark` pin it.
@@ -150,7 +150,7 @@ fn default_light_theme() -> String {
 }
 
 fn default_ui_font() -> String {
-    crate::platform::fonts::MONOSPACE.to_string()
+    moeka_ui::fonts::MONOSPACE.to_string()
 }
 
 fn default_language() -> String {
@@ -174,15 +174,15 @@ fn default_ui_scale() -> f32 {
 }
 
 fn default_body_latin_font() -> String {
-    crate::platform::fonts::MONOSPACE.to_string()
+    moeka_ui::fonts::MONOSPACE.to_string()
 }
 
 fn default_body_cjk_font() -> String {
-    crate::platform::fonts::MONOSPACE.to_string()
+    moeka_ui::fonts::MONOSPACE.to_string()
 }
 
 fn default_code_font() -> String {
-    crate::platform::fonts::MONOSPACE.to_string()
+    moeka_ui::fonts::MONOSPACE.to_string()
 }
 
 fn default_font_size() -> f32 {
@@ -264,7 +264,7 @@ fn default_auto_pairing() -> bool {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            ui_corners: crate::style::UiCorners::default(),
+            ui_corners: moeka_ui::style::UiCorners::default(),
             theme: default_theme(),
             theme_mode: ThemeMode::Auto.as_str().to_string(),
             dark_theme: default_dark_theme(),
@@ -314,37 +314,24 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
-    pub(crate) fn ui_style_spec(&self) -> crate::style::UiStyleSpec {
-        crate::style::UiStyleSpec {
-            appearance: crate::style::UiAppearance {
+    pub fn ui_style_spec(&self) -> moeka_ui::style::UiStyleSpec {
+        moeka_ui::style::UiStyleSpec {
+            appearance: moeka_ui::style::UiAppearance {
                 corners: self.ui_corners,
             },
             ..Default::default()
         }
     }
 
-    pub(crate) fn effective_editor_font_size(&self) -> f32 {
+    pub fn effective_editor_font_size(&self) -> f32 {
         (self.font_size - 1.0).clamp(9.0, 29.0)
     }
 
-    pub(crate) fn effective_editor_content_width(&self) -> f32 {
+    pub fn effective_editor_content_width(&self) -> f32 {
         self.editor_content_width.round().clamp(320.0, 1600.0)
     }
 
-    pub(crate) fn attachment_policy(&self) -> super::AttachmentPolicy {
-        let mut policy = super::AttachmentPolicy::from_settings(
-            &self.attachment_location,
-            &self.attachment_folder,
-            &self.attachment_external_folder,
-            &self.link_syntax,
-            &self.link_path_style,
-            false,
-        );
-        policy.folder_template = self.attachment_folder_template.clone();
-        policy
-    }
-
-    pub(crate) fn attachment_base_location(&self) -> &'static str {
+    pub fn attachment_base_location(&self) -> &'static str {
         match self.attachment_location.as_str() {
             "workspace_root" | "workspace_folder" => "workspace_root",
             "external_folder" => "external_folder",
@@ -352,7 +339,7 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn effective_attachment_folder_template(&self) -> String {
+    pub fn effective_attachment_folder_template(&self) -> String {
         self.attachment_folder_template.clone().unwrap_or_else(|| {
             if matches!(
                 self.attachment_location.as_str(),
@@ -365,26 +352,15 @@ impl AppSettings {
         })
     }
 
-    pub(crate) fn workspace_link_policy(&self) -> super::AttachmentPolicy {
-        super::AttachmentPolicy::from_settings(
-            "workspace_folder",
-            &self.attachment_folder,
-            "",
-            &self.link_syntax,
-            &self.link_path_style,
-            false,
-        )
-    }
-
-    pub(crate) fn load() -> Self {
+    pub fn load() -> Self {
         config_store::load_settings()
     }
 
-    pub(crate) fn save(&self) {
+    pub fn save(&self) {
         config_store::save_settings(self);
     }
 
-    pub(crate) fn theme_kind(&self) -> ThemeKind {
+    pub fn theme_kind(&self) -> ThemeKind {
         Self::parse_theme_kind(&self.theme).unwrap_or_else(|| {
             if self.theme.eq_ignore_ascii_case("light") {
                 self.light_theme_kind()
@@ -394,19 +370,19 @@ impl AppSettings {
         })
     }
 
-    pub(crate) fn theme_mode(&self) -> ThemeMode {
+    pub fn theme_mode(&self) -> ThemeMode {
         ThemeMode::from_str(&self.theme_mode).unwrap_or(ThemeMode::Manual)
     }
 
-    pub(crate) fn ui_language(&self) -> UiLanguage {
-        UiLanguage::from_code(&self.language).unwrap_or_else(crate::i18n::detect_system_language)
+    pub fn ui_language(&self) -> UiLanguage {
+        UiLanguage::from_code(&self.language).unwrap_or_else(moeka_i18n::detect_system_language)
     }
 
-    pub(crate) fn ui_theme_for(&self, editor_theme_kind: ThemeKind) -> Theme {
+    pub fn ui_theme_for(&self, editor_theme_kind: ThemeKind) -> Theme {
         editor_theme_kind.build()
     }
 
-    pub(crate) fn dark_theme_kind(&self) -> ThemeKind {
+    pub fn dark_theme_kind(&self) -> ThemeKind {
         match Self::parse_theme_kind(&self.dark_theme) {
             Some(kind) if kind.is_dark() => kind,
             _ => match Self::parse_theme_kind(&self.theme) {
@@ -416,7 +392,7 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn light_theme_kind(&self) -> ThemeKind {
+    pub fn light_theme_kind(&self) -> ThemeKind {
         match Self::parse_theme_kind(&self.light_theme) {
             Some(kind) if !kind.is_dark() => kind,
             _ => match Self::parse_theme_kind(&self.theme) {
@@ -434,7 +410,7 @@ impl AppSettings {
             .find(|kind| kind.label() == value)
     }
 
-    pub(crate) fn sidebar_sort_mode(&self) -> SidebarSortMode {
+    pub fn sidebar_sort_mode(&self) -> SidebarSortMode {
         match self.sidebar_sort_mode.as_str() {
             "created_asc" => SidebarSortMode::CreatedAsc,
             "name_asc" => SidebarSortMode::NameAsc,
@@ -444,11 +420,11 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn editor_theme_mode(&self) -> EditorThemeMode {
+    pub fn editor_theme_mode(&self) -> EditorThemeMode {
         EditorThemeMode::from_str(&self.editor_theme_mode).unwrap_or(EditorThemeMode::Colorful)
     }
 
-    pub(crate) fn dark_editor_theme_mode(&self) -> EditorThemeMode {
+    pub fn dark_editor_theme_mode(&self) -> EditorThemeMode {
         EditorThemeMode::from_str(&self.dark_editor_theme_mode)
             .or_else(|| {
                 self.theme_kind()
@@ -458,13 +434,13 @@ impl AppSettings {
             .unwrap_or(EditorThemeMode::Colorful)
     }
 
-    pub(crate) fn light_editor_theme_mode(&self) -> EditorThemeMode {
+    pub fn light_editor_theme_mode(&self) -> EditorThemeMode {
         EditorThemeMode::from_str(&self.light_editor_theme_mode)
             .or_else(|| (!self.theme_kind().is_dark()).then(|| self.editor_theme_mode()))
             .unwrap_or(EditorThemeMode::Colorful)
     }
 
-    pub(crate) fn editor_theme_mode_for_appearance(&self, is_dark: bool) -> EditorThemeMode {
+    pub fn editor_theme_mode_for_appearance(&self, is_dark: bool) -> EditorThemeMode {
         if is_dark {
             self.dark_editor_theme_mode()
         } else {
@@ -472,11 +448,7 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn set_editor_theme_mode_for_appearance(
-        &mut self,
-        is_dark: bool,
-        mode: EditorThemeMode,
-    ) {
+    pub fn set_editor_theme_mode_for_appearance(&mut self, is_dark: bool, mode: EditorThemeMode) {
         if is_dark {
             self.dark_editor_theme_mode = mode.as_str().to_string();
         } else {
@@ -485,7 +457,7 @@ impl AppSettings {
         self.editor_theme_mode = mode.as_str().to_string();
     }
 
-    pub(crate) fn set_sidebar_sort_mode(&mut self, mode: SidebarSortMode) {
+    pub fn set_sidebar_sort_mode(&mut self, mode: SidebarSortMode) {
         self.sidebar_sort_mode = match mode {
             SidebarSortMode::CreatedDesc => "created_desc",
             SidebarSortMode::CreatedAsc => "created_asc",
@@ -496,14 +468,14 @@ impl AppSettings {
         .to_string();
     }
 
-    pub(crate) fn file_list_display_mode(&self) -> FileListDisplayMode {
+    pub fn file_list_display_mode(&self) -> FileListDisplayMode {
         match self.file_list_display_mode.as_str() {
             "file_name" => FileListDisplayMode::FileName,
             _ => FileListDisplayMode::Title,
         }
     }
 
-    pub(crate) fn set_file_list_display_mode(&mut self, mode: FileListDisplayMode) {
+    pub fn set_file_list_display_mode(&mut self, mode: FileListDisplayMode) {
         self.file_list_display_mode = match mode {
             FileListDisplayMode::Title => "title",
             FileListDisplayMode::FileName => "file_name",
@@ -511,7 +483,7 @@ impl AppSettings {
         .to_string();
     }
 
-    pub(crate) fn date_time_format(&self) -> &str {
+    pub fn date_time_format(&self) -> &str {
         if self.date_time_format.trim().is_empty() {
             "%Y-%m-%d %H:%M"
         } else {
@@ -519,20 +491,20 @@ impl AppSettings {
         }
     }
 
-    pub(crate) fn set_date_time_format(&mut self, format: String) {
+    pub fn set_date_time_format(&mut self, format: String) {
         self.date_time_format = format;
     }
 
-    pub(crate) fn is_starred_file(&self, path: &Path) -> bool {
+    pub fn is_starred_file(&self, path: &Path) -> bool {
         self.starred_files.iter().any(|candidate| candidate == path)
     }
 
-    pub(crate) fn add_starred_file(&mut self, path: PathBuf) {
+    pub fn add_starred_file(&mut self, path: PathBuf) {
         self.starred_files.retain(|candidate| candidate != &path);
         self.starred_files.insert(0, path);
     }
 
-    pub(crate) fn remove_starred_file(&mut self, path: &Path) -> bool {
+    pub fn remove_starred_file(&mut self, path: &Path) -> bool {
         let original_len = self.starred_files.len();
         self.starred_files.retain(|candidate| candidate != path);
         self.starred_files.len() != original_len
@@ -541,14 +513,14 @@ impl AppSettings {
     /// An unavailable mount is not evidence of deletion. Only remove duplicate
     /// records here; confirmed deletes/renames use the explicit prefix helpers.
     #[cfg(test)]
-    pub(crate) fn prune_missing_starred_files(&mut self) -> bool {
+    pub fn prune_missing_starred_files(&mut self) -> bool {
         let original_len = self.starred_files.len();
         let mut seen = std::collections::HashSet::new();
         self.starred_files.retain(|path| seen.insert(path.clone()));
         self.starred_files.len() != original_len
     }
 
-    pub(crate) fn rename_starred_prefix(&mut self, from: &Path, to: &Path) -> bool {
+    pub fn rename_starred_prefix(&mut self, from: &Path, to: &Path) -> bool {
         let mut changed = false;
         for path in &mut self.starred_files {
             if path == from {
@@ -573,15 +545,52 @@ impl AppSettings {
         changed
     }
 
-    pub(crate) fn remove_starred_prefix(&mut self, prefix: &Path) -> bool {
+    pub fn remove_starred_prefix(&mut self, prefix: &Path) -> bool {
         let original_len = self.starred_files.len();
         self.starred_files.retain(|path| !path.starts_with(prefix));
         self.starred_files.len() != original_len
     }
 }
 
-pub(crate) fn theme_kind_to_string(kind: ThemeKind) -> String {
+pub fn theme_kind_to_string(kind: ThemeKind) -> String {
     kind.label().to_string()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SidebarSortMode {
+    CreatedDesc,
+    CreatedAsc,
+    NameAsc,
+    NameDesc,
+    Type,
+}
+
+impl SidebarSortMode {
+    pub fn label_key(self) -> moeka_i18n::TextKey {
+        match self {
+            Self::CreatedDesc => moeka_i18n::TextKey::SortCreatedDesc,
+            Self::CreatedAsc => moeka_i18n::TextKey::SortCreatedAsc,
+            Self::NameAsc => moeka_i18n::TextKey::SortNameAsc,
+            Self::NameDesc => moeka_i18n::TextKey::SortNameDesc,
+            Self::Type => moeka_i18n::TextKey::SortType,
+        }
+    }
+}
+
+/// Whether FileList items show the extracted document title or the file name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FileListDisplayMode {
+    Title,
+    FileName,
+}
+
+impl FileListDisplayMode {
+    pub fn label_key(self) -> moeka_i18n::TextKey {
+        match self {
+            Self::Title => moeka_i18n::TextKey::FileListShowTitle,
+            Self::FileName => moeka_i18n::TextKey::FileListShowFileName,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -599,8 +608,7 @@ mod tests {
         assert!(!restored.auto_pairing);
     }
 
-    use crate::editor::attachments::{AttachmentLinkSyntax, AttachmentPathStyle};
-    use crate::theme::{EditorThemeMode, ThemeKind};
+    use moeka_theme::{EditorThemeMode, ThemeKind};
 
     #[test]
     fn legacy_animation_setting_is_ignored_and_not_written_back() {
@@ -616,12 +624,12 @@ mod tests {
     }
     #[test]
     fn interface_appearance_defaults_and_roundtrips_without_changing_document_settings() {
-        use crate::style::UiCorners;
+        use moeka_ui::style::UiCorners;
         let legacy: AppSettings = serde_yaml_ng::from_str("{}").unwrap();
         assert_eq!(legacy.ui_corners, UiCorners::Half);
         assert_eq!(
             legacy.ui_style_spec().appearance,
-            crate::style::UiAppearance::default()
+            moeka_ui::style::UiAppearance::default()
         );
         for corners in UiCorners::ALL {
             let settings = AppSettings {
@@ -723,7 +731,7 @@ mod tests {
     #[test]
     fn default_fonts_all_use_the_platform_monospace_family() {
         let settings = AppSettings::default();
-        let expected = crate::platform::fonts::MONOSPACE;
+        let expected = moeka_ui::fonts::MONOSPACE;
 
         assert_eq!(settings.ui_font, expected);
         assert_eq!(settings.body_latin_font, expected);
@@ -799,109 +807,6 @@ mod tests {
                 .unwrap()
                 .contains("terminal_")
         );
-    }
-
-    #[test]
-    fn attachment_policy_respects_link_settings_and_preserves_defaults() {
-        let policy = AppSettings::default().attachment_policy();
-
-        assert_eq!(policy.link_syntax, AttachmentLinkSyntax::Markdown);
-        assert_eq!(policy.path_style, AttachmentPathStyle::Relative);
-        assert!(!policy.automatically_update_links);
-        let wiki = AppSettings {
-            link_syntax: "wikilink".into(),
-            link_path_style: "shortest".into(),
-            ..AppSettings::default()
-        }
-        .attachment_policy();
-        assert_eq!(wiki.link_syntax, AttachmentLinkSyntax::WikiLink);
-        assert_eq!(wiki.path_style, AttachmentPathStyle::Shortest);
-
-        let external = AppSettings {
-            attachment_location: "external_folder".into(),
-            link_syntax: "wikilink".into(),
-            link_path_style: "shortest".into(),
-            ..AppSettings::default()
-        };
-        assert_eq!(
-            external.attachment_policy().link_syntax,
-            AttachmentLinkSyntax::Markdown
-        );
-        assert_eq!(
-            external.workspace_link_policy().link_syntax,
-            AttachmentLinkSyntax::WikiLink
-        );
-        assert_eq!(
-            external.workspace_link_policy().path_style,
-            AttachmentPathStyle::Shortest
-        );
-    }
-
-    #[test]
-    fn attachment_templates_preserve_legacy_literal_directories_and_roundtrip() {
-        let workspace = tempfile::tempdir().unwrap();
-        let external = tempfile::tempdir().unwrap();
-        let notes = workspace.path().join("notes");
-        moeka_fs::local::native::create_dir(&notes).unwrap();
-        let note = notes.join("document.md");
-        for (location, base, folder) in [
-            ("current_file", "current_file", ""),
-            (
-                "current_file_subfolder",
-                "current_file",
-                "assets/${fileName}",
-            ),
-            ("workspace_root", "workspace_root", ""),
-            ("workspace_folder", "workspace_root", "assets/${fileName}"),
-            ("external_folder", "external_folder", ""),
-        ] {
-            let yaml = format!(
-                "attachment_location: {location}\nattachment_folder: 'assets/${{fileName}}'\n",
-            );
-            let mut settings: AppSettings = serde_yaml_ng::from_str(&yaml).unwrap();
-            settings.attachment_external_folder = external.path().to_str().unwrap().into();
-            assert_eq!(settings.attachment_base_location(), base);
-            assert_eq!(
-                settings.effective_attachment_folder_template(),
-                folder.replace('$', "$$"),
-            );
-            assert_eq!(settings.attachment_folder_template, None);
-            let original = settings
-                .attachment_policy()
-                .target_directory(workspace.path(), &note)
-                .unwrap();
-            let serialized = serde_yaml_ng::to_string(&settings).unwrap();
-            assert!(!serialized.contains("attachment_folder_template"));
-            let restored: AppSettings = serde_yaml_ng::from_str(&serialized).unwrap();
-            assert_eq!(restored, settings);
-
-            settings.attachment_folder_template =
-                Some(settings.effective_attachment_folder_template());
-            settings.attachment_location = base.into();
-            assert_eq!(
-                settings
-                    .attachment_policy()
-                    .target_directory(workspace.path(), &note)
-                    .unwrap(),
-                original,
-            );
-            settings.attachment_folder_template = Some("photo/${folderName}/${fileName}".into());
-            let restored: AppSettings =
-                serde_yaml_ng::from_str(&serde_yaml_ng::to_string(&settings).unwrap()).unwrap();
-            assert_eq!(restored, settings);
-            let expected_base = match base {
-                "current_file" => notes.as_path(),
-                "external_folder" => external.path(),
-                _ => workspace.path(),
-            };
-            assert_eq!(
-                restored
-                    .attachment_policy()
-                    .target_directory(workspace.path(), &note)
-                    .unwrap(),
-                expected_base.join("photo/notes/document"),
-            );
-        }
     }
 
     #[test]

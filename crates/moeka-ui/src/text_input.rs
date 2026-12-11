@@ -9,14 +9,13 @@ use gpui::{
     prelude::*, px, relative, size,
 };
 
-use crate::{
-    buffer::{clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary},
-    style::TextInputStyles,
-};
+use moeka_text::buffer::{clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary};
+
+use crate::style::TextInputStyles;
 
 mod context_menu;
-pub(crate) use context_menu::dismiss as dismiss_input_context_menu;
-pub(crate) use context_menu::render_input_context_menu;
+pub use context_menu::dismiss as dismiss_input_context_menu;
+pub use context_menu::render_input_context_menu;
 
 // ── Events ──────────────────────────────────────────────────────────
 
@@ -73,9 +72,9 @@ pub struct TextInput {
     pub(crate) cursor_offset: usize,
     pub(crate) selection_anchor: usize,
     pub(crate) marked_range: Option<Range<usize>>,
-    pub(crate) focus_handle: FocusHandle,
-    pub(crate) placeholder: SharedString,
-    pub(crate) styles: TextInputStyles,
+    pub focus_handle: FocusHandle,
+    pub placeholder: SharedString,
+    pub styles: TextInputStyles,
     completion: Option<(String, String)>,
     /// Multi-line mode: Enter inserts a newline instead of submitting, and the
     /// text lays out as stacked lines.
@@ -202,6 +201,10 @@ impl TextInput {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    pub fn last_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.last_bounds
     }
 
     /// Insert a newline at the cursor (multiline mode).
@@ -527,7 +530,7 @@ impl TextInput {
         let padding_y = s.menu_padding_y_px * scale;
         let menu_width = self.styles.menu_width_px * scale;
         let has_sel = self.has_selection();
-        let language = crate::i18n::interface_language(cx);
+        let language = moeka_i18n::interface_language(cx);
 
         let item =
             |id: &str,
@@ -580,7 +583,7 @@ impl TextInput {
             .text_size(px(menu_font_size))
             .child(item(
                 "cut",
-                crate::i18n::text_input_menu_label(language, "cut"),
+                moeka_i18n::text_input_menu_label(language, "cut"),
                 has_sel,
                 cx,
                 |this, w, cx| {
@@ -589,7 +592,7 @@ impl TextInput {
             ))
             .child(item(
                 "copy",
-                crate::i18n::text_input_menu_label(language, "copy"),
+                moeka_i18n::text_input_menu_label(language, "copy"),
                 has_sel,
                 cx,
                 |this, w, cx| {
@@ -598,7 +601,7 @@ impl TextInput {
             ))
             .child(item(
                 "paste",
-                crate::i18n::text_input_menu_label(language, "paste"),
+                moeka_i18n::text_input_menu_label(language, "paste"),
                 cx.read_from_clipboard()
                     .and_then(|item| item.text())
                     .is_some_and(|text| !text.is_empty()),
@@ -610,7 +613,7 @@ impl TextInput {
             .child(crate::ui::surface::separator(s.separator(), scale))
             .child(item(
                 "select-all",
-                crate::i18n::text_input_menu_label(language, "select_all"),
+                moeka_i18n::text_input_menu_label(language, "select_all"),
                 !self.text.is_empty(),
                 cx,
                 |this, w, cx| this.on_select_all(&TextInputSelectAll, w, cx),
@@ -1314,7 +1317,7 @@ mod caret_tests {
     fn completion_is_only_visible_at_unselected_matching_text_end(cx: &mut gpui::TestAppContext) {
         let input = cx.update(|cx| {
             cx.new(|cx| {
-                let theme = crate::theme::ThemeKind::PaperWhite.build();
+                let theme = moeka_theme::ThemeKind::PaperWhite.build();
                 let styles = crate::style::Styles::from_theme(&theme, &theme)
                     .input_styles(crate::style::InputRole::Search, 1.0);
                 TextInput::new(styles, "", cx)
@@ -1345,7 +1348,7 @@ mod caret_tests {
     fn completion_suffix_reaches_the_shaped_paint_state(cx: &mut gpui::TestAppContext) {
         let (_, window_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
         window_cx.update(|window, cx| {
-            let theme = crate::theme::ThemeKind::PaperWhite.build();
+            let theme = moeka_theme::ThemeKind::PaperWhite.build();
             let styles = crate::style::Styles::from_theme(&theme, &theme)
                 .input_styles(crate::style::InputRole::Picker, 1.0);
             let height = styles.text_input_height_px;
@@ -1373,7 +1376,7 @@ mod caret_tests {
         for fade in [false, true] {
             let input = cx.update(|cx| {
                 cx.new(|cx| {
-                    let theme = crate::theme::ThemeKind::PaperWhite.build();
+                    let theme = moeka_theme::ThemeKind::PaperWhite.build();
                     let mut styles = crate::style::Styles::from_theme(&theme, &theme)
                         .input_styles(crate::style::InputRole::Search, 1.0);
                     styles.cursor_fade = fade;
@@ -1427,8 +1430,8 @@ mod caret_tests {
     fn input_carets_share_editor_style_and_follow_text_height(cx: &mut gpui::TestAppContext) {
         let (_, window_cx) = cx.add_window_view(|_, _| gpui::EmptyView);
         for kind in [
-            crate::theme::ThemeKind::PaperWhite,
-            crate::theme::ThemeKind::OneDark,
+            moeka_theme::ThemeKind::PaperWhite,
+            moeka_theme::ThemeKind::OneDark,
         ] {
             let theme = kind.build();
             let mut styles = crate::style::Styles::from_theme(&theme, &theme);

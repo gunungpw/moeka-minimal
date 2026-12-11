@@ -15,8 +15,10 @@ fn rust_sources(directory: &Path, files: &mut Vec<PathBuf>) {
 
 fn reviewed_fixture(file: &str, text: &str) -> bool {
     match file {
-        "editor/config_store.rs" => text == "write failed",
-        "editor/file_watch.rs" => text == "filesystem unavailable",
+        // Moved with the store split into moeka-session.
+        "config_store.rs" => text == "write failed",
+        // Moved with the watch service split into moeka-watch (crate root lib.rs).
+        "lib.rs" => text == "filesystem unavailable",
         "editor/notifications.rs" => text == "OS error 13: Permission denied",
         // Assertions in the command-line native export smoke test, not UI copy.
         "editor/export.rs" => matches!(

@@ -1,0 +1,16 @@
+[package]
+name = "moeka-search"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Search matching slices and workspace scan engine for Moeka"
+
+[dependencies]
+moeka-fs = { path = "../moeka-fs" }
+moeka-markdown = { path = "../moeka-markdown" }
+moeka-platform = { path = "../moeka-platform" }
+moeka-session = { path = "../moeka-session" }
+moeka-text = { path = "../moeka-text" }
+regex = "1"

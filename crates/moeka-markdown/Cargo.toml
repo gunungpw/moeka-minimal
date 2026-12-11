@@ -9,6 +9,7 @@ description = "Markdown parsing and decoration for the Moeka editor"
 
 [dependencies]
 moeka-fs = { path = "../moeka-fs" }
+moeka-text = { path = "../moeka-text" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 emojis = "0.6"
 pulldown-cmark = { version = "0.13.0", default-features = false, features = ["html"] }

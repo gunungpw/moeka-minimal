@@ -2,21 +2,30 @@ use moeka_fs::local::native as fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::EditorSnapshot;
-use super::config_paths;
-use super::file_ops;
+use crate::atomic_write::atomic_write;
+use crate::config_paths;
 
 const HISTORY_SCHEMA_VERSION: u32 = 1;
-pub(crate) const SNAPSHOT_INTERVAL: usize = 50;
-pub(crate) const MAX_HISTORY_ENTRIES: usize = 10_000;
+pub const SNAPSHOT_INTERVAL: usize = 50;
+pub const MAX_HISTORY_ENTRIES: usize = 10_000;
 /// Ceiling on the document text an in-memory undo stack may pin. A
 /// whole-document rewrite (format, replace-all) stores the previous text inside
 /// its entry, so limiting the entry count alone lets a large file hold on to
 /// gigabytes long after the edit.
-pub(crate) const MAX_HISTORY_TEXT_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_HISTORY_TEXT_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EditorSnapshot {
+    pub text: String,
+    pub cursor_offset: usize,
+    pub cursor_anchor: usize,
+    pub scroll_offset: f32,
+    #[serde(default)]
+    pub extra_cursors: Vec<(usize, usize)>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct TabHistory {
+pub struct TabHistory {
     pub undo_stack: Vec<HistoryEntry>,
     pub redo_stack: Vec<HistoryEntry>,
     pub journal_path: Option<PathBuf>,
@@ -28,7 +37,7 @@ pub(crate) struct TabHistory {
 /// entries below it store a delta relative to the state of the entry directly
 /// above them (which is the live editor state by the time they are popped).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum HistoryEntry {
+pub enum HistoryEntry {
     Full(EditorSnapshot),
     Delta {
         start: usize,
@@ -39,7 +48,7 @@ pub(crate) enum HistoryEntry {
         view: SnapshotViewState,
     },
     Transaction {
-        edits: Vec<crate::buffer::BufferEdit>,
+        edits: Vec<moeka_text::buffer::BufferEdit>,
         before_view: SnapshotViewState,
         after_view: SnapshotViewState,
     },
@@ -187,7 +196,7 @@ fn decode_stack(entries: &[HistoryEntry]) -> io::Result<Vec<EditorSnapshot>> {
                 let base = successor.as_ref().ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
-                        crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                        moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                     )
                 })?;
                 let end = start + inserted_text.len();
@@ -197,7 +206,7 @@ fn decode_stack(entries: &[HistoryEntry]) -> io::Result<Vec<EditorSnapshot>> {
                 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                        moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                     ));
                 }
                 let mut text = base.text.clone();
@@ -210,7 +219,7 @@ fn decode_stack(entries: &[HistoryEntry]) -> io::Result<Vec<EditorSnapshot>> {
                 let base = successor.as_ref().ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
-                        crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                        moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                     )
                 })?;
                 let mut text = base.text.clone();
@@ -221,7 +230,7 @@ fn decode_stack(entries: &[HistoryEntry]) -> io::Result<Vec<EditorSnapshot>> {
                     {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
-                            crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                            moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                         ));
                     }
                     text.replace_range(edit.start..end, &edit.deleted_text);
@@ -246,7 +255,7 @@ fn encode_stack(snapshots: &[EditorSnapshot]) -> Vec<HistoryEntry> {
 }
 
 impl TabHistory {
-    pub(crate) fn new(source_identity: Option<String>, journal_path: Option<PathBuf>) -> Self {
+    pub fn new(source_identity: Option<String>, journal_path: Option<PathBuf>) -> Self {
         Self {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -256,15 +265,15 @@ impl TabHistory {
         }
     }
 
-    pub(crate) fn push_undo_snapshot(&mut self, snapshot: EditorSnapshot) {
+    pub fn push_undo_snapshot(&mut self, snapshot: EditorSnapshot) {
         push_entry(&mut self.undo_stack, snapshot);
         self.redo_stack.clear();
         trim_stack(&mut self.undo_stack);
     }
 
-    pub(crate) fn push_undo_transaction(
+    pub fn push_undo_transaction(
         &mut self,
-        edits: Vec<crate::buffer::BufferEdit>,
+        edits: Vec<moeka_text::buffer::BufferEdit>,
         before_view: SnapshotViewState,
         after_view: SnapshotViewState,
         merge_with_previous: bool,
@@ -293,7 +302,7 @@ impl TabHistory {
         trim_stack(&mut self.undo_stack);
     }
 
-    pub(crate) fn take_undo(&mut self, current: &EditorSnapshot) -> Option<EditorSnapshot> {
+    pub fn take_undo(&mut self, current: &EditorSnapshot) -> Option<EditorSnapshot> {
         if matches!(
             self.undo_stack.last(),
             Some(HistoryEntry::Transaction { .. })
@@ -328,9 +337,9 @@ impl TabHistory {
         Some(snapshot)
     }
 
-    pub(crate) fn take_undo_transaction(
+    pub fn take_undo_transaction(
         &mut self,
-    ) -> Option<(Vec<crate::buffer::BufferEdit>, SnapshotViewState)> {
+    ) -> Option<(Vec<moeka_text::buffer::BufferEdit>, SnapshotViewState)> {
         let entry = self.undo_stack.pop()?;
         let HistoryEntry::Transaction {
             edits,
@@ -347,9 +356,9 @@ impl TabHistory {
         Some(result)
     }
 
-    pub(crate) fn take_redo_transaction(
+    pub fn take_redo_transaction(
         &mut self,
-    ) -> Option<(Vec<crate::buffer::BufferEdit>, SnapshotViewState)> {
+    ) -> Option<(Vec<moeka_text::buffer::BufferEdit>, SnapshotViewState)> {
         let entry = self.redo_stack.pop()?;
         let HistoryEntry::Transaction {
             edits,
@@ -366,7 +375,7 @@ impl TabHistory {
         Some(result)
     }
 
-    pub(crate) fn take_redo(&mut self, current: &EditorSnapshot) -> Option<EditorSnapshot> {
+    pub fn take_redo(&mut self, current: &EditorSnapshot) -> Option<EditorSnapshot> {
         if matches!(
             self.redo_stack.last(),
             Some(HistoryEntry::Transaction { .. })
@@ -400,22 +409,22 @@ impl TabHistory {
         Some(snapshot)
     }
 
-    pub(crate) fn current_index(&self) -> usize {
+    pub fn current_index(&self) -> usize {
         self.undo_stack.len()
     }
 
-    pub(crate) fn entry_count(&self) -> usize {
+    pub fn entry_count(&self) -> usize {
         self.undo_stack.len() + self.redo_stack.len() + 1
     }
 
-    pub(crate) fn clear_entries(&mut self) {
+    pub fn clear_entries(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
     }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
-pub(crate) struct UndoJournal {
+pub struct UndoJournal {
     pub schema_version: u32,
     pub source_identity: String,
     pub current_index: usize,
@@ -424,7 +433,7 @@ pub(crate) struct UndoJournal {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(tag = "kind")]
-pub(crate) enum UndoJournalEntry {
+pub enum UndoJournalEntry {
     Snapshot {
         snapshot: EditorSnapshot,
     },
@@ -438,7 +447,7 @@ pub(crate) enum UndoJournalEntry {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
-pub(crate) struct SnapshotViewState {
+pub struct SnapshotViewState {
     pub cursor_offset: usize,
     pub cursor_anchor: usize,
     pub scroll_offset: f32,
@@ -446,13 +455,13 @@ pub(crate) struct SnapshotViewState {
     pub extra_cursors: Vec<(usize, usize)>,
 }
 
-pub(crate) fn default_source_identity(tab_id: &str, source_path: Option<&Path>) -> String {
+pub fn default_source_identity(tab_id: &str, source_path: Option<&Path>) -> String {
     source_path
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("untitled:{tab_id}"))
 }
 
-pub(crate) fn default_journal_path(tab_id: &str, source_path: Option<&Path>) -> PathBuf {
+pub fn default_journal_path(tab_id: &str, source_path: Option<&Path>) -> PathBuf {
     let file_name = match source_path {
         Some(path) => config_paths::history_file_name_for_source(path),
         None => config_paths::history_file_name_for_untitled(tab_id),
@@ -460,7 +469,7 @@ pub(crate) fn default_journal_path(tab_id: &str, source_path: Option<&Path>) -> 
     config_paths::history_dir().join(file_name)
 }
 
-pub(crate) fn load_tab_history(
+pub fn load_tab_history(
     tab_id: &str,
     source_path: Option<&Path>,
     expected_current: &EditorSnapshot,
@@ -468,7 +477,7 @@ pub(crate) fn load_tab_history(
     load_tab_history_from_path(tab_id, source_path, None, expected_current)
 }
 
-pub(crate) fn load_tab_history_from_path(
+pub fn load_tab_history_from_path(
     tab_id: &str,
     source_path: Option<&Path>,
     journal_path: Option<&Path>,
@@ -496,7 +505,7 @@ pub(crate) fn load_tab_history_from_path(
     history
 }
 
-pub(crate) fn persist_tab_history(
+pub fn persist_tab_history(
     tab_id: &str,
     source_path: Option<&Path>,
     history: &mut TabHistory,
@@ -534,7 +543,7 @@ fn build_journal(
         replay_current = replay.take_undo(&replay_current).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
             )
         })?;
         past.push(replay_current.clone());
@@ -548,7 +557,7 @@ fn build_journal(
         replay_current = replay.take_redo(&replay_current).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
-                crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
             )
         })?;
         timeline.push(replay_current.clone());
@@ -589,7 +598,7 @@ fn history_from_journal(journal: &UndoJournal) -> io::Result<(TabHistory, Editor
     if timeline.is_empty() || journal.current_index >= timeline.len() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+            moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
         ));
     }
     let current = timeline[journal.current_index].clone();
@@ -627,7 +636,7 @@ fn rebuild_timeline(entries: &[UndoJournalEntry]) -> io::Result<Vec<EditorSnapsh
                 let base = timeline.last().ok_or_else(|| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
-                        crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+                        moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                     )
                 })?;
                 timeline.push(apply_edit(
@@ -657,13 +666,13 @@ fn apply_edit(
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+            moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
         ));
     }
     if &base.text[start..end] != deleted_text {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            crate::i18n::runtime::RuntimeText::InvalidHistory.to_string(),
+            moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
         ));
     }
     let mut text = base.text.clone();
@@ -722,7 +731,7 @@ fn snap_char_boundary(text: &str, mut offset: usize) -> usize {
 }
 
 fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
-    file_ops::atomic_write(path, content)
+    atomic_write(path, content)
 }
 
 impl From<&EditorSnapshot> for SnapshotViewState {
@@ -737,7 +746,7 @@ impl From<&EditorSnapshot> for SnapshotViewState {
 }
 
 impl SnapshotViewState {
-    pub(crate) fn new(
+    pub fn new(
         cursor_offset: usize,
         cursor_anchor: usize,
         scroll_offset: f32,
@@ -918,17 +927,17 @@ mod tests {
         let before = snapshot("alpha\nbeta\n", 0);
         let after = snapshot("Xlpha\nB\n", 8);
         let edits = vec![
-            crate::buffer::BufferEdit {
+            moeka_text::buffer::BufferEdit {
                 start: 0,
                 deleted_text: String::new(),
                 inserted_text: "X".to_string(),
             },
-            crate::buffer::BufferEdit {
+            moeka_text::buffer::BufferEdit {
                 start: 7,
                 deleted_text: "beta".to_string(),
                 inserted_text: "B".to_string(),
             },
-            crate::buffer::BufferEdit {
+            moeka_text::buffer::BufferEdit {
                 start: 1,
                 deleted_text: "a".to_string(),
                 inserted_text: String::new(),

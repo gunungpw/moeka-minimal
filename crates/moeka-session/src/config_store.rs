@@ -4,11 +4,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
 
-use super::AppSettings;
-use super::config_paths;
-use super::file_ops;
+use crate::app_settings::AppSettings;
+use crate::atomic_write::atomic_write;
+use crate::config_paths;
 
-pub(crate) const CONFIG_SCHEMA_VERSION: u32 = 1;
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Default)]
 struct SettingsRevision {
@@ -86,13 +86,13 @@ fn settings_revision() -> &'static SettingsRevisionTracker {
     REVISION.get_or_init(SettingsRevisionTracker::default)
 }
 
-pub(crate) fn register_settings_write(settings: &AppSettings) -> u64 {
+pub fn register_settings_write(settings: &AppSettings) -> u64 {
     settings_revision().register(settings, SettingsWriteStatus::Ready)
 }
 
 /// `settings.yaml` — the only file the settings UI reads back and reloads on.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct SettingsFile {
+pub struct SettingsFile {
     #[serde(default = "default_schema_version")]
     pub version: u32,
     #[serde(default)]
@@ -101,7 +101,7 @@ pub(crate) struct SettingsFile {
 
 /// `sessions.yaml` — workspaces plus the restored pane/tab layout.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct SessionsFile {
+pub struct SessionsFile {
     #[serde(default = "default_schema_version")]
     pub version: u32,
     #[serde(default)]
@@ -113,7 +113,7 @@ pub(crate) struct SessionsFile {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
-pub(crate) struct WorkspaceConfig {
+pub struct WorkspaceConfig {
     #[serde(default)]
     pub roots: Vec<PathBuf>,
     #[serde(default)]
@@ -125,7 +125,7 @@ pub(crate) struct WorkspaceConfig {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
-pub(crate) struct SessionConfig {
+pub struct SessionConfig {
     #[serde(default)]
     pub active_tab_id: Option<String>,
     #[serde(default)]
@@ -143,7 +143,7 @@ pub(crate) struct SessionConfig {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) enum PaneLayoutRecord {
+pub enum PaneLayoutRecord {
     Leaf {
         #[serde(default)]
         tabs: Vec<TabSessionRecord>,
@@ -160,7 +160,7 @@ pub(crate) enum PaneLayoutRecord {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
-pub(crate) struct TabSessionRecord {
+pub struct TabSessionRecord {
     #[serde(default)]
     pub id: String,
     #[serde(default)]
@@ -184,7 +184,7 @@ pub(crate) struct TabSessionRecord {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
-pub(crate) struct TabViewState {
+pub struct TabViewState {
     #[serde(default)]
     pub cursor_offset: usize,
     #[serde(default)]
@@ -218,12 +218,12 @@ impl Default for TabViewState {
     }
 }
 
-pub(crate) fn default_source_word_wrap() -> bool {
+pub fn default_source_word_wrap() -> bool {
     true
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
-pub(crate) struct TabRecoveryState {
+pub struct TabRecoveryState {
     #[serde(default)]
     pub text: Option<String>,
     #[serde(default)]
@@ -233,7 +233,7 @@ pub(crate) struct TabRecoveryState {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
-pub(crate) struct TabHistoryIndex {
+pub struct TabHistoryIndex {
     #[serde(default)]
     pub undo_log_path: Option<PathBuf>,
     #[serde(default)]
@@ -264,17 +264,17 @@ impl Default for SessionsFile {
     }
 }
 
-pub(crate) fn load_sessions() -> SessionsFile {
+pub fn load_sessions() -> SessionsFile {
     load_yaml_file::<SessionsFile>(&config_paths::sessions_file_path()).unwrap_or_default()
 }
 
-pub(crate) fn save_sessions(sessions: &SessionsFile) {
+pub fn save_sessions(sessions: &SessionsFile) {
     if let Err(error) = save_yaml_file(&config_paths::sessions_file_path(), sessions) {
-        log_error!("failed to save sessions: {error}");
+        eprintln!("failed to save sessions: {error}");
     }
 }
 
-pub(crate) fn load_settings() -> AppSettings {
+pub fn load_settings() -> AppSettings {
     load_yaml_file::<SettingsFile>(&config_paths::settings_file_path())
         .unwrap_or_default()
         .settings
@@ -282,7 +282,7 @@ pub(crate) fn load_settings() -> AppSettings {
 
 /// Reports the parse error instead of silently falling back, so a hand-edited
 /// settings file can be rejected with a message.
-pub(crate) fn load_settings_strict() -> Result<AppSettings, String> {
+pub fn load_settings_strict() -> Result<AppSettings, String> {
     let path = config_paths::settings_file_path();
     let content = match fs::read_to_string(&path) {
         Ok(content) => content,
@@ -296,17 +296,17 @@ pub(crate) fn load_settings_strict() -> Result<AppSettings, String> {
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn save_settings(settings: &AppSettings) {
+pub fn save_settings(settings: &AppSettings) {
     let revision = settings_revision();
     let generation = revision.register(settings, SettingsWriteStatus::Pending);
     let result = try_save_settings(settings);
     revision.finish(generation, result.is_ok());
     if let Err(error) = result {
-        log_error!("failed to save settings: {error}");
+        eprintln!("failed to save settings: {error}");
     }
 }
 
-pub(crate) fn save_registered_settings(generation: u64, settings: AppSettings) -> io::Result<()> {
+pub fn save_registered_settings(generation: u64, settings: AppSettings) -> io::Result<()> {
     let path = config_paths::settings_file_path();
     save_latest_settings(generation, settings, settings_revision(), |settings| {
         save_settings_to_path(&path, settings)
@@ -332,7 +332,7 @@ fn save_latest_settings(
     }
 }
 
-pub(crate) fn try_save_settings(settings: &AppSettings) -> io::Result<()> {
+pub fn try_save_settings(settings: &AppSettings) -> io::Result<()> {
     save_settings_to_path(&config_paths::settings_file_path(), settings)
 }
 
@@ -357,7 +357,7 @@ fn load_yaml_file<T: serde::de::DeserializeOwned + Default>(path: &Path) -> io::
     match serde_yaml_ng::from_str::<T>(&content) {
         Ok(value) => Ok(value),
         Err(error) => {
-            log_error!("failed to parse {}: {error}", path.display());
+            eprintln!("failed to parse {}: {error}", path.display());
             Ok(T::default())
         }
     }
@@ -370,7 +370,7 @@ fn save_yaml_file<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()>
 
     let yaml = serde_yaml_ng::to_string(value)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    file_ops::atomic_write(path, yaml.as_bytes())
+    atomic_write(path, yaml.as_bytes())
 }
 
 #[cfg(test)]
@@ -460,7 +460,7 @@ mod tests {
 
     fn sample_settings() -> AppSettings {
         AppSettings {
-            ui_corners: crate::style::UiCorners::Full,
+            ui_corners: moeka_ui::style::UiCorners::Full,
             theme: "One Dark".to_string(),
             theme_mode: "auto".to_string(),
             dark_theme: "One Dark".to_string(),
@@ -472,7 +472,7 @@ mod tests {
             language: "fr".to_string(),
             ui_scale: 1.2,
             body_latin_font: "IBM Plex Sans".to_string(),
-            body_cjk_font: crate::platform::fonts::CJK.to_string(),
+            body_cjk_font: moeka_ui::fonts::CJK.to_string(),
             code_font: "JetBrains Mono".to_string(),
             font_size: 17.0,
             line_height: 1.7,

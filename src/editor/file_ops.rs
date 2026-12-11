@@ -1,5 +1,6 @@
-use moeka_fs::local::native::{self as fs, OpenOptions};
-use std::io::{self, Write};
+#[cfg(test)]
+use moeka_fs::local::native as fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
@@ -150,122 +151,7 @@ pub(crate) fn copy_file_data(source: &Path, target: &Path, overwrite: bool) -> i
     moeka_fs::local::LocalFilesystem.copy_file_data(source, target, overwrite, &check_deadline)
 }
 
-pub(crate) fn is_atomic_write_temp_path(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    name.starts_with(".moeka-save-") && name.ends_with(".tmp")
-}
-
-pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> {
-    check_deadline()?;
-    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-        return atomic_write(&fs::canonicalize(path)?, content);
-    }
-    check_deadline()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    atomic_write_with_tempfile(path, content)
-}
-
-fn atomic_write_with_tempfile(path: &Path, content: &[u8]) -> io::Result<()> {
-    check_deadline()?;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::Builder::new()
-        .prefix(".moeka-save-")
-        .suffix(".tmp")
-        .tempfile_in(parent)?;
-    check_deadline()?;
-    if let Ok(metadata) = fs::metadata(path) {
-        check_deadline()?;
-        let _ = file.as_file().set_permissions(metadata.permissions());
-    }
-    check_deadline()?;
-    file.write_all(content)?;
-    sync_file_if_supported(file.as_file())?;
-    check_deadline()?;
-    match file.persist(path) {
-        Ok(_) => Ok(()),
-        Err(atomic_error) => {
-            check_deadline()?;
-            if matches!(
-                atomic_error.error.kind(),
-                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-            ) {
-                return Err(atomic_error.error);
-            }
-            write_without_atomic_replace(path, content).map_err(|fallback_error| {
-                io::Error::new(
-                    fallback_error.kind(),
-                    crate::i18n::runtime::rt!(
-                        WriteFallbackFailed,
-                        atomic_error.error,
-                        fallback_error
-                    ),
-                )
-            })
-        }
-    }
-}
-
-fn write_existing_file_in_place(path: &Path, content: &[u8]) -> io::Result<()> {
-    check_deadline()?;
-    let mut file = OpenOptions::new().write(true).open(path)?;
-    check_deadline()?;
-    file.write_all(content)?;
-    check_deadline()?;
-    file.set_len(content.len() as u64)?;
-    sync_file_if_supported(&file)
-}
-
-fn write_without_atomic_replace(path: &Path, content: &[u8]) -> io::Result<()> {
-    check_deadline()?;
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => {
-            check_deadline()?;
-            let result = file
-                .write_all(content)
-                .and_then(|()| sync_file_if_supported(&file));
-            drop(file);
-            if result.as_ref().is_err_and(|error| {
-                !matches!(
-                    error.kind(),
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
-                )
-            }) && check_deadline().is_ok()
-            {
-                let _ = fs::remove_file(path);
-            }
-            result
-        }
-        Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists
-                && fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) =>
-        {
-            write_existing_file_in_place(path, content)
-        }
-        Err(error) => Err(error),
-    }
-}
-
-fn sync_file_if_supported(file: &fs::File) -> io::Result<()> {
-    check_deadline()?;
-    accept_unsupported_sync(file.sync_all())
-}
-
-fn accept_unsupported_sync(result: io::Result<()>) -> io::Result<()> {
-    match result {
-        Ok(()) => Ok(()),
-        Err(error)
-            if error.kind() == io::ErrorKind::Unsupported || error.raw_os_error() == Some(45) =>
-        {
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
-}
+pub(crate) use moeka_session::atomic_write::{atomic_write, is_atomic_write_temp_path};
 
 pub(crate) fn content_hash(content: &[u8]) -> String {
     let mut hash = 0xcbf29ce484222325u64;
@@ -622,7 +508,7 @@ mod tests {
         let path = dir.path().join("network-note.md");
         fs::write(&path, "old content that is longer").unwrap();
 
-        write_without_atomic_replace(&path, b"new").unwrap();
+        moeka_session::atomic_write::write_without_atomic_replace(&path, b"new").unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -633,7 +519,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("new-network-note.md");
 
-        write_without_atomic_replace(&path, b"new").unwrap();
+        moeka_session::atomic_write::write_without_atomic_replace(&path, b"new").unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -641,11 +527,16 @@ mod tests {
 
     #[test]
     fn accepts_unsupported_sync_but_preserves_other_errors() {
-        assert!(accept_unsupported_sync(Err(io::Error::from_raw_os_error(45))).is_ok());
+        assert!(
+            moeka_session::atomic_write::accept_unsupported_sync(Err(
+                io::Error::from_raw_os_error(45)
+            ))
+            .is_ok()
+        );
 
         let permission_error = io::Error::new(io::ErrorKind::PermissionDenied, "denied");
         assert_eq!(
-            accept_unsupported_sync(Err(permission_error))
+            moeka_session::atomic_write::accept_unsupported_sync(Err(permission_error))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::PermissionDenied

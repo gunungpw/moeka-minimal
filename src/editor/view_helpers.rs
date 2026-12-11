@@ -578,56 +578,9 @@ pub(super) fn builtin_welcome_tab(ui_language: UiLanguage) -> OpenTab {
     }
 }
 
-pub(crate) fn task_prefix_len(trimmed: &str) -> usize {
-    let core_len = task_core_syntax_len(trimmed);
-    if core_len > 0
-        && trimmed
-            .as_bytes()
-            .get(core_len)
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-    {
-        core_len + 1
-    } else {
-        0
-    }
-}
-
-pub(crate) fn task_core_syntax_len(trimmed: &str) -> usize {
-    let marker_len = markdown::unordered_list_prefix_len(trimmed)
-        .max(markdown::ordered_list_prefix_len(trimmed));
-    if marker_len == 0
-        || !trimmed
-            .as_bytes()
-            .get(marker_len - 1)
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-    {
-        return 0;
-    }
-    let checkbox = trimmed.as_bytes().get(marker_len..marker_len + 3);
-    match checkbox {
-        Some([b'[', b' ' | b'x' | b'X', b']']) => marker_len + 3,
-        _ => 0,
-    }
-}
-
-pub(crate) fn task_list_continuation(trimmed: &str) -> Option<(String, Option<u32>)> {
-    if task_prefix_len(trimmed) == 0 {
-        return None;
-    }
-    let ordered_len = markdown::ordered_list_prefix_len(trimmed);
-    if ordered_len > 0 {
-        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-        let number = trimmed[..digits].parse::<u32>().ok()?;
-        let next = number.saturating_add(1).min(999_999_999);
-        Some((
-            format!("{next}{}[ ] ", &trimmed[digits..ordered_len]),
-            Some(number),
-        ))
-    } else {
-        let marker_len = markdown::unordered_list_prefix_len(trimmed);
-        Some((format!("{}[ ] ", &trimmed[..marker_len]), None))
-    }
-}
+pub(crate) use moeka_markdown::edit_plans::{
+    task_core_syntax_len, task_list_continuation, task_prefix_len,
+};
 
 pub(super) fn task_checkbox_edit(line: &str) -> Option<(Range<usize>, &'static str)> {
     let leading = helpers::list_marker_indent(line);

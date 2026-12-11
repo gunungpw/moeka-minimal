@@ -4,6 +4,11 @@ members = [
     "crates/moeka-i18n",
     "crates/moeka-line-diff",
     "crates/moeka-markdown",
+    "crates/moeka-profiler",
+    "crates/moeka-session",
+    "crates/moeka-fold",
+    "crates/moeka-search",
+    "crates/moeka-watch",
     "crates/moeka-platform",
     "crates/moeka-platform-linux",
     "crates/moeka-platform-macos",
@@ -40,7 +45,7 @@ gpui-test-support = [
   "moeka-platform/gpui-test-support",
 ]
 # Opt in to the runtime CPU profiler (pprof); off in release builds.
-profiling = ["dep:pprof"]
+profiling = ["moeka-profiler/profiling"]
 
 [dependencies]
 moeka-fs = { path = "crates/moeka-fs" }
@@ -48,6 +53,11 @@ moeka-i18n = { path = "crates/moeka-i18n" }
 moeka-line-diff = { path = "crates/moeka-line-diff" }
 moeka-markdown = { path = "crates/moeka-markdown" }
 moeka-platform = { path = "crates/moeka-platform" }
+moeka-profiler = { path = "crates/moeka-profiler" }
+moeka-session = { path = "crates/moeka-session" }
+moeka-fold = { path = "crates/moeka-fold" }
+moeka-search = { path = "crates/moeka-search" }
+moeka-watch = { path = "crates/moeka-watch" }
 moeka-text = { path = "crates/moeka-text" }
 moeka-theme = { path = "crates/moeka-theme" }
 moeka-ui = { path = "crates/moeka-ui" }
@@ -91,9 +101,6 @@ tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-pprof = { version = "0.15", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libloading = "0.8"

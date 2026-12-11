@@ -7,7 +7,7 @@ const APP_NAME: &str = "moeka";
 
 /// `~/.config/moeka` on every Unix (macOS included) and `%APPDATA%\moeka` on
 /// Windows, so the file stays where users expect to hand-edit it.
-pub(crate) fn config_dir() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     #[cfg(windows)]
     if let Some(appdata) = env::var_os("APPDATA") {
         return PathBuf::from(appdata).join(APP_NAME);
@@ -26,36 +26,36 @@ pub(crate) fn config_dir() -> PathBuf {
     fallback_config_dir()
 }
 
-pub(crate) fn cache_dir() -> PathBuf {
+pub fn cache_dir() -> PathBuf {
     project_dirs()
         .map(|dirs| dirs.cache_dir().to_path_buf())
         .unwrap_or_else(fallback_cache_dir)
 }
 
 /// User-editable preferences. Only this file drives settings reloads.
-pub(crate) fn settings_file_path() -> PathBuf {
+pub fn settings_file_path() -> PathBuf {
     config_dir().join("settings.yaml")
 }
 
 /// Restored workspaces, panes and tabs; written by the app, not hand-edited.
-pub(crate) fn sessions_file_path() -> PathBuf {
+pub fn sessions_file_path() -> PathBuf {
     config_dir().join("sessions.yaml")
 }
 
-pub(crate) fn history_dir() -> PathBuf {
+pub fn history_dir() -> PathBuf {
     cache_dir().join("history")
 }
 
-pub(crate) fn history_file_name_for_source(path: &Path) -> String {
+pub fn history_file_name_for_source(path: &Path) -> String {
     let basename = file_name_or_fallback(path);
     format!("{basename}.{}.undo.json", short_hash(path))
 }
 
-pub(crate) fn history_file_name_for_untitled(tab_id: &str) -> String {
+pub fn history_file_name_for_untitled(tab_id: &str) -> String {
     format!("untitled-{tab_id}.undo.json")
 }
 
-pub(crate) fn short_hash(path: &Path) -> String {
+pub fn short_hash(path: &Path) -> String {
     let canonical = path.to_string_lossy();
     let hash = fnv1a64(canonical.as_bytes());
     format!("{:08x}", hash as u32)

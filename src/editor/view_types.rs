@@ -135,42 +135,7 @@ fn code_block_horizontal_scrollbar_follows_editor_hover_targets() {
     );
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SidebarSortMode {
-    CreatedDesc,
-    CreatedAsc,
-    NameAsc,
-    NameDesc,
-    Type,
-}
-
-impl SidebarSortMode {
-    pub(crate) fn label_key(self) -> crate::i18n::TextKey {
-        match self {
-            Self::CreatedDesc => crate::i18n::TextKey::SortCreatedDesc,
-            Self::CreatedAsc => crate::i18n::TextKey::SortCreatedAsc,
-            Self::NameAsc => crate::i18n::TextKey::SortNameAsc,
-            Self::NameDesc => crate::i18n::TextKey::SortNameDesc,
-            Self::Type => crate::i18n::TextKey::SortType,
-        }
-    }
-}
-
-/// Whether FileList items show the extracted document title or the file name.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FileListDisplayMode {
-    Title,
-    FileName,
-}
-
-impl FileListDisplayMode {
-    pub(crate) fn label_key(self) -> crate::i18n::TextKey {
-        match self {
-            Self::Title => crate::i18n::TextKey::FileListShowTitle,
-            Self::FileName => crate::i18n::TextKey::FileListShowFileName,
-        }
-    }
-}
+pub(crate) use moeka_session::app_settings::{FileListDisplayMode, SidebarSortMode};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum FormatMenuAction {
@@ -295,29 +260,7 @@ impl Render for DraggedSidebarItemsView {
 
 // ── Tab drag-and-drop types ─────────────────────────────────────────
 
-#[derive(Clone)]
-pub(crate) struct WorkspaceSearchMatch {
-    pub line_number: usize,
-    pub line_text: String,
-    pub match_start: usize,
-    pub match_end: usize,
-    pub byte_offset: usize,
-    pub byte_end: usize,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct WorkspaceSearchResume {
-    pub next_line: usize,
-    pub next_byte_offset: usize,
-}
-
-#[derive(Clone)]
-pub(crate) struct WorkspaceSearchResult {
-    pub path: PathBuf,
-    pub matches: Vec<WorkspaceSearchMatch>,
-    /// Set when the file was longer than the per-file scan budget.
-    pub resume: Option<WorkspaceSearchResume>,
-}
+pub(crate) use moeka_search::workspace_search::{WorkspaceSearchMatch, WorkspaceSearchResult};
 
 #[derive(Clone)]
 pub(crate) struct QuickOpenResult {

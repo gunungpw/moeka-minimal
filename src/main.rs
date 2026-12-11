@@ -19,7 +19,9 @@ use moeka_ui::style;
 use moeka_ui::ui;
 use moeka_ui::wrapped_line;
 mod platform;
-mod text_input;
+use moeka_ui::text_input;
+#[cfg(all(test, feature = "gpui-test-support"))]
+mod text_input_context_menu_tests;
 
 use moeka_markdown::front_matter;
 use moeka_markdown::markdown;

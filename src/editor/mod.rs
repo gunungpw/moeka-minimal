@@ -1,4 +1,4 @@
-mod app_settings;
+pub(crate) use moeka_session::app_settings;
 mod assets;
 mod attachments;
 mod auto_save;
@@ -7,25 +7,25 @@ mod clipboard_methods;
 mod code_commands;
 mod command_palette;
 mod commands;
-pub(crate) mod config_paths;
-mod config_store;
+pub(crate) use moeka_session::config_paths;
+pub(crate) use moeka_session::config_store;
 mod daily_notes;
 mod decoration_edit;
 mod display_cache_methods;
 mod display_types;
-mod edit_plans;
+pub(crate) use moeka_markdown::edit_plans;
 mod element;
 pub(crate) mod export;
 mod file_list;
 mod file_list_state;
 pub(crate) mod file_ops;
 mod file_tree;
-mod file_watch;
+pub(crate) use moeka_watch as file_watch;
 mod fold;
 mod handlers;
 mod helpers;
 mod history_methods;
-mod history_store;
+pub(crate) use moeka_session::history_store;
 mod image_view;
 mod indentation_picker;
 mod info_panel;
@@ -44,7 +44,7 @@ mod outline;
 mod panel_width_methods;
 mod pending_display;
 mod preview_overlay;
-mod profiler;
+pub(crate) use moeka_profiler as profiler;
 mod quick_open;
 mod render;
 mod render_pane;
@@ -88,7 +88,6 @@ mod workspace_tree;
 
 pub(crate) use app_settings::{AppSettings, theme_kind_to_string};
 pub(crate) use assets::*;
-pub(crate) use attachments::AttachmentPolicy;
 use decoration_edit::*;
 use display_types::*;
 pub(crate) use display_types::{
@@ -98,6 +97,7 @@ pub(crate) use display_types::{
     new_lazy_markdown_decorations, parse_lazy_markdown_range,
 };
 pub(crate) use file_list::FileListItem;
+use moeka_markdown::incremental::*;
 pub(crate) use outline::MarkdownOutlineIndex;
 
 use pending_display::*;
@@ -681,7 +681,9 @@ impl EditorView {
         let runtime_profiler = if detached {
             None
         } else {
-            match profiler::RuntimeProfiler::start_from_env() {
+            match profiler::RuntimeProfiler::start_from_env(
+                config_paths::cache_dir().join("profiles"),
+            ) {
                 Ok(profiler) => profiler,
                 Err(error) => {
                     log_error!("Failed to start runtime profiler from environment: {error:#}");
@@ -3055,7 +3057,7 @@ impl EditorView {
             self.show_save_before_import_dialog(cx);
             return Ok(ClipboardPasteOutcome::Consumed);
         };
-        let policy = self.app_settings.attachment_policy();
+        let policy = attachments::attachment_policy_for(&self.app_settings);
         let bookmark = self
             .app_settings
             .attachment_external_folder_bookmark
@@ -3139,7 +3141,7 @@ impl EditorView {
         };
         let current_file = current_file.to_path_buf();
         let workspace_root = self.sidebar.root.clone();
-        let policy = self.app_settings.attachment_policy();
+        let policy = attachments::attachment_policy_for(&self.app_settings);
         let bookmark = self
             .app_settings
             .attachment_external_folder_bookmark
@@ -3205,7 +3207,10 @@ impl EditorView {
         let Some(context) = context else {
             return;
         };
-        let rewrites = context.plan(mappings, &self.app_settings.attachment_policy());
+        let rewrites = context.plan(
+            mappings,
+            &attachments::attachment_policy_for(&self.app_settings),
+        );
         let mut active_changed = false;
         let mut changed = false;
         for rewrite in rewrites {
@@ -6385,7 +6390,7 @@ impl EditorView {
             .current_file_path
             .clone()
             .unwrap_or_else(|| root.join(".untitled.md"));
-        let policy = self.app_settings.workspace_link_policy();
+        let policy = attachments::workspace_link_policy_for(&self.app_settings);
         let paths = paths.to_vec();
         cx.spawn(async move |this, cx| {
             let links = crate::platform::fs_task::run_anyhow(

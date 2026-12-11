@@ -2,16 +2,12 @@
 //! no plan can consume a pipe or mistake an opaque/escaped `<br>` for a line.
 use std::ops::Range;
 
-use crate::{
-    buffer::Buffer,
-    cursor::Cursor,
-    markdown::{self, BlockType},
-};
+use moeka_text::{buffer::Buffer, cursor::Cursor};
 
-use super::task_prefix_len;
+use crate::markdown::{self, BlockType};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Edit {
+pub struct Edit {
     pub range: Range<usize>,
     pub text: String,
     /// Byte offset relative to the replacement start, after this edit.
@@ -39,7 +35,7 @@ impl Edit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeleteAction {
+pub enum DeleteAction {
     Backward,
     Forward,
     Word { backwards: bool },
@@ -47,7 +43,7 @@ pub(crate) enum DeleteAction {
     Line,
 }
 
-pub(super) fn deletion_ranges(plans: &[(Cursor, bool, Edit)]) -> Vec<Range<usize>> {
+pub fn deletion_ranges(plans: &[(Cursor, bool, Edit)]) -> Vec<Range<usize>> {
     let mut ranges: Vec<_> = plans
         .iter()
         .map(|(_, _, e)| e.range.clone())
@@ -66,7 +62,7 @@ pub(super) fn deletion_ranges(plans: &[(Cursor, bool, Edit)]) -> Vec<Range<usize
 }
 
 #[cfg(test)]
-pub(super) fn apply_deletions(
+pub fn apply_deletions(
     buffer: &mut Buffer,
     plans: &[(Cursor, bool, Edit)],
 ) -> Vec<(Cursor, bool, Option<(bool, usize)>)> {
@@ -78,7 +74,7 @@ pub(super) fn apply_deletions(
     apply_deletions_with_replacements(buffer, plans, &replacements)
 }
 
-pub(super) fn apply_deletions_with_replacements(
+pub fn apply_deletions_with_replacements(
     buffer: &mut Buffer,
     plans: &[(Cursor, bool, Edit)],
     replacements: &[(Range<usize>, String)],
@@ -151,7 +147,7 @@ fn indent_step(kind: &BlockType, source: &str) -> Option<usize> {
 
 /// The same marker/outdent policy as ordinary Enter. `range` and `selection`
 /// are in one coordinate space; the caller chooses a physical or semantic line.
-pub(super) fn enter(
+pub fn enter(
     source: &str,
     range: Range<usize>,
     kind: &BlockType,
@@ -188,7 +184,7 @@ pub(super) fn enter(
         }
         let marker = match kind {
             BlockType::TaskList(_) => {
-                super::task_list_continuation(trimmed)
+                task_list_continuation(trimmed)
                     .expect("task fragment has a valid prefix")
                     .0
             }
@@ -220,7 +216,7 @@ pub(super) fn enter(
     Edit::new(selection, newline.to_string())
 }
 
-pub(super) fn apply_prefix_edits(
+pub fn apply_prefix_edits(
     buffer: &mut Buffer,
     cursors: &mut [(Cursor, bool)],
     mut edits: Vec<Edit>,
@@ -247,7 +243,7 @@ pub(super) fn apply_prefix_edits(
 
 /// Resolve all source plans before mutation. Identical empty-item edits from
 /// several carets coalesce; incompatible overlapping selections are a safe no-op.
-pub(super) fn apply(
+pub fn apply(
     buffer: &mut Buffer,
     plans: &[(Edit, bool)],
 ) -> Option<Vec<(Cursor, bool, Option<(bool, usize)>)>> {
@@ -430,5 +426,56 @@ mod tests {
             .is_none()
         );
         assert_eq!(buffer.text(), before);
+    }
+}
+
+pub fn task_prefix_len(trimmed: &str) -> usize {
+    let core_len = task_core_syntax_len(trimmed);
+    if core_len > 0
+        && trimmed
+            .as_bytes()
+            .get(core_len)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        core_len + 1
+    } else {
+        0
+    }
+}
+
+pub fn task_core_syntax_len(trimmed: &str) -> usize {
+    let marker_len = markdown::unordered_list_prefix_len(trimmed)
+        .max(markdown::ordered_list_prefix_len(trimmed));
+    if marker_len == 0
+        || !trimmed
+            .as_bytes()
+            .get(marker_len - 1)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
+        return 0;
+    }
+    let checkbox = trimmed.as_bytes().get(marker_len..marker_len + 3);
+    match checkbox {
+        Some([b'[', b' ' | b'x' | b'X', b']']) => marker_len + 3,
+        _ => 0,
+    }
+}
+
+pub fn task_list_continuation(trimmed: &str) -> Option<(String, Option<u32>)> {
+    if task_prefix_len(trimmed) == 0 {
+        return None;
+    }
+    let ordered_len = markdown::ordered_list_prefix_len(trimmed);
+    if ordered_len > 0 {
+        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+        let number = trimmed[..digits].parse::<u32>().ok()?;
+        let next = number.saturating_add(1).min(999_999_999);
+        Some((
+            format!("{next}{}[ ] ", &trimmed[digits..ordered_len]),
+            Some(number),
+        ))
+    } else {
+        let marker_len = markdown::unordered_list_prefix_len(trimmed);
+        Some((format!("{}[ ] ", &trimmed[..marker_len]), None))
     }
 }

@@ -1,3 +1,8 @@
+//! Runtime CPU and resource profiler: periodic sysinfo sampling
+//! plus optional pprof CPU profiling (Linux/macOS, behind the
+//! profiling feature). Extracted from the binary crate; behaviour
+//! unchanged.
+
 use moeka_fs::local::native::{self as fs, File};
 use std::env;
 use std::path::{Path, PathBuf};
@@ -13,30 +18,28 @@ use chrono::Local;
 use serde::Serialize;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
-use super::config_paths;
-
 const DEFAULT_SAMPLE_INTERVAL_MS: u64 = 500;
 const DEFAULT_CPU_FREQUENCY_HZ: i32 = 99;
 const MIN_SAMPLE_INTERVAL_MS: u64 = 100;
 const PROFILE_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone)]
-pub(crate) struct RuntimeProfilePaths {
-    pub(crate) json: PathBuf,
-    pub(crate) folded_stacks: Option<PathBuf>,
+pub struct RuntimeProfilePaths {
+    pub json: PathBuf,
+    pub folded_stacks: Option<PathBuf>,
 }
 
 impl RuntimeProfilePaths {
-    pub(crate) fn message(&self, language: crate::i18n::UiLanguage) -> String {
+    pub fn message(&self, language: moeka_i18n::UiLanguage) -> String {
         let mut message = format!(
             "{}:\n{}",
-            crate::i18n::MessageKey::ProfileTimeline.text(language),
+            moeka_i18n::MessageKey::ProfileTimeline.text(language),
             self.json.display()
         );
         if let Some(path) = &self.folded_stacks {
             message.push_str(&format!(
                 "\n\n{}:\n{}",
-                crate::i18n::MessageKey::ProfileStacks.text(language),
+                moeka_i18n::MessageKey::ProfileStacks.text(language),
                 path.display()
             ));
         }
@@ -44,7 +47,7 @@ impl RuntimeProfilePaths {
     }
 }
 
-pub(crate) struct RuntimeProfiler {
+pub struct RuntimeProfiler {
     session_id: String,
     output_dir: PathBuf,
     started_at: Instant,
@@ -62,23 +65,23 @@ pub(crate) struct RuntimeProfiler {
 }
 
 impl RuntimeProfiler {
-    pub(crate) fn start_from_env() -> Result<Option<Self>> {
+    pub fn start_from_env(default_output_dir: PathBuf) -> Result<Option<Self>> {
         if !env_bool("MOEKA_PROFILE", false)? {
             return Ok(None);
         }
 
-        Self::start("env").map(Some)
+        Self::start("env", default_output_dir).map(Some)
     }
 
-    pub(crate) fn start_manual() -> Result<Self> {
-        Self::start("manual")
+    pub fn start_manual(default_output_dir: PathBuf) -> Result<Self> {
+        Self::start("manual", default_output_dir)
     }
 
-    pub(crate) fn output_dir(&self) -> &Path {
+    pub fn output_dir(&self) -> &Path {
         &self.output_dir
     }
 
-    pub(crate) fn write_snapshot_with_diagnostics(
+    pub fn write_snapshot_with_diagnostics(
         &mut self,
         reason: &str,
         diagnostics: Option<RuntimeProfileDiagnostics>,
@@ -87,7 +90,7 @@ impl RuntimeProfiler {
         self.write_files(reason, diagnostics)
     }
 
-    pub(crate) fn stop_with_diagnostics(
+    pub fn stop_with_diagnostics(
         mut self,
         reason: &str,
         diagnostics: Option<RuntimeProfileDiagnostics>,
@@ -96,17 +99,17 @@ impl RuntimeProfiler {
         self.stop_sampler.store(true, Ordering::Relaxed);
         if let Some(sampler) = self.sampler.take() {
             sampler.join().map_err(|_| {
-                anyhow!(crate::i18n::runtime::rt!(
+                anyhow!(moeka_i18n::runtime::rt!(
                     ProfileFailed,
-                    crate::i18n::runtime::RuntimeText::WorkerFailed
+                    moeka_i18n::runtime::RuntimeText::WorkerFailed
                 ))
             })?;
         }
         self.write_files(reason, diagnostics)
     }
 
-    fn start(started_by: &str) -> Result<Self> {
-        let config = ProfileConfig::from_env()?;
+    fn start(started_by: &str, default_output_dir: PathBuf) -> Result<Self> {
+        let config = ProfileConfig::from_env(default_output_dir)?;
         let session_id = format!(
             "{}-p{}",
             Local::now().format("%Y%m%d-%H%M%S"),
@@ -114,7 +117,7 @@ impl RuntimeProfiler {
         );
         let output_dir = config.output_base_dir.join(&session_id);
         fs::create_dir_all(&output_dir)
-            .with_context(|| crate::i18n::runtime::rt!(CreateDirectory, output_dir.display()))?;
+            .with_context(|| moeka_i18n::runtime::rt!(CreateDirectory, output_dir.display()))?;
 
         let samples = Arc::new(Mutex::new(Vec::new()));
         let sampler_errors = Arc::new(Mutex::new(Vec::new()));
@@ -134,7 +137,7 @@ impl RuntimeProfiler {
         #[cfg(not(all(feature = "profiling", any(target_os = "linux", target_os = "macos"))))]
         let _ = cpu_guard;
         if let CpuProfilerStatus::Unavailable { error } = &cpu_profiler_status {
-            log_error!("Runtime CPU profiler unavailable: {error}");
+            eprintln!("Runtime CPU profiler unavailable: {error}");
         }
 
         let mut profiler = Self {
@@ -171,7 +174,7 @@ impl RuntimeProfiler {
         diagnostics: Option<RuntimeProfileDiagnostics>,
     ) -> Result<RuntimeProfilePaths> {
         fs::create_dir_all(&self.output_dir).with_context(|| {
-            crate::i18n::runtime::rt!(CreateDirectory, self.output_dir.display())
+            moeka_i18n::runtime::rt!(CreateDirectory, self.output_dir.display())
         })?;
 
         let file_suffix = format!("{}-{}", safe_file_label(reason), timestamp_file_stem());
@@ -196,12 +199,12 @@ impl RuntimeProfiler {
         let samples = self
             .samples
             .lock()
-            .map_err(|_| anyhow!(crate::i18n::runtime::rt!(ProfileFailed, "samples.lock")))?
+            .map_err(|_| anyhow!(moeka_i18n::runtime::rt!(ProfileFailed, "samples.lock")))?
             .clone();
         let sampler_errors = self
             .sampler_errors
             .lock()
-            .map_err(|_| anyhow!(crate::i18n::runtime::rt!(ProfileFailed, "errors.lock")))?
+            .map_err(|_| anyhow!(moeka_i18n::runtime::rt!(ProfileFailed, "errors.lock")))?
             .clone();
         let summary = ProfileSummary::from_samples(&samples, elapsed_ms(self.started_at));
         let output = RuntimeProfileOutput {
@@ -223,9 +226,9 @@ impl RuntimeProfiler {
             sampler_errors,
         };
         let file = File::create(path)
-            .with_context(|| crate::i18n::runtime::rt!(WriteFile, path.display()))?;
+            .with_context(|| moeka_i18n::runtime::rt!(WriteFile, path.display()))?;
         serde_json::to_writer_pretty(file, &output)
-            .with_context(|| crate::i18n::runtime::rt!(WriteFile, path.display()))
+            .with_context(|| moeka_i18n::runtime::rt!(WriteFile, path.display()))
     }
 
     #[cfg(all(feature = "profiling", any(target_os = "linux", target_os = "macos")))]
@@ -240,9 +243,9 @@ impl RuntimeProfiler {
         let report = cpu_guard
             .report()
             .build()
-            .context(crate::i18n::runtime::RuntimeText::ProfileFailed)?;
+            .context(moeka_i18n::runtime::RuntimeText::ProfileFailed)?;
         fs::write(&path, serialize_folded_stacks(&report.data))
-            .with_context(|| crate::i18n::runtime::rt!(WriteFile, path.display()))?;
+            .with_context(|| moeka_i18n::runtime::rt!(WriteFile, path.display()))?;
         Ok(Some(path))
     }
 
@@ -307,29 +310,29 @@ fn folded_stack_label(label: &str) -> String {
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
-pub(crate) struct RuntimeProfileDiagnostics {
-    pub(crate) mouse_move_events: u64,
-    pub(crate) render_frames: u64,
-    pub(crate) active_tab_id: Option<String>,
-    pub(crate) buffer_bytes: usize,
-    pub(crate) buffer_lines: usize,
-    pub(crate) decorations_len: usize,
-    pub(crate) decorations_estimated_struct_bytes: usize,
-    pub(crate) line_display_slots: usize,
-    pub(crate) line_display_cached: usize,
-    pub(crate) line_display_estimated_bytes: usize,
-    pub(crate) tab_layout_cached_tabs: usize,
-    pub(crate) tab_layout_cached_slots: usize,
-    pub(crate) tab_layout_cached_lines: usize,
-    pub(crate) tab_layout_estimated_bytes: usize,
-    pub(crate) image_cache_entries: usize,
-    pub(crate) image_cache_loaded_entries: usize,
-    pub(crate) outline_heading_count: usize,
-    pub(crate) info_panel_primary_rows: usize,
-    pub(crate) info_panel_reference_items: usize,
-    pub(crate) sidebar_items: usize,
-    pub(crate) file_list_items: usize,
-    pub(crate) open_tabs: usize,
+pub struct RuntimeProfileDiagnostics {
+    pub mouse_move_events: u64,
+    pub render_frames: u64,
+    pub active_tab_id: Option<String>,
+    pub buffer_bytes: usize,
+    pub buffer_lines: usize,
+    pub decorations_len: usize,
+    pub decorations_estimated_struct_bytes: usize,
+    pub line_display_slots: usize,
+    pub line_display_cached: usize,
+    pub line_display_estimated_bytes: usize,
+    pub tab_layout_cached_tabs: usize,
+    pub tab_layout_cached_slots: usize,
+    pub tab_layout_cached_lines: usize,
+    pub tab_layout_estimated_bytes: usize,
+    pub image_cache_entries: usize,
+    pub image_cache_loaded_entries: usize,
+    pub outline_heading_count: usize,
+    pub info_panel_primary_rows: usize,
+    pub info_panel_reference_items: usize,
+    pub sidebar_items: usize,
+    pub file_list_items: usize,
+    pub open_tabs: usize,
 }
 
 #[derive(Clone)]
@@ -341,7 +344,7 @@ struct ProfileConfig {
 }
 
 impl ProfileConfig {
-    fn from_env() -> Result<Self> {
+    fn from_env(default_output_dir: PathBuf) -> Result<Self> {
         let sample_interval_ms = env_u64(
             "MOEKA_PROFILE_INTERVAL_MS",
             DEFAULT_SAMPLE_INTERVAL_MS,
@@ -350,7 +353,7 @@ impl ProfileConfig {
         let cpu_frequency_hz = env_i32("MOEKA_PROFILE_CPU_HZ", DEFAULT_CPU_FREQUENCY_HZ, 1)?;
         let output_base_dir = env::var_os("MOEKA_PROFILE_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| config_paths::cache_dir().join("profiles"));
+            .unwrap_or(default_output_dir);
         let cpu_enabled = env_bool("MOEKA_PROFILE_CPU", true)?;
 
         Ok(Self {
@@ -517,13 +520,13 @@ fn spawn_sampler(
                 Arc::clone(&sampler_errors),
                 stop_sampler,
             ) {
-                log_error!("Runtime profiler sampler failed: {error:#}");
+                eprintln!("Runtime profiler sampler failed: {error:#}");
                 if let Ok(mut errors) = sampler_errors.lock() {
                     errors.push(format!("{error:#}"));
                 }
             }
         })
-        .context(crate::i18n::runtime::RuntimeText::ProfileFailed)
+        .context(moeka_i18n::runtime::RuntimeText::ProfileFailed)
 }
 
 fn sample_process_loop(
@@ -555,7 +558,7 @@ fn sample_process_loop(
             };
             samples
                 .lock()
-                .map_err(|_| anyhow!(crate::i18n::runtime::rt!(ProfileFailed, "samples.lock")))?
+                .map_err(|_| anyhow!(moeka_i18n::runtime::rt!(ProfileFailed, "samples.lock")))?
                 .push(sample);
         }
 
@@ -606,7 +609,7 @@ fn start_cpu_profiler(enabled: bool, _frequency_hz: i32) -> (CpuProfilerStatus, 
         let error = "CPU profiling requires the `profiling` feature".to_string();
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let error =
-            crate::i18n::runtime::rt!(FeatureUnavailable, "CPU", "Linux / macOS").to_string();
+            moeka_i18n::runtime::rt!(FeatureUnavailable, "CPU", "Linux / macOS").to_string();
         (CpuProfilerStatus::Unavailable { error }, ())
     } else {
         (CpuProfilerStatus::Disabled, ())
@@ -621,7 +624,7 @@ fn env_bool(key: &str, default: bool) -> Result<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Ok(true),
         "0" | "false" | "no" | "off" => Ok(false),
-        _ => bail!(crate::i18n::runtime::rt!(
+        _ => bail!(moeka_i18n::runtime::rt!(
             InvalidSetting,
             key,
             "1/0, true/false, yes/no, on/off"
@@ -636,9 +639,9 @@ fn env_u64(key: &str, default: u64, min: u64) -> Result<u64> {
     let parsed = value
         .to_string_lossy()
         .parse::<u64>()
-        .with_context(|| crate::i18n::runtime::rt!(InvalidSetting, key))?;
+        .with_context(|| moeka_i18n::runtime::rt!(InvalidSetting, key))?;
     if parsed < min {
-        bail!(crate::i18n::runtime::rt!(
+        bail!(moeka_i18n::runtime::rt!(
             InvalidSetting,
             key,
             format!(">= {min}")
@@ -654,9 +657,9 @@ fn env_i32(key: &str, default: i32, min: i32) -> Result<i32> {
     let parsed = value
         .to_string_lossy()
         .parse::<i32>()
-        .with_context(|| crate::i18n::runtime::rt!(InvalidSetting, key))?;
+        .with_context(|| moeka_i18n::runtime::rt!(InvalidSetting, key))?;
     if parsed < min {
-        bail!(crate::i18n::runtime::rt!(
+        bail!(moeka_i18n::runtime::rt!(
             InvalidSetting,
             key,
             format!(">= {min}")
@@ -713,12 +716,12 @@ mod tests {
             folded_stacks: None,
         };
         assert_eq!(
-            paths.message(crate::i18n::UiLanguage::English),
+            paths.message(moeka_i18n::UiLanguage::English),
             "JSON timeline:\ntimeline.json"
         );
         paths.folded_stacks = Some(PathBuf::from("cpu-stacks.folded"));
         assert_eq!(
-            paths.message(crate::i18n::UiLanguage::English),
+            paths.message(moeka_i18n::UiLanguage::English),
             "JSON timeline:\ntimeline.json\n\nCPU folded stacks:\ncpu-stacks.folded"
         );
     }

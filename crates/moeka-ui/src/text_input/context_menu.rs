@@ -68,7 +68,7 @@ pub(super) fn open(
     window.refresh();
 }
 
-pub(crate) fn dismiss(window: &mut Window, cx: &mut App) -> bool {
+pub fn dismiss(window: &mut Window, cx: &mut App) -> bool {
     if cx.try_global::<InputContextMenus>().is_none() {
         return false;
     }
@@ -84,7 +84,7 @@ pub(crate) fn dismiss(window: &mut Window, cx: &mut App) -> bool {
 }
 
 // Keep this at the window root: picker inputs already live in deferred overlays.
-pub(crate) fn render_input_context_menu(window: &Window, cx: &mut App) -> Option<AnyElement> {
+pub fn render_input_context_menu(window: &Window, cx: &mut App) -> Option<AnyElement> {
     let id = window.window_handle().window_id();
     let menu = cx.try_global::<InputContextMenus>()?.0.get(&id)?.clone();
     if !menu
@@ -160,8 +160,8 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         for (theme_kind, scale) in [
-            (crate::theme::ThemeKind::OneDark, 1.0),
-            (crate::theme::ThemeKind::PaperWhite, 1.5),
+            (moeka_theme::ThemeKind::OneDark, 1.0),
+            (moeka_theme::ThemeKind::PaperWhite, 1.5),
         ] {
             for role in [
                 InputRole::Stepper,
@@ -302,14 +302,6 @@ mod tests {
         }
     }
 
-    struct EditorHarness(Entity<crate::editor::EditorView>);
-
-    impl Render for EditorHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            self.0.clone()
-        }
-    }
-
     struct PlainHarness {
         input: Option<Entity<TextInput>>,
     }
@@ -330,7 +322,7 @@ mod tests {
         let mut windows = Vec::new();
         for _ in 0..2 {
             let (root, window_cx) = cx.add_window_view(|_, cx| {
-                let theme = crate::theme::ThemeKind::OneDark.build();
+                let theme = moeka_theme::ThemeKind::OneDark.build();
                 let styles = Styles::from_theme_with_options(&theme, &theme, false)
                     .input_styles(InputRole::Search, 1.0);
                 PlainHarness {
@@ -396,106 +388,5 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|cx| assert!(cx.global::<InputContextMenus>().0.is_empty()));
-    }
-
-    #[gpui::test]
-    fn picker_context_menu_keeps_the_real_command_palette_and_quick_open_visible(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        // Editor/fs deadline work completes on real threads and wakes
-        // this scheduler off-thread; upstream treats that as
-        // non-determinism unless parking is allowed.
-        cx.executor().allow_parking();
-        let editor = cx.update(|cx| cx.new(crate::editor::EditorView::new_without_session));
-        let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
-        for palette in [true, false] {
-            let input = cx.update(|window, cx| {
-                editor.update(cx, |editor, cx| {
-                    if palette {
-                        editor.toggle_command_palette(window, cx);
-                        editor.command_palette_editor.as_ref().unwrap().clone()
-                    } else {
-                        editor.toggle_quick_open(window, cx);
-                        editor.quick_open_editor.as_ref().unwrap().clone()
-                    }
-                })
-            });
-            cx.update(|_, cx| {
-                input.update(cx, |input, cx| {
-                    input.set_text("copy me", cx);
-                    input.select_all(cx);
-                });
-            });
-            cx.run_until_parked();
-            let position = cx.update(|_, cx| input.read(cx).last_bounds.unwrap().center());
-            let right_click = |cx: &mut gpui::VisualTestContext| {
-                cx.simulate_event(MouseDownEvent {
-                    position,
-                    button: MouseButton::Right,
-                    ..Default::default()
-                });
-                cx.run_until_parked();
-            };
-            right_click(cx);
-            let copy_position = cx.update(|window, cx| {
-                assert!(render_input_context_menu(window, cx).is_some());
-                let input = input.read(cx);
-                let menu = &input.styles.menu;
-                position
-                    + point(
-                        px(20.0),
-                        px(menu.menu_border_width_px
-                            + (menu.menu_padding_y_px + menu.menu_item_height_px * 1.5)
-                                * input.styles.menu_scale),
-                    )
-            });
-            cx.simulate_event(MouseDownEvent {
-                position: copy_position,
-                button: MouseButton::Left,
-                ..Default::default()
-            });
-            cx.run_until_parked();
-            cx.update(|_, cx| {
-                assert_eq!(
-                    cx.read_from_clipboard().and_then(|item| item.text()),
-                    Some("copy me".into())
-                );
-                assert!(if palette {
-                    editor.read(cx).command_palette_visible
-                } else {
-                    editor.read(cx).quick_open_visible
-                });
-            });
-            right_click(cx);
-            cx.simulate_keystrokes("escape");
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                assert!(render_input_context_menu(window, cx).is_none());
-                assert!(input.read(cx).focus_handle.is_focused(window));
-                assert!(if palette {
-                    editor.read(cx).command_palette_visible
-                } else {
-                    editor.read(cx).quick_open_visible
-                });
-            });
-            cx.simulate_keystrokes("escape");
-            cx.run_until_parked();
-            cx.update(|_, cx| {
-                assert!(!if palette {
-                    editor.read(cx).command_palette_visible
-                } else {
-                    editor.read(cx).quick_open_visible
-                });
-            });
-        }
-        // Drain background fs work so no completion wakes this test's
-        // scheduler after it has finished (upstream test scheduler
-        // treats that as non-determinism).
-        for _ in 0..20 {
-            crate::platform::fs_task::wait_for_idle();
-            cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-            cx.run_until_parked();
-        }
     }
 }

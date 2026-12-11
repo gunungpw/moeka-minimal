@@ -1,7 +1,9 @@
 // Line-display cache records, the large-document frame benchmark, and
 // lazy Markdown decoration state, split out of mod.rs (Phase 2
 // file-size reduction; behaviour unchanged).
-use super::decoration_edit::{apply_offset_delta, offset_decoration_positions};
+use moeka_markdown::incremental::offset_decoration_positions;
+
+use super::decoration_edit::apply_offset_delta;
 use super::*;
 
 /// Display info for a single buffer line.
@@ -211,24 +213,7 @@ pub(crate) fn new_lazy_markdown_decorations(
 }
 
 // Delimiter discovery only: the Markdown parser still validates the YAML mapping.
-pub(crate) fn leading_front_matter_line_range(buffer: &Buffer) -> Option<Range<usize>> {
-    let compact = match buffer.line_content(0).trim_start_matches('\u{feff}').trim() {
-        "---" => false,
-        "-" => true,
-        _ => return None,
-    };
-    let end = (1..buffer.line_count())
-        .find(|&line| {
-            let source = buffer.line_content(line).trim_end();
-            if compact {
-                source == "-"
-            } else {
-                matches!(source, "---" | "...")
-            }
-        })
-        .map_or(buffer.line_count(), |closing| closing + 1);
-    Some(0..end)
-}
+pub(crate) use moeka_markdown::incremental::leading_front_matter_line_range;
 
 pub(crate) fn parse_lazy_markdown_range(
     buffer: &Buffer,
