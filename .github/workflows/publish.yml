@@ -180,7 +180,7 @@ jobs:
         run: |
           git show "$GITHUB_SHA:scripts/release-artifacts.py" > "$RUNNER_TEMP/release-artifacts.py"
           python "$RUNNER_TEMP/release-artifacts.py" record --version "$VERSION" --platform "$PLATFORM" --arch "$ARCH"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@bec41bc3c3a02b8d04d18f41d46ec3f7e1b73f9c # v7.0.2
         with:
           name: release-package-${{ matrix.platform }}-${{ matrix.arch }}-${{ needs.preflight.outputs.source_sha }}
           path: |

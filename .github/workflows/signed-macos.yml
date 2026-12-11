@@ -73,7 +73,7 @@ jobs:
           mkdir -p candidate
           ditto -c -k --sequesterRsrc --keepParent "target/macos/$TARGET/Moeka.app" candidate/unsigned-app.zip
           shasum -a 256 candidate/unsigned-app.zip > candidate/SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@bec41bc3c3a02b8d04d18f41d46ec3f7e1b73f9c # v7.0.2
         with:
           name: unsigned-signing-input-${{ matrix.arch }}-${{ inputs.source_sha || github.sha }}
           path: candidate/
@@ -163,7 +163,7 @@ jobs:
         run: bash scripts/ci-macos-signing.sh cleanup
       - name: Retain notarization recovery material (no credentials)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@bec41bc3c3a02b8d04d18f41d46ec3f7e1b73f9c # v7.0.2
         with:
           name: notarization-recovery-${{ matrix.arch }}-${{ inputs.source_sha || github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/moeka-notary-results/
@@ -171,7 +171,7 @@ jobs:
           retention-days: 14
           compression-level: 0
       - name: Upload verified signed candidates
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@bec41bc3c3a02b8d04d18f41d46ec3f7e1b73f9c # v7.0.2
         with:
           name: signed-candidate-macos-${{ matrix.arch }}-${{ inputs.version }}-${{ inputs.source_sha || github.sha }}
           path: dist/
