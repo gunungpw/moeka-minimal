@@ -262,20 +262,7 @@ impl Render for DraggedSidebarItemsView {
 
 pub(crate) use moeka_search::workspace_search::{WorkspaceSearchMatch, WorkspaceSearchResult};
 
-#[derive(Clone)]
-pub(crate) struct QuickOpenResult {
-    pub path: PathBuf,
-    pub score: i64,
-    pub file_name_match_indices: Vec<usize>,
-    pub path_match_indices: Vec<usize>,
-}
-
-#[derive(Clone)]
-pub(crate) struct WorkspaceFileCandidate {
-    pub path: PathBuf,
-    pub relative_path: String,
-    pub file_name: String,
-}
+pub(crate) use moeka_search::quick_open::{QuickOpenResult, WorkspaceFileCandidate};
 
 #[derive(Clone)]
 pub(crate) struct DraggedTab {

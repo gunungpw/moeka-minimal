@@ -3565,11 +3565,14 @@ name = "moeka-search"
 version = "0.1.0"
 dependencies = [
  "moeka-fs",
+ "moeka-i18n",
  "moeka-markdown",
  "moeka-platform",
  "moeka-session",
  "moeka-text",
+ "pinyin",
  "regex",
+ "tempfile",
 ]
 
 [[package]]
