@@ -94,7 +94,7 @@ resvg = { version = "0.49", default-features = false, features = [
   "system-fonts",
   "memmap-fonts",
 ] }
-usvg = { version = "0.49", default-features = false, features = [
+usvg = { version = "0.51", default-features = false, features = [
   "text",
   "system-fonts",
   "memmap-fonts",
