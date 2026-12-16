@@ -399,3 +399,150 @@ mod filesystem_tests {
         assert_eq!(paths, vec![directory.path().join("note.md")]);
     }
 }
+
+#[cfg(test)]
+mod scoring_tests {
+    use super::*;
+
+    #[test]
+    fn fuzzy_match_empty_query_scores_zero() {
+        assert_eq!(fuzzy_match("notes.md", ""), Some((0, Vec::new())));
+        assert_eq!(fuzzy_match("", ""), Some((0, Vec::new())));
+    }
+
+    #[test]
+    fn fuzzy_match_exact_prefix_scoring() {
+        // 40 for the first char (10 + 30 start bonus), 30 per consecutive
+        // char (10 + 20), plus (200 - len) length bonus: 160 + 192.
+        assert_eq!(
+            fuzzy_match("notes.md", "notes"),
+            Some((352, vec![0, 1, 2, 3, 4]))
+        );
+        // ASCII case is folded.
+        assert_eq!(
+            fuzzy_match("notes.md", "NOTES"),
+            Some((352, vec![0, 1, 2, 3, 4]))
+        );
+    }
+
+    #[test]
+    fn fuzzy_match_subsequence_with_boundary_bonus() {
+        // Gaps lose the consecutive bonus; '-' before each match adds 15.
+        let (score, indices) = fuzzy_match("n-o-t-e-s", "notes").unwrap();
+        assert_eq!(indices, vec![0, 2, 4, 6, 8]);
+        assert_eq!(score, 331);
+        // Single match after a path separator gets the boundary bonus.
+        assert_eq!(fuzzy_match("dir/notes", "n"), Some((216, vec![4])));
+    }
+
+    #[test]
+    fn fuzzy_match_no_match_cases() {
+        assert_eq!(fuzzy_match("notes.md", "xyz"), None);
+        // Out of order query chars cannot match.
+        assert_eq!(fuzzy_match("ab", "ba"), None);
+        // Query longer than the text.
+        assert_eq!(fuzzy_match("ab", "abc"), None);
+        assert_eq!(fuzzy_match("", "a"), None);
+    }
+
+    #[test]
+    fn fuzzy_match_unicode_direct() {
+        assert_eq!(fuzzy_match("café.md", "é"), Some((203, vec![3])));
+        assert_eq!(fuzzy_match("笔记.md", "笔"), Some((235, vec![0])));
+    }
+
+    #[test]
+    fn fuzzy_match_pinyin_for_cjk_text() {
+        // 笔 -> "bi", 记 -> "ji": the pinyin path scores 25 below direct.
+        // Both letters of "bi" map back to source index 0, so the +30
+        // start bonus applies twice.
+        let (score, indices) = fuzzy_match("笔记.md", "bi").unwrap();
+        assert_eq!(indices, vec![0]);
+        assert_eq!(score, 268);
+        let (score, indices) = fuzzy_match("笔记", "biji").unwrap();
+        assert_eq!(indices, vec![0, 1]);
+        assert_eq!(score, 331);
+    }
+
+    #[test]
+    fn collect_from_paths_empty_query_keeps_everything_sorted() {
+        let root = Path::new("ws");
+        let paths = vec![
+            PathBuf::from("ws/src/main.rs"),
+            PathBuf::from("ws/readme.txt"),
+            PathBuf::from("ws/notes.md"),
+        ];
+        let results = collect_quick_open_results_from_paths(root, "", &paths);
+        let got: Vec<PathBuf> = results.iter().map(|r| r.path.clone()).collect();
+        // Score ties break by component count, then path order.
+        assert_eq!(
+            got,
+            vec![
+                PathBuf::from("ws/notes.md"),
+                PathBuf::from("ws/readme.txt"),
+                PathBuf::from("ws/src/main.rs"),
+            ]
+        );
+        assert!(results.iter().all(|r| r.score == 0));
+        assert!(
+            results
+                .iter()
+                .all(|r| r.file_name_match_indices.is_empty() && r.path_match_indices.is_empty())
+        );
+    }
+
+    #[test]
+    fn collect_from_paths_filters_and_ranks_by_query() {
+        let root = Path::new("ws");
+        let paths = vec![
+            PathBuf::from("ws/other.md"),
+            PathBuf::from("ws/notes.txt"),
+            PathBuf::from("ws/notes.md"),
+        ];
+        let results = collect_quick_open_results_from_paths(root, "notes", &paths);
+        let got: Vec<PathBuf> = results.iter().map(|r| r.path.clone()).collect();
+        assert_eq!(
+            got,
+            vec![PathBuf::from("ws/notes.md"), PathBuf::from("ws/notes.txt")]
+        );
+        assert_eq!(results[0].file_name_match_indices, vec![0, 1, 2, 3, 4]);
+        assert!(results[0].score > results[1].score);
+    }
+
+    #[test]
+    fn wiki_link_recent_files_only_markdown_and_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["b.md", "a.md", "c.txt"] {
+            moeka_fs::local::native::write(directory.path().join(name), "text").unwrap();
+        }
+        let recent = collect_wiki_link_recent_files(directory.path(), 10);
+        assert_eq!(recent.len(), 2);
+        assert!(
+            recent
+                .iter()
+                .all(|c| c.path.extension().is_some_and(|e| e == "md"))
+        );
+        assert!(recent.iter().all(|c| !c.relative_path.contains('\\')));
+        assert_eq!(collect_wiki_link_recent_files(directory.path(), 1).len(), 1);
+    }
+
+    #[test]
+    fn wiki_link_search_results_filter_to_markdown() {
+        let directory = tempfile::tempdir().unwrap();
+        moeka_fs::local::native::write(directory.path().join("notes.md"), "text").unwrap();
+        moeka_fs::local::native::write(directory.path().join("notes.txt"), "text").unwrap();
+        std::fs::create_dir(directory.path().join("sub")).unwrap();
+        moeka_fs::local::native::write(directory.path().join("sub/deep.md"), "text").unwrap();
+
+        let found = collect_wiki_link_search_results(directory.path(), "notes", 10);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].path.ends_with("notes.md"));
+
+        let all = collect_wiki_link_search_results(directory.path(), "", 10);
+        assert_eq!(all.len(), 2);
+        assert!(
+            all.iter()
+                .all(|r| r.path.extension().is_some_and(|e| e == "md"))
+        );
+    }
+}

@@ -402,3 +402,244 @@ pub fn search_directory_batch(
         pending_paths,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering;
+    use std::path::Path;
+
+    fn sample_match() -> WorkspaceSearchMatch {
+        WorkspaceSearchMatch {
+            line_number: 1,
+            line_text: "x".to_string(),
+            match_start: 0,
+            match_end: 1,
+            byte_offset: 0,
+            byte_end: 1,
+        }
+    }
+
+    #[test]
+    fn char_boundary_helpers_clamp_and_snap() {
+        let text = "aäb"; // ä occupies bytes 1..3, len 4
+        assert_eq!(previous_char_boundary(text, 2), 1);
+        assert_eq!(previous_char_boundary(text, 3), 3);
+        assert_eq!(previous_char_boundary(text, 0), 0);
+        assert_eq!(previous_char_boundary(text, 99), 4);
+        assert_eq!(next_char_boundary(text, 2), 3);
+        assert_eq!(next_char_boundary(text, 0), 0);
+        assert_eq!(next_char_boundary(text, 4), 4);
+        assert_eq!(next_char_boundary(text, 99), 4);
+        assert_eq!(previous_char_boundary("", 5), 0);
+        assert_eq!(next_char_boundary("", 0), 0);
+    }
+
+    #[test]
+    fn byte_index_before_after_by_char_count() {
+        let text = "aäbc"; // char byte indices 0, 1, 3, 4
+        assert_eq!(byte_index_before(text, 4, 1), 3);
+        assert_eq!(byte_index_before(text, 4, 2), 1);
+        assert_eq!(byte_index_before(text, 4, 99), 0);
+        // Zero chars requested saturates to nth(0): the last char's start.
+        assert_eq!(byte_index_before(text, 4, 0), 3);
+        assert_eq!(byte_index_after(text, 0, 0), 0);
+        assert_eq!(byte_index_after(text, 0, 1), 1);
+        assert_eq!(byte_index_after(text, 0, 2), 3);
+        assert_eq!(byte_index_after(text, 3, 1), 4);
+        assert_eq!(byte_index_after(text, 0, 99), 5);
+    }
+
+    #[test]
+    fn search_file_window_reports_line_positions() {
+        let content = "Foo\nbar foo\nFOO foo";
+        let (matches, resume) = search_file_window(content, 0, "foo", false, false, false);
+        assert!(resume.is_none());
+        let got: Vec<(usize, usize, usize, usize, usize)> = matches
+            .iter()
+            .map(|m| {
+                (
+                    m.line_number,
+                    m.match_start,
+                    m.match_end,
+                    m.byte_offset,
+                    m.byte_end,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, 0, 3, 0, 3),
+                (2, 4, 7, 8, 11),
+                (3, 0, 3, 12, 15),
+                (3, 4, 7, 16, 19),
+            ]
+        );
+        assert_eq!(matches[1].line_text, "bar foo");
+    }
+
+    #[test]
+    fn search_file_window_start_offset_and_modes() {
+        let content = "cat scatter\ncat";
+        let (matches, _) = search_file_window(content, 0, "cat", true, true, false);
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[1].line_number, 2);
+
+        let (matches, _) = search_file_window(content, 12, "cat", true, false, false);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].byte_offset, 12);
+
+        let (matches, _) = search_file_window("a1\nb22", 0, r"\d+", true, false, true);
+        assert_eq!(matches.len(), 2);
+        assert_eq!((matches[0].line_number, matches[0].match_start), (1, 1));
+        assert_eq!((matches[1].line_number, matches[1].match_start), (2, 1));
+
+        // Empty query matches nothing.
+        let (matches, resume) = search_file_window("abc", 0, "", false, false, false);
+        assert!(matches.is_empty());
+        assert!(resume.is_none());
+
+        // Unicode case folding.
+        let (matches, _) = search_file_window("Äpfel\näpfel", 0, "ÄPFEL", false, false, false);
+        assert_eq!(matches.len(), 2);
+    }
+
+    #[test]
+    fn search_file_window_resume_after_line_budget() {
+        let content = "x\n".repeat(WORKSPACE_SEARCH_FILE_LINE_LIMIT + 1);
+        let (matches, resume) = search_file_window(&content, 0, "nomatch", true, false, false);
+        assert!(matches.is_empty());
+        let resume = resume.expect("budget resume");
+        assert_eq!(resume.next_line, WORKSPACE_SEARCH_FILE_LINE_LIMIT + 1);
+        assert_eq!(
+            resume.next_byte_offset,
+            WORKSPACE_SEARCH_FILE_LINE_LIMIT * 2
+        );
+        // Resuming there finds the remaining line's match.
+        let (matches, resume) =
+            search_file_window(&content, resume.next_byte_offset, "x", true, false, false);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].line_number, WORKSPACE_SEARCH_FILE_LINE_LIMIT + 1);
+        assert!(resume.is_none());
+    }
+
+    #[test]
+    fn pending_navigation_taken_only_for_current_epoch_and_path() {
+        let path = PathBuf::from("ws/a.md");
+        let mut pending = Some((3, path.clone(), sample_match()));
+        // Wrong epoch: not taken, still pending.
+        assert!(take_pending_workspace_search_navigation(&mut pending, 4, Some(&path)).is_none());
+        assert!(pending.is_some());
+        // Wrong active path.
+        assert!(
+            take_pending_workspace_search_navigation(&mut pending, 3, Some(Path::new("ws/b.md")))
+                .is_none()
+        );
+        // No active path.
+        assert!(take_pending_workspace_search_navigation(&mut pending, 3, None).is_none());
+        assert!(pending.is_some());
+        // Current: taken exactly once.
+        let taken = take_pending_workspace_search_navigation(&mut pending, 3, Some(&path)).unwrap();
+        assert_eq!(taken.0, path);
+        assert_eq!(taken.1.line_number, 1);
+        assert!(pending.is_none());
+        assert!(take_pending_workspace_search_navigation(&mut pending, 3, Some(&path)).is_none());
+    }
+
+    #[test]
+    fn search_path_filter_include_exclude_and_ancestors() {
+        let open = SearchPathFilter::new("", "").unwrap();
+        assert!(open.allows_relative("a/b.md"));
+        assert!(open.allows_relative(""));
+
+        let markdown_only = SearchPathFilter::new(r"\.md$", "").unwrap();
+        assert!(markdown_only.allows_relative("a/b.md"));
+        assert!(!markdown_only.allows_relative("a/b.txt"));
+
+        let skipping = SearchPathFilter::new("", "^skip$").unwrap();
+        assert!(!skipping.allows_relative("skip"));
+        assert!(!skipping.allows_relative("skip/file.md"));
+        assert!(skipping.allows_relative("skipfile/file.md"));
+        assert!(skipping.allows_relative("notes/file.md"));
+
+        // Exclusion wins over inclusion.
+        let both = SearchPathFilter::new(r"\.md$", "^skip$").unwrap();
+        assert!(!both.allows_relative("skip/file.md"));
+        assert!(both.allows_relative("keep/file.md"));
+
+        assert!(SearchPathFilter::new("(", "").is_err());
+        assert!(SearchPathFilter::new("", "(").is_err());
+    }
+
+    #[test]
+    fn compare_workspace_search_paths_by_mode() {
+        let mode = SidebarSortMode::NameAsc;
+        assert_eq!(
+            compare_workspace_search_paths(mode, Path::new("b.md"), Path::new("A.md")),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_workspace_search_paths(mode, Path::new("a.md"), Path::new("A.md")),
+            Ordering::Equal
+        );
+        assert_eq!(
+            compare_workspace_search_paths(
+                SidebarSortMode::NameDesc,
+                Path::new("b.md"),
+                Path::new("A.md")
+            ),
+            Ordering::Less
+        );
+        // Type: extension first (md < rs), then file name.
+        assert_eq!(
+            compare_workspace_search_paths(
+                SidebarSortMode::Type,
+                Path::new("x.rs"),
+                Path::new("y.md")
+            ),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_workspace_search_paths(
+                SidebarSortMode::Type,
+                Path::new("b.rs"),
+                Path::new("a.rs")
+            ),
+            Ordering::Greater
+        );
+        // Created modes fall back to file name, then full path.
+        assert_eq!(
+            compare_workspace_search_paths(
+                SidebarSortMode::CreatedAsc,
+                Path::new("dir/b.md"),
+                Path::new("a.md")
+            ),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_workspace_search_paths(
+                SidebarSortMode::CreatedAsc,
+                Path::new("a/b.md"),
+                Path::new("b/b.md")
+            ),
+            Ordering::Less
+        );
+    }
+
+    #[test]
+    fn sort_search_results_by_name_is_case_insensitive() {
+        let result = |path: &str| WorkspaceSearchResult {
+            path: PathBuf::from(path),
+            matches: Vec::new(),
+            resume: None,
+        };
+        let mut results = vec![result("b.md"), result("A.md"), result("c.txt")];
+        sort_search_results(&mut results, SidebarSortMode::NameAsc);
+        let paths: Vec<String> = results
+            .iter()
+            .map(|r| r.path.display().to_string())
+            .collect();
+        assert_eq!(paths, vec!["A.md", "b.md", "c.txt"]);
+    }
+}

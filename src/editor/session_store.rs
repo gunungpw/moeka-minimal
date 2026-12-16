@@ -551,11 +551,13 @@ fn schedule_workspace_access(editor: &mut EditorView, root: PathBuf, cx: &mut Co
             else {
                 return;
             };
-            let access = editor
+            let Some(access) = editor
                 .session_restore
                 .workspace_access
                 .get_mut(&access_root)
-                .unwrap();
+            else {
+                return;
+            };
             access.loading = false;
             access.request_root = None;
             let resolved = match result {
@@ -706,12 +708,9 @@ pub(crate) fn schedule_tab_restore(
         vec![editor.sidebar.root.clone()]
     };
     let scope = restore_scope_for_path(&path, &roots);
-    editor
-        .session_restore
-        .pending
-        .get_mut(tab_id)
-        .unwrap()
-        .loading = true;
+    if let Some(pending) = editor.session_restore.pending.get_mut(tab_id) {
+        pending.loading = true;
+    }
     editor
         .session_restore
         .queues

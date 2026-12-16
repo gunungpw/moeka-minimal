@@ -130,7 +130,10 @@ impl SourceOutline {
             return false;
         }
         let removed = &self.line_checkpoints[start..old_end];
-        let reference = removed.first().or_else(|| replacements.first()).unwrap();
+        let reference = removed
+            .first()
+            .or_else(|| replacements.first())
+            .expect("invariant: both-removed-empty case returned above");
         let same_prefix = removed
             .iter()
             .chain(replacements)
@@ -605,4 +608,147 @@ pub fn source_outline_headings(
     lazy: bool,
 ) -> Vec<OutlineHeading> {
     source_outline_data(buffer, decorations, lazy).headings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moeka_markdown::markdown::parse_decorations;
+
+    fn summary(headings: &[OutlineHeading]) -> Vec<(usize, u8, String)> {
+        headings
+            .iter()
+            .map(|heading| (heading.line, heading.level, heading.text.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn source_outline_heading_strips_atx_markers() {
+        let buffer = Buffer::from_text("# Title ##\n##Sub\nplain\n");
+        let heading = source_outline_heading(&buffer, 0, 1);
+        assert_eq!((heading.line, heading.level), (0, 1));
+        assert_eq!(heading.text.as_ref(), "Title");
+        // No space after the markers: not an ATX heading, raw text kept.
+        let not_atx = source_outline_heading(&buffer, 1, 2);
+        assert_eq!((not_atx.line, not_atx.level), (1, 2));
+        assert_eq!(not_atx.text.as_ref(), "##Sub");
+    }
+
+    #[test]
+    fn source_outline_headings_eager_ignores_fenced_code() {
+        let text = "# A\ntext\n```\n# code\n```\n## B\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        assert_eq!(
+            summary(&source_outline_headings(&buffer, &decorations, false)),
+            vec![(0, 1, "A".to_string()), (5, 2, "B".to_string())]
+        );
+    }
+
+    #[test]
+    fn source_outline_headings_lazy_matches_eager_on_fences() {
+        let text = "# A\ntext\n```\n# code\n```\n## B\n";
+        let buffer = Buffer::from_text(text);
+        assert_eq!(
+            summary(&source_outline_headings(&buffer, &[], true)),
+            vec![(0, 1, "A".to_string()), (5, 2, "B".to_string())]
+        );
+    }
+
+    #[test]
+    fn source_outline_headings_lazy_setext() {
+        let buffer = Buffer::from_text("Title\n===\nbody\n");
+        assert_eq!(
+            summary(&source_outline_headings(&buffer, &[], true)),
+            vec![(0, 1, "Title".to_string())]
+        );
+    }
+
+    #[test]
+    fn source_outline_data_collects_ranges_and_checkpoints() {
+        let text = "# A\n$$\nx\n$$\n```\ncode\n```\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        let outline = source_outline_data(&buffer, &decorations, false);
+        assert_eq!(summary(&outline.headings), vec![(0, 1, "A".to_string())]);
+        assert_eq!(outline.math_ranges, vec![1..4]);
+        assert_eq!(outline.code_ranges, vec![4..7]);
+        assert_eq!(outline.line_checkpoints.len(), buffer.line_count());
+        assert_eq!(outline.updated_lines, 0);
+    }
+
+    #[test]
+    fn rebuild_finds_headings_outside_fences_only() {
+        let buffer = Buffer::from_text("# A\n```\n# code\n```\n## B\n");
+        let index = MarkdownOutlineIndex::rebuild(&buffer);
+        assert_eq!(
+            summary(&index.headings),
+            vec![(0, 1, "A".to_string()), (4, 2, "B".to_string())]
+        );
+        assert!(!index.needs_rebuild);
+        // Rich mode shows the rebuilt headings; source mode has no source
+        // snapshot yet and falls back to the empty static list.
+        assert_eq!(
+            summary(index.display_headings(false)),
+            vec![(0, 1, "A".to_string()), (4, 2, "B".to_string())]
+        );
+        assert!(index.display_headings(true).is_empty());
+    }
+
+    #[test]
+    fn rebuild_empty_buffer_has_no_headings() {
+        let buffer = Buffer::from_text("");
+        let index = MarkdownOutlineIndex::rebuild(&buffer);
+        assert!(index.headings.is_empty());
+        assert!(index.display_headings(false).is_empty());
+        assert!(index.display_headings(true).is_empty());
+    }
+
+    #[test]
+    fn update_after_edit_shifts_headings_below_an_insertion() {
+        let mut index = MarkdownOutlineIndex::rebuild(&Buffer::from_text("# A\nx\n## B\n"));
+        let buffer = Buffer::from_text("# A\nx\ny\n## B\n");
+        // One line inserted at line 2: old lines 2..3 replaced by 2..4.
+        index.update_after_edit(&buffer, 2, 3, 4);
+        assert!(!index.needs_rebuild);
+        assert_eq!(
+            summary(&index.headings),
+            vec![(0, 1, "A".to_string()), (3, 2, "B".to_string())]
+        );
+    }
+
+    #[test]
+    fn update_after_edit_out_of_range_marks_needs_rebuild() {
+        let mut index = MarkdownOutlineIndex::rebuild(&Buffer::from_text("# A\nx\n"));
+        let buffer = Buffer::from_text("# A\nx\ny\n");
+        index.update_after_edit(&buffer, 2, 3, 99);
+        assert!(index.needs_rebuild);
+    }
+
+    #[test]
+    fn remap_outline_line_cases() {
+        let buffer = Buffer::from_text("a\nb\nc\nd\ne\nf\ng\nh");
+        let transfer = crate::fold::FoldAnchorTransfer {
+            start_line: 2,
+            old_end_line_exclusive: 5,
+            new_end_line_exclusive: 7,
+            ..crate::fold::FoldAnchorTransfer::default()
+        };
+        // Before the replaced region: unchanged.
+        assert_eq!(remap_outline_line(1, &transfer, &buffer), Some(1));
+        // Inside the replaced region (other than its start): dropped.
+        assert_eq!(remap_outline_line(3, &transfer, &buffer), None);
+        assert_eq!(remap_outline_line(4, &transfer, &buffer), None);
+        // At/past the old end: shifted by the line delta (+2).
+        assert_eq!(remap_outline_line(5, &transfer, &buffer), Some(7));
+        assert_eq!(remap_outline_line(7, &transfer, &buffer), Some(9));
+
+        // A fold-line swap takes precedence over the region logic.
+        let swap = crate::fold::FoldAnchorTransfer {
+            fold_line_swap: Some(1),
+            ..transfer
+        };
+        assert_eq!(remap_outline_line(1, &swap, &buffer), Some(2));
+        assert_eq!(remap_outline_line(2, &swap, &buffer), Some(1));
+    }
 }

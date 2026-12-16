@@ -164,7 +164,12 @@ pub(super) fn segmented_insert_plans(
                 .peek()
                 .is_some_and(|(range, _)| union.start <= range.start && range.end <= union.end)
             {
-                indices.push(originals.next().unwrap().1);
+                indices.push(
+                    originals
+                        .next()
+                        .expect("invariant: peek() just proved an element exists")
+                        .1,
+                );
             }
             indices.sort_unstable();
             // Overlap removes the one-to-one mapping. Keep identical segments

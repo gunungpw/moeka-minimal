@@ -456,7 +456,9 @@ impl EditorView {
             return true;
         }
         let threshold = self.scaled(self.styles.format_toolbar.line_drag_threshold_px);
-        let drag = self.line_drag.as_mut().unwrap();
+        let Some(drag) = self.line_drag.as_mut() else {
+            return false;
+        };
         let started = drag.update_position(event.position, threshold);
         if started {
             self.dismiss_line_format_toolbar(cx);
@@ -492,7 +494,10 @@ impl EditorView {
                         {
                             return true;
                         }
-                        let position = this.line_drag.as_ref().unwrap().position;
+                        let Some(drag) = this.line_drag.as_ref() else {
+                            return false;
+                        };
+                        let position = drag.position;
                         let Some(viewport) = this
                             .line_format_toolbar_geometries
                             .first()
@@ -535,7 +540,9 @@ impl EditorView {
             return self.cancel_line_drag(cx);
         }
         let destination = self.line_drag_target(position);
-        let drag = self.line_drag.take().unwrap();
+        let Some(drag) = self.line_drag.take() else {
+            return false;
+        };
         if !drag.active {
             if self
                 .format_trigger_areas
@@ -761,20 +768,16 @@ impl EditorView {
                     - self.styles.self_drawn.line_drag_viewport_margin_px)
                     .max(0.0),
             );
-        let indicator = self.line_drag_target(drag.position).map(|target| {
+        let indicator = self.line_drag_target(drag.position).and_then(|target| {
             let y = target.y;
-            let viewport = self
-                .line_format_toolbar_geometries
-                .first()
-                .unwrap()
-                .viewport;
+            let viewport = self.line_format_toolbar_geometries.first()?.viewport;
             let indent_px = indent_columns(&target.indent) as f32 * self.base_font_size() * 0.5;
             let right =
                 (self.last_content_left + self.last_text_width).min(f32::from(viewport.right()));
             let left = (self.last_content_left + indent_px)
                 .max(f32::from(viewport.left()))
                 .min(right - 1.0);
-            DropIndicatorControl::line(
+            Some(DropIndicatorControl::line(
                 left - border,
                 (y - px(border + styles.line_drag_indicator_width_px / 2.0)).clamp(
                     viewport.top() - px(border),
@@ -783,7 +786,7 @@ impl EditorView {
                 (right - left).max(1.0),
                 styles.line_drag_indicator_width_px,
                 styles.line_drag_indicator_color,
-            )
+            ))
         });
         let ghost_content = if let Some(ghost) = drag.ghost.clone() {
             canvas(

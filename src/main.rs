@@ -406,7 +406,7 @@ async fn open_editor_window(
         })
     });
     let handle = task.await?;
-    let _ = cx.update(|cx| cx.activate(true));
+    cx.update(|cx| cx.activate(true));
     Ok(handle)
 }
 
@@ -462,11 +462,13 @@ fn open_external_paths(
     cx.spawn(
         async move |cx| match open_editor_window(cx, options, false).await {
             Ok(handle) => {
-                let _ = handle.update(cx, |editor, _window, cx| {
+                if let Err(error) = handle.update(cx, |editor, _window, cx| {
                     let entity = cx.entity();
                     let _ = editor;
                     open_launch_paths_with_policy(&entity, paths, markdown_only, true, cx);
-                });
+                }) {
+                    log_error!("failed to open external files in new window: {error:#}");
+                }
                 let _ = cx.update(|cx| {
                     restore_window(handle.into(), cx);
                     cx.activate(true);
@@ -515,9 +517,11 @@ fn dispatch_menu_without_window(action: &dyn Action, cx: &mut App) {
     cx.spawn(
         async move |cx| match open_editor_window(cx, options, false).await {
             Ok(handle) => {
-                let _ = handle.update(cx, |_, window, _| {
+                if let Err(error) = handle.update(cx, |_, window, _| {
                     window.on_next_frame(move |window, cx| window.dispatch_action(action, cx));
-                });
+                }) {
+                    log_error!("failed to dispatch menu command in new window: {error:#}");
+                }
             }
             Err(error) => log_error!("failed to create a window for menu command: {error:#}"),
         },
@@ -1272,13 +1276,13 @@ fn main() {
                 .expect("failed to open main window");
             let view = window.entity(cx).expect("main editor window must be alive");
             if !launch_paths.is_empty() {
-                let _ = cx.update(|cx| open_launch_paths(&view, launch_paths, cx));
+                cx.update(|cx| open_launch_paths(&view, launch_paths, cx));
             }
             #[cfg(target_os = "macos")]
             {
                 let pending_paths = std::mem::take(&mut *pending_paths_for_window.borrow_mut());
                 if !pending_paths.is_empty() {
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         open_launch_paths_with_policy(&view, pending_paths, true, true, cx)
                     });
                 }
@@ -1294,7 +1298,7 @@ fn main() {
                         for _ in 0..32 {
                             match receiver.try_recv() {
                                 Ok(paths) => {
-                                    let _ = cx.update(|cx| {
+                                    cx.update(|cx| {
                                         if let Err(error) = open_external_paths(paths, false, cx) {
                                             log_error!("failed to open forwarded files: {error:#}");
                                         }

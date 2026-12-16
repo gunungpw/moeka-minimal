@@ -289,6 +289,7 @@ impl Render for DraggedTabView {
 }
 
 #[derive(Clone)]
+// SaveAndCloseTab is matched in mod.rs but constructed nowhere (grep-verified).
 #[allow(dead_code)]
 pub(crate) enum DialogAction {
     CloseTabUnsaved { tab_id: String },
@@ -306,6 +307,7 @@ pub(crate) struct Dialog {
     pub save_label: Option<String>,
     pub confirm_label: String,
     pub cancel_label: String,
+    // Constructed at 8 dialog sites, never read (grep-verified).
     #[allow(dead_code)]
     pub is_danger: bool,
     pub action: DialogAction,

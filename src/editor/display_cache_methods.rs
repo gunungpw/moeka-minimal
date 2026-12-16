@@ -251,7 +251,9 @@ impl EditorView {
         let parsed_range = parse_lazy_markdown_range(
             &self.buffer,
             &mut self.decorations,
-            self.lazy_markdown_decorations.as_mut().unwrap(),
+            self.lazy_markdown_decorations
+                .as_mut()
+                .expect("invariant: lazy_markdown_decorations checked Some above"),
             range,
         );
         if let Some(previous) = presentation {

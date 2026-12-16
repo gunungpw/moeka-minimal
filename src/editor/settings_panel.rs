@@ -1626,7 +1626,23 @@ impl EditorView {
             return;
         }
 
-        let font_size_editor = self.settings_font_size_editor.clone().unwrap();
+        // The caller ensures all five editors exist; bail out whole (install
+        // nothing) rather than panic or install a partial subscription set.
+        let Some(font_size_editor) = self.settings_font_size_editor.clone() else {
+            return;
+        };
+        let Some(ui_scale_editor) = self.settings_ui_font_size_editor.clone() else {
+            return;
+        };
+        let Some(line_height_editor) = self.settings_line_height_editor.clone() else {
+            return;
+        };
+        let Some(letter_spacing_editor) = self.settings_letter_spacing_editor.clone() else {
+            return;
+        };
+        let Some(content_width_editor) = self.settings_editor_content_width_editor.clone() else {
+            return;
+        };
         let focus_handle = font_size_editor.read(cx).focus_handle.clone();
         self.settings_stepper_blur_subscriptions.push(cx.on_blur(
             &focus_handle,
@@ -1642,7 +1658,6 @@ impl EditorView {
             },
         ));
 
-        let ui_scale_editor = self.settings_ui_font_size_editor.clone().unwrap();
         let focus_handle = ui_scale_editor.read(cx).focus_handle.clone();
         self.settings_stepper_blur_subscriptions.push(cx.on_blur(
             &focus_handle,
@@ -1661,7 +1676,6 @@ impl EditorView {
             },
         ));
 
-        let line_height_editor = self.settings_line_height_editor.clone().unwrap();
         let focus_handle = line_height_editor.read(cx).focus_handle.clone();
         self.settings_stepper_blur_subscriptions.push(cx.on_blur(
             &focus_handle,
@@ -1681,7 +1695,6 @@ impl EditorView {
             },
         ));
 
-        let letter_spacing_editor = self.settings_letter_spacing_editor.clone().unwrap();
         let focus_handle = letter_spacing_editor.read(cx).focus_handle.clone();
         self.settings_stepper_blur_subscriptions.push(cx.on_blur(
             &focus_handle,
@@ -1701,7 +1714,6 @@ impl EditorView {
             },
         ));
 
-        let content_width_editor = self.settings_editor_content_width_editor.clone().unwrap();
         let focus_handle = content_width_editor.read(cx).focus_handle.clone();
         self.settings_stepper_blur_subscriptions.push(cx.on_blur(
             &focus_handle,

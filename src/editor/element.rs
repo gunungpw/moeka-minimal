@@ -46,6 +46,27 @@ pub(super) use table_gutter_paint::detect_indent_guide_step;
 pub(super) use table_gutter_paint::downstream_wrap_boundary_position;
 use table_gutter_paint::*;
 
+/// Paint/shape failures must stay observable without spamming the log on
+/// every frame: count them and log only the first and every 1000th.
+static PAINT_FAILURE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn paint_result_or_none<T, E: std::fmt::Display>(result: Result<T, E>) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) => {
+            let count = PAINT_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if count == 1 || count % 1000 == 0 {
+                log_error!("paint/shape failure #{count}: {error}");
+            }
+            None
+        }
+    }
+}
+
+fn discard_paint_result<T, E: std::fmt::Display>(result: Result<T, E>) {
+    let _ = paint_result_or_none(result);
+}
+
 pub(crate) struct EditorElement {
     pub editor: Entity<EditorView>,
     /// Which pane's document this element renders; its state is swapped into
@@ -1358,11 +1379,14 @@ impl EditorElement {
                     underline: None,
                     strikethrough: None,
                 };
-                let wrapped_line = window
-                    .text_system()
-                    .shape_wrapped(" ".into(), px(font_size), &[blank_run], None, None)
-                    .ok()
-                    .and_then(|ls| ls.into_iter().next());
+                let wrapped_line = paint_result_or_none(window.text_system().shape_wrapped(
+                    " ".into(),
+                    px(font_size),
+                    &[blank_run],
+                    None,
+                    None,
+                ))
+                .and_then(|ls| ls.into_iter().next());
                 display_info_updates.push((
                     line_idx,
                     wrapped_line.map(|wl| {
@@ -1610,11 +1634,14 @@ impl EditorElement {
                     underline: None,
                     strikethrough: None,
                 };
-                let wrapped_line = window
-                    .text_system()
-                    .shape_wrapped(" ".into(), px(font_size), &[blank_run], None, None)
-                    .ok()
-                    .and_then(|lines| lines.into_iter().next());
+                let wrapped_line = paint_result_or_none(window.text_system().shape_wrapped(
+                    " ".into(),
+                    px(font_size),
+                    &[blank_run],
+                    None,
+                    None,
+                ))
+                .and_then(|lines| lines.into_iter().next());
                 display_info_updates.push((
                     line_idx,
                     wrapped_line.map(|wrapped_line| {
@@ -2634,13 +2661,16 @@ impl EditorElement {
                 } else {
                     prefix_text.to_string().into()
                 };
-                window
-                    .text_system()
-                    .shape_wrapped(prefix_shared, px(font_size), &prefix_runs, None, None)
-                    .ok()
-                    .and_then(|lines| lines.into_iter().next())
-                    .map(|line| f32::from(line.width()))
-                    .unwrap_or(0.0)
+                paint_result_or_none(window.text_system().shape_wrapped(
+                    prefix_shared,
+                    px(font_size),
+                    &prefix_runs,
+                    None,
+                    None,
+                ))
+                .and_then(|lines| lines.into_iter().next())
+                .map(|line| f32::from(line.width()))
+                .unwrap_or(0.0)
             } else {
                 0.0
             };
@@ -7781,28 +7811,24 @@ impl Element for EditorElement {
             });
         }
         for (icon_bounds, icon_path, color) in &prepaint.gutter_svgs {
-            window
-                .paint_svg(
-                    *icon_bounds,
-                    (*icon_path).into(),
-                    None,
-                    TransformationMatrix::default(),
-                    *color,
-                    cx,
-                )
-                .ok();
+            discard_paint_result(window.paint_svg(
+                *icon_bounds,
+                (*icon_path).into(),
+                None,
+                TransformationMatrix::default(),
+                *color,
+                cx,
+            ));
         }
         for (icon_bounds, icon_path, color) in &prepaint.inline_svgs {
-            window
-                .paint_svg(
-                    *icon_bounds,
-                    (*icon_path).into(),
-                    None,
-                    TransformationMatrix::default(),
-                    *color,
-                    cx,
-                )
-                .ok();
+            discard_paint_result(window.paint_svg(
+                *icon_bounds,
+                (*icon_path).into(),
+                None,
+                TransformationMatrix::default(),
+                *color,
+                cx,
+            ));
         }
         for (shaped, origin, line_height) in &prepaint.gutter_labels {
             if origin.y + *line_height * 2.0 < bounds.top()
@@ -7810,15 +7836,25 @@ impl Element for EditorElement {
             {
                 continue;
             }
-            shaped
-                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
-                .ok();
+            discard_paint_result(shaped.paint(
+                *origin,
+                *line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ));
         }
 
         for (shaped, origin, line_height) in &prepaint.inline_overlays {
-            shaped
-                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
-                .ok();
+            discard_paint_result(shaped.paint(
+                *origin,
+                *line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ));
         }
         for preview in &mut prepaint.line_diff_previews {
             let clip = prepaint
@@ -7833,17 +7869,15 @@ impl Element for EditorElement {
                     window.paint_quad(quad);
                 }
                 for (wrapped, origin, line_height) in &preview.texts {
-                    wrapped
-                        .paint_with_opacity(
-                            *origin,
-                            *line_height,
-                            TextAlign::Left,
-                            None,
-                            opacity,
-                            window,
-                            cx,
-                        )
-                        .ok();
+                    discard_paint_result(wrapped.paint_with_opacity(
+                        *origin,
+                        *line_height,
+                        TextAlign::Left,
+                        None,
+                        opacity,
+                        window,
+                        cx,
+                    ));
                 }
                 for mut quad in preview.carets.drain(..) {
                     quad.background = quad.background.opacity(opacity);
@@ -7852,16 +7886,14 @@ impl Element for EditorElement {
                 for (bounds, path, color) in &preview.svgs {
                     let mut color = *color;
                     color.a *= opacity;
-                    window
-                        .paint_svg(
-                            *bounds,
-                            (*path).into(),
-                            None,
-                            TransformationMatrix::default(),
-                            color,
-                            cx,
-                        )
-                        .ok();
+                    discard_paint_result(window.paint_svg(
+                        *bounds,
+                        (*path).into(),
+                        None,
+                        TransformationMatrix::default(),
+                        color,
+                        cx,
+                    ));
                 }
             });
         }
@@ -7873,23 +7905,19 @@ impl Element for EditorElement {
             window.paint_quad(quad);
         }
         for (bounds, path, color) in &prepaint.table_icons {
-            window
-                .paint_svg(
-                    *bounds,
-                    (*path).into(),
-                    None,
-                    TransformationMatrix::default(),
-                    *color,
-                    cx,
-                )
-                .ok();
+            discard_paint_result(window.paint_svg(
+                *bounds,
+                (*path).into(),
+                None,
+                TransformationMatrix::default(),
+                *color,
+                cx,
+            ));
         }
 
         // Table cell texts (per-cell rendering)
         for (shaped, origin, lh) in &prepaint.table_cell_texts {
-            shaped
-                .paint(*origin, *lh, TextAlign::Left, None, window, cx)
-                .ok();
+            discard_paint_result(shaped.paint(*origin, *lh, TextAlign::Left, None, window, cx));
         }
 
         // HR lines: solid for `---`/`___`, dashed for `***`.
@@ -7939,31 +7967,27 @@ impl Element for EditorElement {
                         }),
                         |window| {
                             for (seg_wrapped, seg_origin) in segments {
-                                seg_wrapped
-                                    .paint(
-                                        *seg_origin,
-                                        line.line_height,
-                                        TextAlign::Left,
-                                        None,
-                                        window,
-                                        cx,
-                                    )
-                                    .ok();
+                                discard_paint_result(seg_wrapped.paint(
+                                    *seg_origin,
+                                    line.line_height,
+                                    TextAlign::Left,
+                                    None,
+                                    window,
+                                    cx,
+                                ));
                             }
                         },
                     );
                 } else {
                     for (seg_wrapped, seg_origin) in segments {
-                        seg_wrapped
-                            .paint(
-                                *seg_origin,
-                                line.line_height,
-                                TextAlign::Left,
-                                None,
-                                window,
-                                cx,
-                            )
-                            .ok();
+                        discard_paint_result(seg_wrapped.paint(
+                            *seg_origin,
+                            line.line_height,
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        ));
                     }
                 }
             } else {
@@ -7973,46 +7997,52 @@ impl Element for EditorElement {
                             bounds: clip_bounds,
                         }),
                         |window| {
-                            line.wrapped
-                                .paint(
-                                    line.origin,
-                                    line.line_height,
-                                    TextAlign::Left,
-                                    None,
-                                    window,
-                                    cx,
-                                )
-                                .ok();
+                            discard_paint_result(line.wrapped.paint(
+                                line.origin,
+                                line.line_height,
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            ));
                         },
                     );
                 } else {
-                    line.wrapped
-                        .paint(
-                            line.origin,
-                            line.line_height,
-                            TextAlign::Left,
-                            None,
-                            window,
-                            cx,
-                        )
-                        .ok();
+                    discard_paint_result(line.wrapped.paint(
+                        line.origin,
+                        line.line_height,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    ));
                 }
             }
         }
 
         for (marker, origin, line_height) in &prepaint.unordered_list_markers {
-            marker
-                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
-                .ok();
+            discard_paint_result(marker.paint(
+                *origin,
+                *line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ));
         }
 
         for button in &prepaint.code_block_copy_buttons {
             paint_code_block_button(button, window, cx);
         }
         for (label, origin, line_height) in &prepaint.line_diff_restore_labels {
-            label
-                .paint(*origin, *line_height, TextAlign::Left, None, window, cx)
-                .ok();
+            discard_paint_result(label.paint(
+                *origin,
+                *line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ));
         }
 
         // Image previews
@@ -8023,29 +8053,25 @@ impl Element for EditorElement {
                         bounds: *clip_bounds,
                     }),
                     |window| {
-                        window
-                            .paint_image(
-                                *img_bounds,
-                                *img_bounds,
-                                Corners::all(*corner_radius),
-                                img_data.clone(),
-                                0,
-                                false,
-                            )
-                            .ok();
+                        discard_paint_result(window.paint_image(
+                            *img_bounds,
+                            *img_bounds,
+                            Corners::all(*corner_radius),
+                            img_data.clone(),
+                            0,
+                            false,
+                        ));
                     },
                 );
             } else {
-                window
-                    .paint_image(
-                        *img_bounds,
-                        *img_bounds,
-                        Corners::all(*corner_radius),
-                        img_data.clone(),
-                        0,
-                        false,
-                    )
-                    .ok();
+                discard_paint_result(window.paint_image(
+                    *img_bounds,
+                    *img_bounds,
+                    Corners::all(*corner_radius),
+                    img_data.clone(),
+                    0,
+                    false,
+                ));
             }
         }
 
@@ -8067,41 +8093,35 @@ impl Element for EditorElement {
                 .colors
                 .image_edit_icon_color;
             color.a = *alpha;
-            window
-                .paint_svg(
-                    *icon_bounds,
-                    OPEN_SVG_PATH.into(),
-                    None,
-                    TransformationMatrix::default(),
-                    color,
-                    cx,
-                )
-                .ok();
+            discard_paint_result(window.paint_svg(
+                *icon_bounds,
+                OPEN_SVG_PATH.into(),
+                None,
+                TransformationMatrix::default(),
+                color,
+                cx,
+            ));
         }
 
         for (icon_bounds, icon_path, color) in &prepaint.gutter_fold_icons {
-            window
-                .paint_svg(
-                    *icon_bounds,
-                    (*icon_path).into(),
-                    None,
-                    TransformationMatrix::default(),
-                    *color,
-                    cx,
-                )
-                .ok();
+            discard_paint_result(window.paint_svg(
+                *icon_bounds,
+                (*icon_path).into(),
+                None,
+                TransformationMatrix::default(),
+                *color,
+                cx,
+            ));
         }
         for (icon_bounds, color) in &prepaint.format_icons {
-            window
-                .paint_svg(
-                    *icon_bounds,
-                    FMT_FORMAT_SVG.into(),
-                    None,
-                    TransformationMatrix::default(),
-                    *color,
-                    cx,
-                )
-                .ok();
+            discard_paint_result(window.paint_svg(
+                *icon_bounds,
+                FMT_FORMAT_SVG.into(),
+                None,
+                TransformationMatrix::default(),
+                *color,
+                cx,
+            ));
         }
 
         paint_quads_with_optional_mask(

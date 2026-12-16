@@ -1414,3 +1414,627 @@ pub fn source_fold_structure(
     }
     (headings, math_ranges, code_ranges)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moeka_markdown::markdown::{TableLineInfo, parse_decorations};
+
+    fn table_decoration(
+        is_front_matter: bool,
+        is_separator: bool,
+        start: usize,
+        end: usize,
+    ) -> LineDecoration {
+        let mut decoration = LineDecoration::default();
+        decoration.table_info = Some(TableLineInfo {
+            cells: Vec::new(),
+            cell_ranges: Vec::new(),
+            column_alignments: Vec::new(),
+            is_header: false,
+            is_separator,
+            is_front_matter,
+            table_start_line: start,
+            table_end_line: end,
+            column_widths: Vec::new(),
+        });
+        decoration
+    }
+
+    fn code_fold(lines: &[&str], line: usize) -> Option<Range<usize>> {
+        bounded_code_fold_range_for_line(lines.len(), line, |idx| lines.get(idx).copied())
+    }
+
+    fn caret(offset: usize) -> Cursor {
+        Cursor {
+            offset,
+            anchor: offset,
+        }
+    }
+
+    #[test]
+    fn front_matter_fold_range_requires_the_opener_row() {
+        let decorations = vec![
+            table_decoration(true, true, 0, 4),
+            table_decoration(true, false, 0, 4),
+            table_decoration(true, false, 0, 4),
+            table_decoration(true, true, 0, 4),
+        ];
+        assert_eq!(front_matter_fold_range(&decorations, 0), Some(1..4));
+        // Only the opener row owns the range.
+        assert_eq!(front_matter_fold_range(&decorations, 1), None);
+        assert_eq!(front_matter_fold_range(&decorations, 99), None);
+    }
+
+    #[test]
+    fn front_matter_fold_range_rejects_degenerate_tables() {
+        // End not past the opener's next row.
+        let short = vec![table_decoration(true, true, 0, 1)];
+        assert_eq!(front_matter_fold_range(&short, 0), None);
+        // Not front matter at all.
+        let table = vec![
+            table_decoration(false, true, 0, 2),
+            table_decoration(false, true, 0, 2),
+        ];
+        assert_eq!(front_matter_fold_range(&table, 0), None);
+        // End beyond the decoration slice.
+        let dangling = vec![table_decoration(true, true, 0, 9)];
+        assert_eq!(front_matter_fold_range(&dangling, 0), None);
+        // No decorations.
+        assert_eq!(front_matter_fold_range(&[], 0), None);
+    }
+
+    #[test]
+    fn front_matter_summary_and_hidden_rows() {
+        // Non-empty metadata: summary is the first interior row.
+        assert_eq!(front_matter_fold_summary_line(&(1..4)), 1);
+        assert_eq!(front_matter_fold_hidden_rows(&(1..4)), 2..3);
+        assert!(front_matter_fold_line_is_hidden(&(1..4), 2));
+        assert!(!front_matter_fold_line_is_hidden(&(1..4), 1));
+        assert!(!front_matter_fold_line_is_hidden(&(1..4), 3));
+        // Empty metadata (range of one interior row): summary falls back to
+        // the opener and nothing is hidden.
+        assert_eq!(front_matter_fold_summary_line(&(1..2)), 0);
+        assert_eq!(front_matter_fold_hidden_rows(&(1..2)), 1..1);
+        assert!(!front_matter_fold_line_is_hidden(&(1..2), 1));
+        assert_eq!(front_matter_fold_summary_line(&(2..3)), 1);
+        assert_eq!(front_matter_fold_hidden_rows(&(2..3)), 2..2);
+    }
+
+    #[test]
+    fn decorate_empty_front_matter_marks_comment_only_metadata() {
+        let buffer = Buffer::from_text("---\n# comment\n---\nbody\n");
+        let mut decorations = vec![LineDecoration::default(); 4];
+        decorate_empty_front_matter(&buffer, &mut decorations);
+        for line in 0..3 {
+            let table = decorations[line].table_info.as_ref().unwrap();
+            assert!(table.is_front_matter, "line {line}");
+            assert_eq!(table.table_start_line, 0);
+            assert_eq!(table.table_end_line, 3);
+            assert_eq!(table.is_separator, line != 1, "line {line}");
+            assert_eq!(decorations[line].block_type, BlockType::Table);
+        }
+        assert!(decorations[3].table_info.is_none());
+    }
+
+    #[test]
+    fn decorate_empty_front_matter_leaves_populated_metadata_alone() {
+        let buffer = Buffer::from_text("---\ntitle: x\n---\n");
+        let mut decorations = vec![LineDecoration::default(); 3];
+        decorate_empty_front_matter(&buffer, &mut decorations);
+        assert!(decorations.iter().all(|d| d.table_info.is_none()));
+    }
+
+    #[test]
+    fn decorate_empty_front_matter_without_closer_is_a_noop() {
+        let buffer = Buffer::from_text("---\n# only a comment\nbody\n");
+        let mut decorations = vec![LineDecoration::default(); 3];
+        decorate_empty_front_matter(&buffer, &mut decorations);
+        assert!(decorations.iter().all(|d| d.table_info.is_none()));
+    }
+
+    #[test]
+    fn front_matter_entry_count_parses_the_mapping() {
+        let buffer = Buffer::from_text("---\ntitle: x\nauthor: y\n---\nbody\n");
+        let decorations: Vec<LineDecoration> = (0..5)
+            .map(|line| table_decoration(true, line == 0 || line == 3, 0, 4))
+            .collect();
+        assert_eq!(front_matter_entry_count(&buffer, &decorations), 2);
+        let plain = vec![LineDecoration::default(); 5];
+        assert_eq!(front_matter_entry_count(&buffer, &plain), 0);
+    }
+
+    #[test]
+    fn folded_range_containing_line_merges_overlaps() {
+        assert_eq!(folded_range_containing_line(&[], 0), None);
+        assert_eq!(folded_range_containing_line(&[2..5], 3), Some(2..5));
+        // End is exclusive.
+        assert_eq!(folded_range_containing_line(&[2..5], 5), None);
+        assert_eq!(folded_range_containing_line(&[2..5], 1), None);
+        // Overlapping ranges merge.
+        assert_eq!(
+            folded_range_containing_line(&[1..3, 2..6, 10..12], 2),
+            Some(1..6)
+        );
+        // Ranges merely touching at the boundary also merge in the fixpoint.
+        assert_eq!(folded_range_containing_line(&[1..3, 3..5], 2), Some(1..5));
+        // A disjoint range does not extend the merge.
+        assert_eq!(folded_range_containing_line(&[5..8, 1..3], 2), Some(1..3));
+    }
+
+    #[test]
+    fn remap_fold_end_boundaries() {
+        let range = 2..5;
+        assert_eq!(remap_fold_end(0, &range, 10), 0);
+        assert_eq!(remap_fold_end(2, &range, 10), 2);
+        // Strictly inside collapses to the range start.
+        assert_eq!(remap_fold_end(3, &range, 10), 2);
+        assert_eq!(remap_fold_end(4, &range, 10), 2);
+        // At/past the end shifts by the length delta.
+        assert_eq!(remap_fold_end(5, &range, 10), 12);
+        assert_eq!(remap_fold_end(9, &range, 1), 7);
+    }
+
+    #[test]
+    fn fold_edit_map_end_and_anchor() {
+        let empty = FoldEditMap::new(&[]);
+        assert_eq!(empty.end(7), 7);
+        assert_eq!(empty.anchor(7), Some(7));
+
+        let insert = FoldEditMap::new(&[(2..2, 3)]);
+        assert_eq!(insert.end(1), 1);
+        assert_eq!(insert.end(2), 2);
+        assert_eq!(insert.anchor(1), Some(1));
+        // Insertion at the offset pushes the anchor past the inserted text.
+        assert_eq!(insert.anchor(2), Some(5));
+
+        let replace = FoldEditMap::new(&[(2..5, 1)]);
+        assert_eq!(replace.end(2), 2);
+        assert_eq!(replace.end(3), 2);
+        assert_eq!(replace.end(5), 3);
+        assert_eq!(replace.anchor(2), Some(2));
+        // Interior anchors of a replaced range are dropped.
+        assert_eq!(replace.anchor(3), None);
+        assert_eq!(replace.anchor(5), Some(3));
+        assert_eq!(replace.anchor(9), Some(7));
+    }
+
+    #[test]
+    fn fold_edit_map_sorts_edits_by_start() {
+        let map = FoldEditMap::new(&[(5..5, 10), (0..2, 1)]);
+        assert_eq!(map.anchor(0), Some(0));
+        assert_eq!(map.anchor(5), Some(14));
+        assert_eq!(map.end(0), 0);
+        // Unlike anchor(), end() keeps an offset at an insertion point before
+        // the inserted text (remap_fold_end's `offset <= start` branch wins).
+        assert_eq!(map.end(5), 4);
+    }
+
+    #[test]
+    fn remap_offset_after_sequential_edit_cases() {
+        // Empty range (insertion).
+        assert_eq!(remap_offset_after_sequential_edit(5, 3..3, 2), Some(7));
+        assert_eq!(remap_offset_after_sequential_edit(2, 3..3, 2), Some(2));
+        assert_eq!(remap_offset_after_sequential_edit(3, 3..3, 2), Some(5));
+        // Replacement range.
+        assert_eq!(remap_offset_after_sequential_edit(1, 2..5, 1), Some(1));
+        assert_eq!(remap_offset_after_sequential_edit(2, 2..5, 1), Some(2));
+        assert_eq!(remap_offset_after_sequential_edit(3, 2..5, 1), None);
+        assert_eq!(remap_offset_after_sequential_edit(5, 2..5, 1), Some(3));
+        assert_eq!(remap_offset_after_sequential_edit(9, 2..5, 1), Some(7));
+    }
+
+    #[test]
+    fn remapped_fold_line_after_swap_only_touches_the_pair() {
+        assert_eq!(remapped_fold_line_after_swap(3, 3), 4);
+        assert_eq!(remapped_fold_line_after_swap(4, 3), 3);
+        assert_eq!(remapped_fold_line_after_swap(5, 3), 5);
+        assert_eq!(remapped_fold_line_after_swap(0, 3), 0);
+    }
+
+    #[test]
+    fn remapped_fold_anchor_offset_cases() {
+        let buffer = Buffer::from_text("a\nb\nc\nd\ne\nf\ng\nh");
+        // Swap short-circuits to the swapped line.
+        let swap = FoldAnchorTransfer {
+            fold_line_swap: Some(1),
+            ..FoldAnchorTransfer::default()
+        };
+        assert_eq!(remapped_fold_anchor_offset(1, 0, &swap, &buffer), Some(2));
+        assert_eq!(remapped_fold_anchor_offset(2, 0, &swap, &buffer), Some(1));
+        assert_eq!(remapped_fold_anchor_offset(4, 0, &swap, &buffer), Some(4));
+
+        // Replaced start line has no anchor.
+        let replaced = FoldAnchorTransfer {
+            replaced_start_line: true,
+            start_line: 2,
+            ..FoldAnchorTransfer::default()
+        };
+        assert_eq!(remapped_fold_anchor_offset(2, 4, &replaced, &buffer), None);
+
+        // Pure insertion at byte 3.
+        let insert = FoldAnchorTransfer {
+            replaced_start_offset: 3,
+            replaced_end_offset: 3,
+            inserted_len: 2,
+            ..FoldAnchorTransfer::default()
+        };
+        assert_eq!(remapped_fold_anchor_offset(0, 2, &insert, &buffer), Some(1));
+        assert_eq!(remapped_fold_anchor_offset(0, 3, &insert, &buffer), Some(2));
+        assert_eq!(
+            remapped_fold_anchor_offset(0, 10, &insert, &buffer),
+            Some(6)
+        );
+
+        // Replacement of bytes 5..8 with one byte.
+        let replace = FoldAnchorTransfer {
+            replaced_start_offset: 5,
+            replaced_end_offset: 8,
+            inserted_len: 1,
+            ..FoldAnchorTransfer::default()
+        };
+        assert_eq!(
+            remapped_fold_anchor_offset(0, 4, &replace, &buffer),
+            Some(2)
+        );
+        assert_eq!(remapped_fold_anchor_offset(0, 6, &replace, &buffer), None);
+        assert_eq!(
+            remapped_fold_anchor_offset(0, 8, &replace, &buffer),
+            Some(3)
+        );
+    }
+
+    #[test]
+    fn brace_code_folds() {
+        assert_eq!(code_fold(&["fn f() {", "  a();", "}"], 0), Some(1..3));
+        assert_eq!(code_fold(&["{", "{", "}", "}"], 0), Some(1..4));
+        assert_eq!(code_fold(&["[", "1,", "2", "]"], 0), Some(1..4));
+        assert_eq!(code_fold(&["fn f()", "{"], 0), None);
+        // Unmatched opener.
+        assert_eq!(code_fold(&["{", "x"], 0), None);
+        // Opener must be the last non-whitespace char of the trimmed line.
+        assert_eq!(code_fold(&["fn f() { a(); }", "x"], 0), None);
+    }
+
+    #[test]
+    fn indent_code_folds() {
+        let lines = ["def f():", "    a", "    b", "c"];
+        assert_eq!(code_fold(&lines, 0), Some(1..3));
+        // Blank rows inside an indented block do not end it.
+        let lines = ["def f():", "    a", "", "    b", "c"];
+        assert_eq!(code_fold(&lines, 0), Some(1..4));
+        // No deeper-indented next row.
+        assert_eq!(code_fold(&["x", "y"], 0), None);
+        // Blank opener line.
+        assert_eq!(code_fold(&["", "    a"], 0), None);
+        // Last line can never open a fold.
+        assert_eq!(code_fold(&["    a"], 0), None);
+        // Tab indent counts as width 4 columns.
+        let lines = ["def f():", "\ta", "b"];
+        assert_eq!(code_fold(&lines, 0), Some(1..2));
+    }
+
+    #[test]
+    fn region_marker_folds() {
+        assert_eq!(
+            code_fold(&["// #region", "x", "// #endregion"], 0),
+            Some(1..3)
+        );
+        // Nested regions need the matching end marker.
+        let lines = ["#region", "#region", "x", "#endregion", "y", "#endregion"];
+        assert_eq!(code_fold(&lines, 0), Some(1..6));
+        assert_eq!(code_fold(&lines, 1), Some(2..4));
+        // "regions" is not the region keyword.
+        assert_eq!(
+            code_fold(&["// regions are", "x", "// #endregion"], 0),
+            None
+        );
+        // Unclosed region.
+        assert_eq!(code_fold(&["#region", "x"], 0), None);
+    }
+
+    #[test]
+    fn markup_tag_folds() {
+        assert_eq!(code_fold(&["<div>", "x", "</div>"], 0), Some(1..3));
+        assert_eq!(
+            code_fold(&["<div>", "<div>", "</div>", "</div>"], 0),
+            Some(1..4)
+        );
+        // Self-closing tags do not open a fold.
+        assert_eq!(code_fold(&["<div />", "x"], 0), None);
+        // Case-insensitive tag matching.
+        assert_eq!(code_fold(&["<DIV>", "x", "</div>"], 0), Some(1..3));
+        // Unclosed tag.
+        assert_eq!(code_fold(&["<div>", "x"], 0), None);
+    }
+
+    #[test]
+    fn heading_fold_content_range_trims_only_a_trailing_blank_row() {
+        let buffer = Buffer::from_text("h\nx\ny");
+        assert_eq!(heading_fold_content_range(&buffer, 1, 3), Some(1..3));
+        let buffer = Buffer::from_text("h\nx\n");
+        assert_eq!(buffer.line_count(), 3);
+        assert_eq!(heading_fold_content_range(&buffer, 1, 3), Some(1..2));
+        assert_eq!(heading_fold_content_range(&buffer, 2, 2), None);
+        assert_eq!(heading_fold_content_range(&buffer, 3, 2), None);
+    }
+
+    #[test]
+    fn cursor_fold_reveal_range_covers_the_selection_lines() {
+        let buffer = Buffer::from_text("a\nb\nc");
+        // Caret on line 1.
+        assert_eq!(cursor_fold_reveal_range(&buffer, &caret(2)), 1..2);
+        // Selection from line 0 to the start of line 2 (offset 4 is 'c'):
+        // the selection covers bytes 0..4, i.e. lines 0 and 1 only.
+        let selection = Cursor {
+            offset: 4,
+            anchor: 0,
+        };
+        assert_eq!(cursor_fold_reveal_range(&buffer, &selection), 0..2);
+        // Selection ending exactly at a line start excludes that line.
+        let to_line_start = Cursor {
+            offset: 2,
+            anchor: 0,
+        };
+        assert_eq!(cursor_fold_reveal_range(&buffer, &to_line_start), 0..1);
+    }
+
+    #[test]
+    fn cursor_range_is_fold_anchor_only_cases() {
+        assert!(cursor_range_is_fold_anchor_only(&(3..4), 3));
+        assert!(cursor_range_is_fold_anchor_only(&(0..1), 0));
+        assert!(!cursor_range_is_fold_anchor_only(&(3..5), 3));
+        assert!(!cursor_range_is_fold_anchor_only(&(3..4), 2));
+        assert!(!cursor_range_is_fold_anchor_only(&(3..3), 3));
+    }
+
+    #[test]
+    fn saved_fold_range_needs_a_line_past_the_anchor() {
+        let buffer = Buffer::from_text("a\nb\nc\nd");
+        assert_eq!(saved_fold_range(&buffer, 0, 4), Some(1..3));
+        assert_eq!(saved_fold_range(&buffer, 0, 0), None);
+        assert_eq!(saved_fold_range(&buffer, 0, 1), None);
+        // End is clamped to the buffer length.
+        assert_eq!(saved_fold_range(&buffer, 0, 999), Some(1..4));
+    }
+
+    #[test]
+    fn folded_edit_exit_offset_is_the_last_hidden_line_end() {
+        let buffer = Buffer::from_text("a\nb\nc");
+        assert_eq!(folded_edit_exit_offset(&buffer, &(1..2)), 3);
+        assert_eq!(folded_edit_exit_offset(&buffer, &(0..1)), 1);
+        assert_eq!(folded_edit_exit_offset(&buffer, &(1..3)), 5);
+    }
+
+    #[test]
+    fn collapsed_fold_navigation_skips_in_both_directions() {
+        let buffer = Buffer::from_text("l0\nl1\nl2\nl3\nl4");
+        let ranges = [1..3];
+        // Forward into the fold lands at the first visible line after it.
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 0, 3, false),
+            Some(9)
+        );
+        // Backward into the fold lands at the opener line end.
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 9, 6, false),
+            Some(2)
+        );
+        // No movement, or movement that never enters the fold.
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 3, 3, false),
+            None
+        );
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 0, 2, false),
+            None
+        );
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 9, 10, false),
+            None
+        );
+    }
+
+    #[test]
+    fn collapsed_fold_navigation_at_document_end_differs_when_selecting() {
+        let buffer = Buffer::from_text("l0\nl1\nl2\nl3\nl4");
+        let ranges = [3..5];
+        // Non-selecting forward movement stays on the opener line end.
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 6, 12, false),
+            Some(8)
+        );
+        // Selecting movement may extend to EOF.
+        assert_eq!(
+            collapsed_fold_navigation_offset(&buffer, &ranges, 6, 12, true),
+            Some(14)
+        );
+    }
+
+    #[test]
+    fn skip_collapsed_fold_navigation_moves_the_cursor() {
+        let buffer = Buffer::from_text("l0\nl1\nl2\nl3\nl4");
+        let mut cursor = caret(3);
+        assert!(skip_collapsed_fold_navigation(
+            &buffer,
+            &[1..3],
+            0,
+            &mut cursor,
+            false
+        ));
+        assert_eq!(cursor.offset, 9);
+        // No entry into the fold: cursor untouched.
+        let mut cursor = caret(0);
+        assert!(!skip_collapsed_fold_navigation(
+            &buffer,
+            &[1..3],
+            0,
+            &mut cursor,
+            false
+        ));
+        assert_eq!(cursor.offset, 0);
+    }
+
+    #[test]
+    fn front_matter_fold_navigation_offsets() {
+        let buffer = Buffer::from_text("l0\nl1\nl2\nl3\nl4");
+        let hidden = 1..3;
+        assert_eq!(
+            front_matter_fold_navigation_offset(&buffer, &hidden, 0, 3),
+            Some(9)
+        );
+        assert_eq!(
+            front_matter_fold_navigation_offset(&buffer, &hidden, 9, 6),
+            Some(2)
+        );
+        // Visible target line: no skip.
+        assert_eq!(
+            front_matter_fold_navigation_offset(&buffer, &hidden, 0, 2),
+            None
+        );
+        // Generic hidden-line predicate variant.
+        assert_eq!(
+            front_matter_hidden_navigation_offset(&buffer, 0, 3, |line| (1..3).contains(&line)),
+            Some(9)
+        );
+        // Already there.
+        assert_eq!(
+            front_matter_hidden_navigation_offset(&buffer, 3, 3, |line| (1..3).contains(&line)),
+            None
+        );
+    }
+
+    #[test]
+    fn source_fold_structure_finds_headings_and_code_fences() {
+        let buffer =
+            Buffer::from_text("# Title\n\n```rust\n# not a heading\n```\n## Sub\ntext\n---\n");
+        let (headings, math, code) = source_fold_structure(&buffer, &[]);
+        assert_eq!(headings, vec![(0, 1), (5, 2), (6, 2)]);
+        assert_eq!(math, Vec::<Range<usize>>::new());
+        assert_eq!(code, vec![2..5]);
+    }
+
+    #[test]
+    fn source_fold_structure_discards_headings_inside_math() {
+        let buffer = Buffer::from_text("$$\n# fake\n$$\n# Real\n");
+        let (headings, math, code) = source_fold_structure(&buffer, &[]);
+        assert_eq!(headings, vec![(3, 1)]);
+        assert_eq!(math, vec![0..3]);
+        assert!(code.is_empty());
+    }
+
+    #[test]
+    fn source_fold_structure_unclosed_fence_runs_to_eof() {
+        let buffer = Buffer::from_text("```\ncode\nmore");
+        let (headings, _math, code) = source_fold_structure(&buffer, &[]);
+        assert!(headings.is_empty());
+        assert_eq!(code, vec![0..3]);
+    }
+
+    #[test]
+    fn source_fold_structure_empty_buffer_has_no_structure() {
+        let buffer = Buffer::from_text("");
+        let (headings, math, code) = source_fold_structure(&buffer, &[]);
+        assert!(headings.is_empty());
+        assert!(math.is_empty());
+        assert!(code.is_empty());
+    }
+
+    #[test]
+    fn source_fold_range_for_line_by_block_kind() {
+        let text = "# H\nx\ny\n## S\nz\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        let outline = crate::outline::source_outline_data(&buffer, &decorations, false);
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 0),
+            Some(1..5)
+        );
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 3),
+            Some(4..5)
+        );
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 1),
+            None
+        );
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 99),
+            None
+        );
+    }
+
+    #[test]
+    fn source_fold_range_for_line_math_and_fence() {
+        let text = "$$\nx\n$$\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        let outline = crate::outline::source_outline_data(&buffer, &decorations, false);
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 0),
+            Some(1..3)
+        );
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 1),
+            None
+        );
+
+        let text = "```\ncode\n```\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        let outline = crate::outline::source_outline_data(&buffer, &decorations, false);
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 0),
+            Some(1..3)
+        );
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 1),
+            None
+        );
+    }
+
+    #[test]
+    fn source_fold_range_for_line_blockquote() {
+        let text = "> a\n> b\nc\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        let outline = crate::outline::source_outline_data(&buffer, &decorations, false);
+        assert_eq!(
+            source_fold_range_for_line(&buffer, &decorations, &outline, 0),
+            Some(1..2)
+        );
+    }
+
+    #[test]
+    fn search_fold_anchors_to_unfold_filters_by_overlap() {
+        let text = "# H\nx\ny\nz\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        // Empty match lines never unfold anything.
+        assert!(
+            search_fold_anchors_to_unfold(&buffer, &decorations, &[0], &(1..1), None, |_| Some(
+                1..3
+            ))
+            .is_empty()
+        );
+        // Heading source range reaches the fallback end and overlaps line 2.
+        assert_eq!(
+            search_fold_anchors_to_unfold(&buffer, &decorations, &[0], &(2..3), None, |_| Some(
+                1..3
+            )),
+            vec![0]
+        );
+        // Without a fallback range the heading range ends at the next line.
+        assert!(
+            search_fold_anchors_to_unfold(&buffer, &decorations, &[0], &(2..3), None, |_| None)
+                .is_empty()
+        );
+        // Anchors at/after the match window end are filtered out.
+        assert!(
+            search_fold_anchors_to_unfold(&buffer, &decorations, &[7], &(0..2), None, |_| Some(
+                1..3
+            ))
+            .is_empty()
+        );
+    }
+}

@@ -4083,7 +4083,7 @@ impl EditorView {
             let decorations = self
                 .table_source
                 .as_ref()
-                .unwrap()
+                .expect("invariant: table_source.is_some() checked in branch condition")
                 .decorations(&self.buffer);
             self.set_decorations(decorations);
         } else if file_kind.is_markdown()

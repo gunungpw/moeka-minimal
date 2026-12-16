@@ -48,6 +48,17 @@ fn localized_diagnostics_preserve_original_error_details(cx: &mut gpui::TestAppC
     });
 }
 
+/// Error-reporting policy (keep channels separate; do not consolidate):
+/// - User-facing failures the user caused or must act on: `notify_error` /
+///   `notify_diagnostic` (this file) or `notify_fs_error` (mod.rs), which show
+///   an in-app notification. `notify_diagnostic` prefixes the localized
+///   "Operation failed" text and keeps the original error detail.
+/// - Logged-only failures with no user action available (background races,
+///   best-effort cleanup, paint failures): `log_error!`, which writes to
+///   stderr and the app log without showing UI.
+/// - `anyhow::Result` / `io::Result` propagation: when the caller owns
+///   reporting, return the error so the caller can add context and pick one
+///   of the channels above instead of logging at every layer.
 impl EditorView {
     pub(crate) fn notify_diagnostic(
         &mut self,

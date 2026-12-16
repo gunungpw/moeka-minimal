@@ -219,7 +219,11 @@ impl ExtraCommand {
             CopyPath => t(TextKey::CopyPath),
             CopyRelativePath => t(TextKey::CopyRelativePath),
             Heading1 | Heading2 | Heading3 | Heading4 | Heading5 | Heading6 => {
-                i18n::heading_level_label(language, self.heading().unwrap())
+                i18n::heading_level_label(
+                    language,
+                    self.heading()
+                        .expect("invariant: Heading1..=Heading6 arms map to Some in heading()"),
+                )
             }
             Highlight | Superscript | Subscript | Footnote | Callout => {
                 i18n::format_extra_label(language, self.key()).into()
@@ -401,7 +405,9 @@ impl EditorView {
             .detach();
             self.application_menu = Some(menu);
         }
-        let menu = self.application_menu.clone().unwrap();
+        let Some(menu) = self.application_menu.clone() else {
+            return;
+        };
         if !menu.read(cx).is_open() {
             self.capture_command_origin(window, cx);
         }

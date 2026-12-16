@@ -46,8 +46,15 @@ fn alignment_edits_with_carets(
             && line[..pipes[0]].trim().is_empty()
             && line[pipes[pipes.len() - 1] + 1..].trim().is_empty();
         if complete {
-            groups.last_mut().unwrap().push((offset, line, pipes));
-        } else if !groups.last().unwrap().is_empty() {
+            groups
+                .last_mut()
+                .expect("invariant: groups starts with one group and is never emptied")
+                .push((offset, line, pipes));
+        } else if !groups
+            .last()
+            .expect("invariant: groups starts with one group and is never emptied")
+            .is_empty()
+        {
             groups.push(Vec::new());
         }
         offset += line.len() + 1;
@@ -374,7 +381,12 @@ impl EditorView {
                 || (!source.contains_cursor(self.cursor.offset)
                     && source.edit_cursor != Some(self.cursor.offset))
         }) {
-            let range = self.table_source.as_ref().unwrap().range.clone();
+            let range = self
+                .table_source
+                .as_ref()
+                .expect("invariant: is_some_and above proved table_source is Some")
+                .range
+                .clone();
             let start = self
                 .buffer
                 .offset_to_line_col(range.start.min(self.buffer.len()))

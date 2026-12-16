@@ -188,3 +188,297 @@ pub fn search_slice_matches(
     .take_while(|range| range.start < slice_end)
     .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moeka_markdown::markdown::parse_decorations;
+
+    fn caret(offset: usize) -> Cursor {
+        Cursor {
+            offset,
+            anchor: offset,
+        }
+    }
+
+    #[test]
+    fn replacements_literal_case_modes() {
+        let text = "Foo foo FOO";
+        let insensitive = search_replacements(text, "foo", "bar", false, false, false).unwrap();
+        assert_eq!(
+            insensitive,
+            vec![
+                (0..3, "bar".to_string()),
+                (4..7, "bar".to_string()),
+                (8..11, "bar".to_string())
+            ]
+        );
+        let sensitive = search_replacements(text, "foo", "bar", true, false, false).unwrap();
+        assert_eq!(sensitive, vec![(4..7, "bar".to_string())]);
+    }
+
+    #[test]
+    fn replacements_empty_query_and_no_match() {
+        assert!(
+            search_replacements("abc", "", "x", false, false, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            search_replacements("abc", "", "x", false, false, true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            search_replacements("abc", "zzz", "x", false, false, false)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn replacements_whole_word_literal() {
+        let text = "cat scatter cat";
+        let replacements = search_replacements(text, "cat", "dog", true, true, false).unwrap();
+        assert_eq!(
+            replacements,
+            vec![(0..3, "dog".to_string()), (12..15, "dog".to_string())]
+        );
+    }
+
+    #[test]
+    fn replacements_non_overlapping_literal() {
+        let replacements = search_replacements("aaaa", "aa", "b", true, false, false).unwrap();
+        assert_eq!(
+            replacements,
+            vec![(0..2, "b".to_string()), (2..4, "b".to_string())]
+        );
+    }
+
+    #[test]
+    fn replacements_unicode_case_insensitive() {
+        let text = "Äpfel äPFEL";
+        let replacements = search_replacements(text, "äpfel", "x", false, false, false).unwrap();
+        assert_eq!(
+            replacements,
+            vec![(0..6, "x".to_string()), (7..13, "x".to_string())]
+        );
+    }
+
+    #[test]
+    fn replacements_regex_expands_captures() {
+        let replacements =
+            search_replacements("a1 b22 c333", r"\d+", "[$0]", true, false, true).unwrap();
+        assert_eq!(
+            replacements,
+            vec![
+                (1..2, "[1]".to_string()),
+                (4..6, "[22]".to_string()),
+                (8..11, "[333]".to_string())
+            ]
+        );
+        let swapped =
+            search_replacements("John Smith", r"(\w+) (\w+)", "$2 $1", true, false, true).unwrap();
+        assert_eq!(swapped, vec![(0..10, "Smith John".to_string())]);
+    }
+
+    #[test]
+    fn replacements_regex_case_and_empty_matches() {
+        let replacements =
+            search_replacements("Foo fOO", "foo", "bar", false, false, true).unwrap();
+        assert_eq!(replacements.len(), 2);
+        // Empty regex matches are filtered out.
+        assert!(
+            search_replacements("ab", "x*", "y", true, false, true)
+                .unwrap()
+                .is_empty()
+        );
+        // Whole-word applies to regex matches too.
+        let whole = search_replacements("cat scatter cat", "cat", "dog", true, true, true).unwrap();
+        assert_eq!(
+            whole,
+            vec![(0..3, "dog".to_string()), (12..15, "dog".to_string())]
+        );
+    }
+
+    #[test]
+    fn replacements_invalid_regex_is_an_error() {
+        assert!(search_replacements("abc", "(", "x", true, false, true).is_err());
+    }
+
+    #[test]
+    fn next_search_slice_boundary_rounds_to_line_end() {
+        let text = "ab\ncd\nef";
+        assert_eq!(next_search_slice_boundary(text, 0), 3);
+        assert_eq!(next_search_slice_boundary(text, 2), 3);
+        assert_eq!(next_search_slice_boundary(text, 3), 6);
+        assert_eq!(next_search_slice_boundary(text, 7), 8);
+        assert_eq!(next_search_slice_boundary(text, 8), 8);
+        assert_eq!(next_search_slice_boundary(text, 99), 8);
+        // Empty text.
+        assert_eq!(next_search_slice_boundary("", 0), 0);
+        // Offset inside a multi-byte char walks to its end first.
+        let text = "ä\nb";
+        assert_eq!(next_search_slice_boundary(text, 1), 3);
+        assert_eq!(next_search_slice_boundary(text, 2), 3);
+    }
+
+    #[test]
+    fn search_slice_matches_excludes_matches_starting_at_slice_end() {
+        let text = "foo\nbarfoo\nfoo";
+        // Slice covers the first two lines ([0,11)); the match starting
+        // exactly at 11 belongs to the next slice.
+        let matches = search_slice_matches(text, 0, 11, 0, "foo", true, false, false);
+        assert_eq!(matches, vec![0..3, 7..10]);
+    }
+
+    #[test]
+    fn search_slice_matches_overlap_finds_straddling_match_whole() {
+        let text = "abcdef";
+        // "cd" (2..4) starts inside the slice and straddles its end; the
+        // overlap lets it be found whole.
+        let matches = search_slice_matches(text, 0, 3, 3, "cd", true, false, false);
+        assert_eq!(matches, vec![2..4]);
+        // Even with zero overlap the read window rounds up to the line end,
+        // so on a single-line text the whole line is searched either way.
+        assert_eq!(
+            search_slice_matches(text, 0, 3, 0, "cd", true, false, false),
+            vec![2..4]
+        );
+        // A match starting exactly at slice_end belongs to the next slice.
+        assert!(search_slice_matches(text, 0, 3, 3, "de", true, false, false).is_empty());
+    }
+
+    #[test]
+    fn current_search_source_range_guards() {
+        let text = "hello";
+        let matches = vec![0..2, 3..5];
+        assert_eq!(
+            current_search_source_range(text, true, &matches, Some(1)),
+            Some(3..5)
+        );
+        assert_eq!(
+            current_search_source_range(text, false, &matches, Some(1)),
+            None
+        );
+        assert_eq!(
+            current_search_source_range(text, true, &matches, None),
+            None
+        );
+        assert_eq!(
+            current_search_source_range(text, true, &matches, Some(9)),
+            None
+        );
+        // Empty and out-of-bounds ranges are rejected.
+        assert_eq!(
+            current_search_source_range(text, true, &[2..2], Some(0)),
+            None
+        );
+        assert_eq!(
+            current_search_source_range(text, true, &[90..99], Some(0)),
+            None
+        );
+    }
+
+    #[test]
+    fn current_occurrence_source_range_requires_the_same_selection() {
+        let text = "hello";
+        let reveal = OccurrenceReveal {
+            tab_id: Some("tab-a".to_string()),
+            range: 1..3,
+        };
+        let selected = Cursor {
+            offset: 3,
+            anchor: 1,
+        };
+        assert_eq!(
+            current_occurrence_source_range(text, Some("tab-a"), selected, Some(&reveal)),
+            Some(1..3)
+        );
+        // Different tab.
+        assert_eq!(
+            current_occurrence_source_range(text, Some("tab-b"), selected, Some(&reveal)),
+            None
+        );
+        // Caret elsewhere.
+        assert_eq!(
+            current_occurrence_source_range(text, Some("tab-a"), caret(0), Some(&reveal)),
+            None
+        );
+        // No reveal at all.
+        assert_eq!(
+            current_occurrence_source_range(text, Some("tab-a"), selected, None),
+            None
+        );
+        // Empty reveal range never matches.
+        let empty = OccurrenceReveal {
+            tab_id: Some("tab-a".to_string()),
+            range: 2..2,
+        };
+        assert_eq!(
+            current_occurrence_source_range(text, Some("tab-a"), caret(2), Some(&empty)),
+            None
+        );
+    }
+
+    #[test]
+    fn search_match_lines_spans_match_lines() {
+        let buffer = Buffer::from_text("a\nbb\nccc");
+        assert_eq!(search_match_lines(&buffer, &(2..4)), 1..2);
+        assert_eq!(search_match_lines(&buffer, &(0..3)), 0..2);
+        // Empty range at a line start collapses to that line's start.
+        assert_eq!(search_match_lines(&buffer, &(5..5)), 2..2);
+    }
+
+    #[test]
+    fn search_reveal_range_on_line_clamps_to_the_line() {
+        let buffer = Buffer::from_text("a\nbb\nccc");
+        assert_eq!(search_reveal_range_on_line(&buffer, &(2..4), 1), Some(0..2));
+        // Line not touched by the match.
+        assert_eq!(search_reveal_range_on_line(&buffer, &(2..4), 0), None);
+        assert_eq!(search_reveal_range_on_line(&buffer, &(2..4), 99), None);
+        // Match spanning several lines projects onto each line clamped.
+        assert_eq!(search_reveal_range_on_line(&buffer, &(0..6), 2), Some(0..1));
+        assert_eq!(search_reveal_range_on_line(&buffer, &(0..6), 0), Some(0..1));
+    }
+
+    #[test]
+    fn search_reveals_code_fence_group_walks_toward_the_match() {
+        let text = "before\n```\ncode\n```\nafter\n";
+        let buffer = Buffer::from_text(text);
+        let decorations = parse_decorations(text);
+        // Match on the code row (line 2): fence rows reveal with it.
+        let range = 11..15;
+        assert!(search_reveals_code_fence_group(
+            &buffer,
+            &decorations,
+            &range,
+            1
+        ));
+        assert!(search_reveals_code_fence_group(
+            &buffer,
+            &decorations,
+            &range,
+            2
+        ));
+        assert!(search_reveals_code_fence_group(
+            &buffer,
+            &decorations,
+            &range,
+            3
+        ));
+        // Rows outside the fence do not.
+        assert!(!search_reveals_code_fence_group(
+            &buffer,
+            &decorations,
+            &range,
+            0
+        ));
+        assert!(!search_reveals_code_fence_group(
+            &buffer,
+            &decorations,
+            &range,
+            4
+        ));
+    }
+}
