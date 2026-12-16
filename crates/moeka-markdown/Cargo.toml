@@ -11,7 +11,7 @@ description = "Markdown parsing and decoration for the Moeka editor"
 moeka-fs = { path = "../moeka-fs" }
 moeka-text = { path = "../moeka-text" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-emojis = "0.6"
+emojis = "0.9"
 pulldown-cmark = { version = "0.13.0", default-features = false, features = ["html"] }
 regex = "1"
 serde_yaml_ng = "0.10"
