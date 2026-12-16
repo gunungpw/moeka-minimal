@@ -22,6 +22,17 @@ pub(crate) mod window_state;
 #[cfg(any(windows, test))]
 pub(crate) use moeka_platform_win::windows_single_instance;
 
+// Real fs threads wake the GPUI test scheduler off-thread, and upstream treats finished-scheduler wakes as non-determinism.
+#[cfg(all(test, feature = "gpui-test-support"))]
+pub(crate) fn drain_background_fs_work(cx: &mut gpui::TestAppContext) {
+    for _ in 0..20 {
+        fs_task::wait_for_idle();
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        cx.run_until_parked();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The app crate must reach the filesystem through the `moeka-fs`

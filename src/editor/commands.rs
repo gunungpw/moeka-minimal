@@ -1465,17 +1465,7 @@ mod tests {
                 }
                 assert_eq!(outcomes[0], outcomes[1], "{}", command.config_key());
             }
-            // Drain background fs work so no completion wakes this test's
-            // scheduler after it has finished (upstream test scheduler
-            // treats that as non-determinism). Completions land on real
-            // fs threads, so interleave idle waits with short real sleeps
-            // to let late wakes arrive while the scheduler is still live.
-            for _ in 0..20 {
-                crate::platform::fs_task::wait_for_idle();
-                cx.run_until_parked();
-                std::thread::sleep(std::time::Duration::from_millis(2));
-                cx.run_until_parked();
-            }
+            crate::platform::drain_background_fs_work(cx);
         }
 
         #[gpui::test]

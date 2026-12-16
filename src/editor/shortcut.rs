@@ -1186,13 +1186,16 @@ const BASE_COMMAND_SPECS: &[CommandSpec] = &[
         false,
         unfold_all_title,
     ),
-    command_with_title(
-        CommandId::ZoomIn,
-        TextKey::Reset,
-        "View",
-        Some("secondary-="),
-        false,
-        zoom_in_title,
+    with_alternate_shortcuts(
+        command_with_title(
+            CommandId::ZoomIn,
+            TextKey::Reset,
+            "View",
+            Some("secondary-="),
+            false,
+            zoom_in_title,
+        ),
+        &["secondary-shift-="],
     ),
     command_with_title(
         CommandId::ZoomOut,
@@ -1225,29 +1228,81 @@ const BASE_COMMAND_SPECS: &[CommandSpec] = &[
         "secondary-a",
         false,
     ),
-    command_labelled(CommandId::DuplicateLine, "Edit", "duplicate_line"),
-    command_labelled(CommandId::DeleteLine, "Edit", "delete_line"),
-    command_labelled(CommandId::MoveLineUp, "Edit", "move_line_up"),
-    command_labelled(CommandId::MoveLineDown, "Edit", "move_line_down"),
-    command_labelled(CommandId::JoinLines, "Edit", "join_lines"),
-    command_labelled(CommandId::ToggleComment, "Edit", "toggle_comment"),
+    command_labelled(
+        CommandId::DuplicateLine,
+        "Edit",
+        "duplicate_line",
+        "secondary-shift-alt-d",
+    ),
+    command_labelled(
+        CommandId::DeleteLine,
+        "Edit",
+        "delete_line",
+        "secondary-shift-k",
+    ),
+    command_labelled(CommandId::MoveLineUp, "Edit", "move_line_up", "alt-up"),
+    command_labelled(
+        CommandId::MoveLineDown,
+        "Edit",
+        "move_line_down",
+        "alt-down",
+    ),
+    command_labelled(CommandId::JoinLines, "Edit", "join_lines", "ctrl-j"),
+    command_labelled(
+        CommandId::ToggleComment,
+        "Edit",
+        "toggle_comment",
+        "secondary-/",
+    ),
     command_labelled(
         CommandId::SelectNextOccurrence,
         "Edit",
         "select_next_occurrence",
+        "secondary-d",
     ),
     command_labelled(
         CommandId::SelectAllOccurrences,
         "Edit",
         "select_all_occurrences",
+        "secondary-shift-l",
     ),
-    command_labelled(CommandId::AddCursorAbove, "Edit", "add_cursor_above"),
-    command_labelled(CommandId::AddCursorBelow, "Edit", "add_cursor_below"),
-    command_labelled(CommandId::ToggleWordWrap, "View", "toggle_word_wrap"),
-    command_labelled(CommandId::ToggleLeftAlign, "View", "toggle_left_align"),
-    command_labelled(CommandId::ReopenClosedTab, "Tab", "reopen_closed_tab"),
-    command_labelled(CommandId::NextTab, "Tab", "next_tab"),
-    command_labelled(CommandId::PreviousTab, "Tab", "previous_tab"),
+    command_labelled(
+        CommandId::AddCursorAbove,
+        "Edit",
+        "add_cursor_above",
+        "alt-secondary-up",
+    ),
+    command_labelled(
+        CommandId::AddCursorBelow,
+        "Edit",
+        "add_cursor_below",
+        "alt-secondary-down",
+    ),
+    command_labelled(
+        CommandId::ToggleWordWrap,
+        "View",
+        "toggle_word_wrap",
+        "alt-z",
+    ),
+    command_labelled(
+        CommandId::ToggleLeftAlign,
+        "View",
+        "toggle_left_align",
+        "secondary-alt-l",
+    ),
+    command_labelled(
+        CommandId::ReopenClosedTab,
+        "Tab",
+        "reopen_closed_tab",
+        "secondary-shift-t",
+    ),
+    command_labelled(CommandId::NextTab, "Tab", "next_tab", "secondary-shift-]"),
+    command_labelled(
+        CommandId::PreviousTab,
+        "Tab",
+        "previous_tab",
+        "secondary-shift-[",
+    ),
     command_without_shortcut(CommandId::PinTab, TextKey::PinTab, "Tab", false),
     command_without_shortcut(
         CommandId::HorizontalRule,
@@ -1263,12 +1318,13 @@ const fn command_labelled(
     id: CommandId,
     category: &'static str,
     label_key: &'static str,
+    shortcut: &'static str,
 ) -> CommandSpec {
     CommandSpec {
         id,
         title: TextKey::Reset,
         category,
-        shortcut: None,
+        shortcut: Some(shortcut),
         alternate_shortcuts: &[],
         markdown_only: false,
         title_override: None,
@@ -1331,6 +1387,14 @@ const fn command_with_title(
         title_override: Some(title_override),
         label_key: None,
     }
+}
+
+const fn with_alternate_shortcuts(
+    mut spec: CommandSpec,
+    alternate_shortcuts: &'static [&'static str],
+) -> CommandSpec {
+    spec.alternate_shortcuts = alternate_shortcuts;
+    spec
 }
 
 fn underline_title(language: UiLanguage) -> &'static str {
@@ -1406,6 +1470,129 @@ mod command_tests {
                     "duplicate command shortcut: {shortcut}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn command_shortcuts_match_main_keybinding_registrations() {
+        // `../main.rs` from src/editor/shortcut.rs. File-read-only via
+        // include_str!, so this guard is deterministic without touching disk.
+        const MAIN_RS: &str = include_str!("../main.rs");
+        // Registered `secondary-` literals with no BASE_COMMAND_SPECS hint.
+        // Enumerated explicitly (not by pattern) so a new registration must
+        // be classified here or given a spec shortcut. Groups:
+        // - ExtraCommand registrations in the MarkdownEditor context (they
+        //   have palette/menu entries via ExtraCommand::ALL, whose specs
+        //   intentionally carry no shortcut): clipboard, line insertion,
+        //   headings, daily note, quit, find-next/previous, replace,
+        //   command palette, and the runtime-profile developer keys.
+        //   The TextInput-context registrations reuse secondary-c/x/v,
+        //   whose literals are already listed here, while their other
+        //   literals (secondary-a/z) are BASE specs.
+        // - SearchBar-context toggles (secondary-alt-c is already a spec
+        //   via InsertCodeBlock in the MarkdownEditor context).
+        // - Sidebar-context create-folder (create-file's secondary-n is
+        //   already a spec via NewDocument).
+        // - ZoomOut alias spelling of the secondary-minus spec.
+        const ALLOWLIST: &[&str] = &[
+            // ExtraCommand clipboard / line / daily-note / quit.
+            "secondary-c",
+            "secondary-x",
+            "secondary-v",
+            "secondary-shift-v",
+            "secondary-l",
+            "secondary-enter",
+            "secondary-shift-enter",
+            "secondary-shift-d",
+            "secondary-q",
+            // ExtraCommand headings.
+            "secondary-1",
+            "secondary-2",
+            "secondary-3",
+            "secondary-4",
+            "secondary-5",
+            "secondary-6",
+            // ExtraCommand find / replace / palette.
+            "secondary-g",
+            "secondary-shift-g",
+            "secondary-alt-f",
+            "secondary-shift-p",
+            // ExtraCommand developer profile keys.
+            "secondary-alt-ctrl-p",
+            "secondary-shift-alt-ctrl-p",
+            // SearchBar-context toggles.
+            "secondary-alt-w",
+            "secondary-alt-r",
+            // Sidebar-context create folder.
+            "secondary-shift-n",
+            // ZoomOut alias spelling of the secondary-minus spec.
+            "secondary--",
+        ];
+
+        let registrations =
+            regex::Regex::new(r#"\b(?:binding|KeyBinding::new)\s*\(\s*(?:"([^"]*)"|keys::(\w+))"#)
+                .expect("registration pattern");
+        let mut registered: HashSet<&str> = HashSet::new();
+        for captures in registrations.captures_iter(MAIN_RS) {
+            if let Some(literal) = captures.get(1) {
+                registered.insert(literal.as_str());
+            } else if captures.get(2).map(|name| name.as_str()) == Some("TOGGLE_OUTLINE") {
+                // ToggleOutline's spec shortcut is this platform constant,
+                // not a literal, so resolve the keys:: registration to the
+                // same runtime value the spec carries.
+                registered.insert(crate::platform::keys::TOGGLE_OUTLINE);
+            }
+        }
+        assert!(
+            !registered.is_empty(),
+            "no keybinding registrations extracted from src/main.rs"
+        );
+
+        let mut spec_shortcuts: HashSet<&str> = HashSet::new();
+        let mut unregistered = Vec::new();
+        for spec in COMMAND_SPECS.iter() {
+            for shortcut in spec
+                .shortcut
+                .into_iter()
+                .chain(spec.alternate_shortcuts.iter().copied())
+            {
+                spec_shortcuts.insert(shortcut);
+                if !registered.contains(shortcut) {
+                    unregistered.push(format!("{:?}: {shortcut}", spec.id));
+                }
+            }
+        }
+        assert!(
+            unregistered.is_empty(),
+            "spec shortcuts not registered in src/main.rs:\n{}",
+            unregistered.join("\n")
+        );
+
+        let allowlist: HashSet<&str> = ALLOWLIST.iter().copied().collect();
+        let mut unclassified = Vec::new();
+        for literal in registered
+            .iter()
+            .copied()
+            .filter(|literal| literal.contains("secondary-"))
+        {
+            if !spec_shortcuts.contains(literal) && !allowlist.contains(literal) {
+                unclassified.push(literal);
+            }
+        }
+        unclassified.sort_unstable();
+        assert!(
+            unclassified.is_empty(),
+            "secondary- registrations in src/main.rs with no spec shortcut or allowlist entry:\n{}",
+            unclassified.join("\n")
+        );
+
+        // The allowlist must stay exact: every entry is a registered
+        // secondary- literal that no spec already covers.
+        for literal in ALLOWLIST {
+            assert!(
+                registered.contains(literal) && !spec_shortcuts.contains(literal),
+                "stale allowlist entry {literal}"
+            );
         }
     }
 

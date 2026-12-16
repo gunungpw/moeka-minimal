@@ -107,13 +107,5 @@ fn picker_context_menu_keeps_the_real_command_palette_and_quick_open_visible(
             });
         });
     }
-    // Drain background fs work so no completion wakes this test's
-    // scheduler after it has finished (upstream test scheduler
-    // treats that as non-determinism).
-    for _ in 0..20 {
-        crate::platform::fs_task::wait_for_idle();
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        cx.run_until_parked();
-    }
+    crate::platform::drain_background_fs_work(cx);
 }
