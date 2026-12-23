@@ -243,10 +243,29 @@ fn prev_word_boundary(text: &str, offset: usize) -> usize {
 }
 
 fn next_word_boundary(text: &str, offset: usize) -> usize {
-    word_ranges(text)
+    let target = word_ranges(text)
         .into_iter()
         .find(|range| range.start > offset)
-        .map_or(text.len(), |range| range.start)
+        .map_or(text.len(), |range| range.start);
+    // Stop at the end of the line's last word instead of wrapping to the
+    // next line's first word (VS Code/Zed word-right behavior). A second
+    // press from the end of the line crosses to the next word.
+    if let Some(newline) = text[offset..].find('\n') {
+        let line_end = offset + newline;
+        if target > line_end && offset < line_end {
+            let line_start = text[..offset].rfind('\n').map_or(0, |index| index + 1);
+            let word_end = word_ranges(text)
+                .into_iter()
+                .filter(|range| range.start >= line_start && range.end <= line_end)
+                .map(|range| range.end)
+                .max();
+            return match word_end {
+                Some(end) if end > offset => end,
+                _ => line_end,
+            };
+        }
+    }
+    target
 }
 
 #[cfg(test)]
@@ -295,5 +314,29 @@ mod tests {
     fn adjacent_cjk_words_remain_one_selection() {
         let text = "中文";
         assert_eq!(word_range_at(text, 0), 0..text.len());
+    }
+
+    #[test]
+    fn word_right_stops_at_line_end_before_wrapping() {
+        let text = "IJMAZ269010-00-BH-07#MBROWN\nIJMAZ269010-00-BH-08#MBROWN\n";
+        let buffer = Buffer::from_text(text);
+        let line_end = text.find('\n').unwrap();
+        let mut cursor = Cursor {
+            offset: line_end - 1,
+            anchor: line_end - 1,
+        };
+
+        // From inside the last word of a line, word-right stops after the
+        // final letter of that word instead of jumping to the next line.
+        cursor.move_word_right(&buffer);
+        assert_eq!(cursor.offset, line_end);
+
+        // A second press crosses to the next line's first word.
+        cursor.move_word_right(&buffer);
+        assert_eq!(cursor.offset, line_end + 1);
+
+        // Once past the newline, the following stops are word starts again.
+        cursor.move_word_right(&buffer);
+        assert!(cursor.offset > line_end + 1);
     }
 }
