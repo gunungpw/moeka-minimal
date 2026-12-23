@@ -978,6 +978,12 @@ fn main() {
                 cx,
             ),
             binding(
+                "secondary-shift-alt-k",
+                Box::new(SkipOccurrence),
+                Some("MarkdownEditor"),
+                cx,
+            ),
+            binding(
                 "secondary-shift-l",
                 Box::new(SelectAllOccurrences),
                 Some("MarkdownEditor"),

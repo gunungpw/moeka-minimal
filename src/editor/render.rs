@@ -1145,6 +1145,7 @@ impl Render for EditorView {
         .on_action(cx.listener(Self::on_add_cursor_above))
         .on_action(cx.listener(Self::on_add_cursor_below))
         .on_action(cx.listener(Self::on_select_next_occurrence))
+        .on_action(cx.listener(Self::on_skip_occurrence))
         .on_action(cx.listener(Self::on_select_all_occurrences))
         .on_action(cx.listener(Self::on_toggle_runtime_profile))
         .on_action(cx.listener(Self::on_write_runtime_profile_snapshot))

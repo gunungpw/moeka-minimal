@@ -1366,6 +1366,23 @@ const COMMAND_LABELS: &[(&str, [&str; 12])] = &[
         ],
     ),
     (
+        "skip_occurrence",
+        [
+            "Skip Occurrence",
+            "跳过下一个匹配项",
+            "跳過下一個相符項",
+            "次の一致をスキップ",
+            "다음 항목 건너뛰기",
+            "Ignorer l'occurrence suivante",
+            "Nächstes Vorkommen überspringen",
+            "Omitir siguiente coincidencia",
+            "Pular próxima ocorrência",
+            "Пропустить следующее совпадение",
+            "تخطي التطابق التالي",
+            "अगला मिलान छोड़ें",
+        ],
+    ),
+    (
         "select_all_occurrences",
         [
             "Select All Occurrences",

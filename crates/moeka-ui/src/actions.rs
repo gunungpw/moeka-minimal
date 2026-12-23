@@ -108,6 +108,7 @@ actions!(
         AddCursorAbove,
         AddCursorBelow,
         SelectNextOccurrence,
+        SkipOccurrence,
         SelectAllOccurrences,
         // Tab management
         CloseActiveTab,

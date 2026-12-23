@@ -181,6 +181,8 @@ pub struct EditorView {
     pub(crate) scroll_offset: f32,
     pub(crate) is_selecting: bool,
     pub(crate) vertical_move_goal_x: Option<f32>,
+    pub(crate) extra_vertical_move_goal_x: Vec<Option<f32>>,
+    pub(crate) column_selection_anchor: Option<(usize, f32, usize)>,
     pub(crate) last_scroll_cursor_visual_x: Option<f32>,
     pub(crate) wrap_boundary_affinity: Option<WrapBoundaryAffinity>,
     pub(crate) line_display_info: LineDisplayCache,
@@ -793,6 +795,8 @@ impl EditorView {
             scroll_offset: 0.0,
             is_selecting: false,
             vertical_move_goal_x: None,
+            extra_vertical_move_goal_x: Vec::new(),
+            column_selection_anchor: None,
             last_scroll_cursor_visual_x: None,
             wrap_boundary_affinity: None,
             line_display_info: Vec::new(),
@@ -3281,6 +3285,7 @@ impl EditorView {
     }
 
     fn restore_cursor_states(&mut self, states: Vec<(Cursor, bool)>) {
+        self.clear_vertical_move_goal_x();
         self.extra_cursors.clear();
         for (cursor, is_primary) in states {
             if is_primary {
@@ -5032,6 +5037,34 @@ impl EditorView {
         }
     }
 
+    pub(crate) fn snap_offset_to_content(&self, offset: usize) -> usize {
+        if self.source_mode || self.active_tab_is_non_markdown_text() {
+            return offset;
+        }
+        let (line, _) = self.buffer.offset_to_line_col(offset);
+        let line_start = self.buffer.line_start(line);
+        let cursor_col = offset - line_start;
+        if let Some(col) = self.table_cell_col_for_line_col(line, cursor_col) {
+            return line_start + col;
+        }
+        let content_start = self.line_content_start_col(line);
+        if content_start > 0 && cursor_col < content_start {
+            line_start + content_start
+        } else {
+            offset
+        }
+    }
+
+    pub(crate) fn line_is_fold_hidden(&self, line: usize) -> bool {
+        if self.front_matter_line_is_hidden(line) {
+            return true;
+        }
+        self.folded_sections.iter().any(|&anchor| {
+            self.fold_range_for_line(anchor)
+                .is_some_and(|range| range.contains(&line))
+        })
+    }
+
     /// Skip unpainted Markdown table separators, but retain front-matter
     /// delimiter rows so keyboard focus can reveal their transparent source.
     pub(crate) fn skip_table_separator_line(&mut self, downward: bool) {
@@ -5097,6 +5130,7 @@ impl EditorView {
 
     pub(crate) fn clear_vertical_move_goal_x(&mut self) {
         self.vertical_move_goal_x = None;
+        self.extra_vertical_move_goal_x.clear();
         self.last_scroll_cursor_visual_x = None;
     }
 
@@ -5122,6 +5156,7 @@ impl EditorView {
         self.clear_occurrence_reveal();
         self.extra_cursors.clear();
         self.extra_marked_ranges.clear();
+        self.extra_vertical_move_goal_x.clear();
     }
 
     fn collect_multi_cursor_targets_desc(&self) -> Vec<(usize, usize, bool)> {
@@ -5278,26 +5313,96 @@ impl EditorView {
         self.dedup_cursors();
     }
 
+    fn multi_cursor_vertical(&mut self, downward: bool, selecting: bool) {
+        let previous = self.all_cursors_snapshot();
+        if self.vertical_move_goal_x.is_none() {
+            self.vertical_move_goal_x = self.cursor_visual_x(self.cursor.offset);
+        }
+        self.extra_vertical_move_goal_x
+            .resize_with(self.extra_cursors.len(), || None);
+        for (index, cursor) in self.extra_cursors.iter().enumerate() {
+            if self.extra_vertical_move_goal_x[index].is_none() {
+                self.extra_vertical_move_goal_x[index] = self.cursor_visual_x(cursor.offset);
+            }
+        }
+        let goals: Vec<Option<f32>> = std::iter::once(self.vertical_move_goal_x)
+            .chain(self.extra_vertical_move_goal_x.iter().copied())
+            .collect();
+        let previous_row = self
+            .cursor_visual_position(previous[0].offset)
+            .map(|(row, _)| row);
+        let mut targets: Vec<usize> = Vec::with_capacity(previous.len());
+        for (index, cursor) in previous.iter().enumerate() {
+            self.vertical_move_goal_x = goals[index];
+            let mut target = if downward {
+                self.offset_for_visual_down(cursor.offset)
+            } else {
+                self.offset_for_visual_up(cursor.offset)
+            };
+            if target.is_none() {
+                let mut fallback = *cursor;
+                match (downward, selecting) {
+                    (true, true) => fallback.select_down(&self.buffer),
+                    (true, false) => fallback.move_down(&self.buffer),
+                    (false, true) => fallback.select_up(&self.buffer),
+                    (false, false) => fallback.move_up(&self.buffer),
+                }
+                target = Some(fallback.offset);
+            }
+            if selecting
+                && downward
+                && self
+                    .collapsed_front_matter_range()
+                    .is_some_and(|hidden| hidden.end >= self.buffer.line_count())
+            {
+                target = Some(self.buffer.len());
+            }
+            let mut target = target.unwrap_or(cursor.offset);
+            target = self.snap_offset_to_content(target);
+            if let Some(skipped) =
+                table_separator_skip_offset(&self.buffer, &self.decorations, target, downward)
+            {
+                target = self.snap_offset_to_content(skipped);
+            }
+            targets.push(target);
+        }
+        for (cursor, target) in std::iter::once(&mut self.cursor)
+            .chain(self.extra_cursors.iter_mut())
+            .zip(&targets)
+        {
+            if selecting {
+                cursor.select_to(*target, &self.buffer);
+            } else {
+                cursor.move_to(*target, &self.buffer);
+            }
+        }
+        self.vertical_move_goal_x = goals.first().copied().flatten();
+        if let Some(primary_goal) = goals.first().copied().flatten() {
+            self.update_wrap_boundary_affinity_for_vertical_move(
+                previous[0].offset,
+                previous_row,
+                downward,
+                primary_goal,
+            );
+        }
+        if selecting {
+            self.skip_folded_selection_navigation(&previous);
+        } else {
+            self.skip_folded_caret_navigation(&previous);
+        }
+        self.dedup_cursors();
+        self.extra_vertical_move_goal_x
+            .resize(self.extra_cursors.len(), None);
+    }
+
     /// Move all cursors up.
     pub(crate) fn multi_cursor_move_up(&mut self) {
-        let previous = self.all_cursors_snapshot();
-        self.cursor.move_up(&self.buffer);
-        for c in &mut self.extra_cursors {
-            c.move_up(&self.buffer);
-        }
-        self.skip_folded_caret_navigation(&previous);
-        self.dedup_cursors();
+        self.multi_cursor_vertical(false, false);
     }
 
     /// Move all cursors down.
     pub(crate) fn multi_cursor_move_down(&mut self) {
-        let previous = self.all_cursors_snapshot();
-        self.cursor.move_down(&self.buffer);
-        for c in &mut self.extra_cursors {
-            c.move_down(&self.buffer);
-        }
-        self.skip_folded_caret_navigation(&previous);
-        self.dedup_cursors();
+        self.multi_cursor_vertical(true, false);
     }
 
     /// Select left for all cursors.
@@ -5324,24 +5429,12 @@ impl EditorView {
 
     /// Select up for all cursors.
     pub(crate) fn multi_cursor_select_up(&mut self) {
-        let previous = self.all_cursors_snapshot();
-        self.cursor.select_up(&self.buffer);
-        for c in &mut self.extra_cursors {
-            c.select_up(&self.buffer);
-        }
-        self.skip_folded_selection_navigation(&previous);
-        self.dedup_cursors();
+        self.multi_cursor_vertical(false, true);
     }
 
     /// Select down for all cursors.
     pub(crate) fn multi_cursor_select_down(&mut self) {
-        let previous = self.all_cursors_snapshot();
-        self.cursor.select_down(&self.buffer);
-        for c in &mut self.extra_cursors {
-            c.select_down(&self.buffer);
-        }
-        self.skip_folded_selection_navigation(&previous);
-        self.dedup_cursors();
+        self.multi_cursor_vertical(true, true);
     }
 
     /// Move all cursors to line start.

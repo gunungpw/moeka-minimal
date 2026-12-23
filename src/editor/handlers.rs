@@ -83,6 +83,71 @@ fn select_next_occurrence_for_cursors(
     Some(range)
 }
 
+fn skip_next_occurrence_for_cursors(
+    buffer: &Buffer,
+    needle: &str,
+    cursors: &mut Vec<Cursor>,
+) -> Option<Range<usize>> {
+    if cursors.is_empty() {
+        return None;
+    }
+    let primary_range = cursors[0].selection_range();
+    if primary_range.is_empty() || buffer.text_for_range(primary_range.clone()) != needle {
+        return None;
+    }
+    let selections: Vec<_> = cursors.iter().map(Cursor::selection_range).collect();
+    let range = next_unselected_occurrence(buffer, needle, primary_range.end, &selections)?;
+    cursors.remove(0);
+    cursors.insert(
+        0,
+        Cursor {
+            offset: range.end,
+            anchor: range.start,
+        },
+    );
+    Some(range)
+}
+
+#[cfg(test)]
+#[test]
+fn skip_next_occurrence_removes_latest_and_adds_next() {
+    let buffer = Buffer::from_text("word word word word");
+    let mut cursors = vec![
+        Cursor {
+            offset: 9,
+            anchor: 5,
+        },
+        Cursor {
+            offset: 4,
+            anchor: 0,
+        },
+    ];
+    assert_eq!(
+        skip_next_occurrence_for_cursors(&buffer, "word", &mut cursors),
+        Some(10..14)
+    );
+    assert_eq!(cursors.len(), 2);
+    assert_eq!(cursors[0].selection_range(), 10..14);
+    assert_eq!(cursors[1].selection_range(), 0..4);
+    // Skipping the sole remaining-next wraps to the freed first occurrence.
+    assert_eq!(
+        skip_next_occurrence_for_cursors(&buffer, "word", &mut cursors),
+        Some(15..19)
+    );
+    // Only one occurrence in text: nothing to skip to, keep original.
+    let single = Buffer::from_text("word only");
+    let mut lone = vec![Cursor {
+        offset: 4,
+        anchor: 0,
+    }];
+    assert_eq!(
+        skip_next_occurrence_for_cursors(&single, "word", &mut lone),
+        None
+    );
+    assert_eq!(lone.len(), 1);
+    assert_eq!(lone[0].selection_range(), 0..4);
+}
+
 #[cfg(test)]
 #[test]
 fn repeated_occurrence_selection_wraps_once_and_leaves_carets_on_the_right() {
@@ -1083,7 +1148,19 @@ impl EditorView {
             return;
         }
         if self.has_extra_cursors() {
-            self.clear_extra_cursors();
+            if self
+                .all_cursors_snapshot()
+                .iter()
+                .any(|c| c.has_selection())
+            {
+                self.cursor.anchor = self.cursor.offset;
+                for cursor in &mut self.extra_cursors {
+                    cursor.anchor = cursor.offset;
+                }
+                self.dedup_cursors();
+            } else {
+                self.clear_extra_cursors();
+            }
             cx.notify();
             return;
         }
@@ -1703,7 +1780,6 @@ impl EditorView {
             }
         }
         if self.has_extra_cursors() {
-            self.reset_cursor_visual_targeting();
             self.multi_cursor_move_up();
             self.navigate_scroll_to_cursor();
             self.pause_blinking(cx);
@@ -1764,7 +1840,6 @@ impl EditorView {
             }
         }
         if self.has_extra_cursors() {
-            self.reset_cursor_visual_targeting();
             self.multi_cursor_move_down();
             self.navigate_scroll_to_cursor();
             self.pause_blinking(cx);
@@ -1852,7 +1927,6 @@ impl EditorView {
             .cursor_visual_position(self.cursor.offset)
             .map(|(row, _)| row);
         if self.has_extra_cursors() {
-            self.reset_cursor_visual_targeting();
             self.multi_cursor_select_up();
         } else {
             if self.vertical_move_goal_x.is_none() {
@@ -1891,7 +1965,6 @@ impl EditorView {
             .cursor_visual_position(self.cursor.offset)
             .map(|(row, _)| row);
         if self.has_extra_cursors() {
-            self.reset_cursor_visual_targeting();
             self.multi_cursor_select_down();
         } else {
             if self.vertical_move_goal_x.is_none() {
@@ -4328,24 +4401,72 @@ impl EditorView {
 
     // ── Multi-cursor actions ────────────────────────────────────────
 
-    pub(crate) fn on_add_cursor_above(
-        &mut self,
-        _: &AddCursorAbove,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn visual_offset_step(&mut self, offset: usize, downward: bool) -> usize {
+        self.vertical_move_goal_x = self.cursor_visual_x(offset);
+        let visual = if downward {
+            self.offset_for_visual_down(offset)
+        } else {
+            self.offset_for_visual_up(offset)
+        };
+        if let Some(target) = visual {
+            return target;
+        }
+        let (line, col) = self.buffer.offset_to_line_col(offset);
+        if downward {
+            if line + 1 < self.buffer.line_count() {
+                self.buffer.line_col_to_offset(line + 1, col)
+            } else {
+                self.buffer.len()
+            }
+        } else if line > 0 {
+            self.buffer.line_col_to_offset(line - 1, col)
+        } else {
+            0
+        }
+    }
+
+    fn add_cursor_step(&mut self, downward: bool, cx: &mut Context<Self>) {
         if self.line_diff_selection.is_some() {
             return;
         }
         let cursors = self.all_cursors_snapshot();
         let mut added = false;
-        for cursor in cursors {
-            let (line, col) = self.buffer.offset_to_line_col(cursor.offset);
-            if line == 0 {
+        for cursor in &cursors {
+            let new_offset = self.visual_offset_step(cursor.offset, downward);
+            let new_anchor = if cursor.has_selection() {
+                self.visual_offset_step(cursor.anchor, downward)
+            } else {
+                new_offset
+            };
+            self.clear_vertical_move_goal_x();
+            if new_offset == cursor.offset && new_anchor == cursor.anchor {
                 continue;
             }
-            let new_offset = self.buffer.line_col_to_offset(line - 1, col);
-            self.add_cursor_at(new_offset, new_offset);
+            let (head_line, _) = self.buffer.offset_to_line_col(new_offset);
+            let (anchor_line, _) = self.buffer.offset_to_line_col(new_anchor);
+            if self.line_is_fold_hidden(head_line) || self.line_is_fold_hidden(anchor_line) {
+                continue;
+            }
+            let bare = new_offset == new_anchor;
+            if bare
+                && cursors.iter().any(|existing| {
+                    existing.has_selection() && existing.selection_range().contains(&new_offset)
+                })
+            {
+                continue;
+            }
+            let exists = cursors
+                .iter()
+                .any(|existing| existing.offset == new_offset && existing.anchor == new_anchor)
+                || self.cursor.offset == new_offset && self.cursor.anchor == new_anchor
+                || self
+                    .extra_cursors
+                    .iter()
+                    .any(|existing| existing.offset == new_offset && existing.anchor == new_anchor);
+            if exists {
+                continue;
+            }
+            self.add_cursor_at(new_offset, new_anchor);
             added = true;
         }
         if added {
@@ -4353,29 +4474,24 @@ impl EditorView {
         }
     }
 
+    pub(crate) fn on_add_cursor_above(
+        &mut self,
+        _: &AddCursorAbove,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = window;
+        self.add_cursor_step(false, cx);
+    }
+
     pub(crate) fn on_add_cursor_below(
         &mut self,
         _: &AddCursorBelow,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.line_diff_selection.is_some() {
-            return;
-        }
-        let cursors = self.all_cursors_snapshot();
-        let mut added = false;
-        for cursor in cursors {
-            let (line, col) = self.buffer.offset_to_line_col(cursor.offset);
-            if line + 1 >= self.buffer.line_count() {
-                continue;
-            }
-            let new_offset = self.buffer.line_col_to_offset(line + 1, col);
-            self.add_cursor_at(new_offset, new_offset);
-            added = true;
-        }
-        if added {
-            self.pause_blinking(cx);
-        }
+        let _ = window;
+        self.add_cursor_step(true, cx);
     }
 
     pub(crate) fn on_select_next_occurrence(
@@ -4417,6 +4533,60 @@ impl EditorView {
         );
         if let Some(range) = added.or_else(|| selected_word.then(|| self.cursor.selection_range()))
         {
+            self.reset_cursor_visual_targeting();
+            self.occurrence_reveal = Some(super::search::OccurrenceReveal {
+                tab_id: self.tab_state.active_tab_id.clone(),
+                range: range.clone(),
+            });
+            self.prepare_source_range_for_navigation(&range);
+            self.capture_typing_scroll_guard();
+            if let Some(guard) = self.pending_typing_scroll_guard.as_mut() {
+                guard.cursor_offset = previous_cursor_offset;
+            }
+            self.scroll_to_cursor();
+        }
+        self.pause_blinking(cx);
+    }
+
+    pub(crate) fn on_skip_occurrence(
+        &mut self,
+        _: &SkipOccurrence,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.line_diff_selection.is_some() {
+            return;
+        }
+        let previous_cursor_offset = self.cursor.offset;
+        let search_text = if self.cursor.has_selection() {
+            let range = self.cursor.selection_range();
+            self.buffer.text_for_range(range.clone()).to_string()
+        } else {
+            let offset = self.cursor.offset;
+            self.select_word_at_offset(offset);
+            if !self.cursor.has_selection() {
+                return;
+            }
+            let range = self.cursor.selection_range();
+            self.buffer.text_for_range(range.clone()).to_string()
+        };
+        if search_text.is_empty() {
+            return;
+        }
+        let mut cursors = self.all_cursors_snapshot();
+        let added = skip_next_occurrence_for_cursors(&self.buffer, &search_text, &mut cursors);
+        if added.is_none() {
+            self.pause_blinking(cx);
+            return;
+        }
+        self.restore_cursor_states(
+            cursors
+                .into_iter()
+                .enumerate()
+                .map(|(index, cursor)| (cursor, index == 0))
+                .collect(),
+        );
+        if let Some(range) = added {
             self.reset_cursor_visual_targeting();
             self.occurrence_reveal = Some(super::search::OccurrenceReveal {
                 tab_id: self.tab_state.active_tab_id.clone(),

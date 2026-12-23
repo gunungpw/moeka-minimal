@@ -626,6 +626,7 @@ impl EditorView {
             ),
             C::SelectAll => require(input || text, "requires_text"),
             C::SelectNextOccurrence
+            | C::SkipOccurrence
             | C::SelectAllOccurrences
             | C::Fold
             | C::Unfold

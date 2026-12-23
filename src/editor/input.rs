@@ -655,6 +655,7 @@ impl EditorView {
         if event.button == MouseButton::Left
             && event.click_count == 1
             && !event.modifiers.shift
+            && !event.modifiers.alt
             && !event.modifiers.secondary(cx)
             && self.append_line_after_final_rendered_block(event.position, cx)
         {
@@ -822,14 +823,39 @@ impl EditorView {
         }
 
         if event.button == MouseButton::Left && event.click_count >= 2 {
-            self.clear_extra_cursors();
             self.clear_wrap_boundary_affinity();
+            self.column_selection_anchor = None;
             let offset = self.offset_for_position(event.position);
             self.last_mouse_down_target = Some((event.position, offset));
-            if event.click_count >= 3 {
-                self.select_logical_line_at_offset(offset, cx);
+            if event.modifiers.secondary(cx) {
+                let (line, col) = self.buffer.offset_to_line_col(offset);
+                let line_start = self.buffer.line_start(line);
+                let range = if event.click_count >= 3 {
+                    let end = self.buffer.line_end(line);
+                    line_start..if end < self.buffer.len() {
+                        end + 1
+                    } else {
+                        end
+                    }
+                } else {
+                    let word = Self::word_selection_range(self.buffer.line_content(line), col);
+                    line_start + word.start..line_start + word.end
+                };
+                let extra = Cursor {
+                    offset: range.end,
+                    anchor: range.start,
+                };
+                if extra.offset != self.cursor.offset || extra.anchor != self.cursor.anchor {
+                    self.extra_cursors.push(extra);
+                    self.dedup_cursors();
+                }
             } else {
-                self.select_word_at_offset(offset);
+                self.clear_extra_cursors();
+                if event.click_count >= 3 {
+                    self.select_logical_line_at_offset(offset, cx);
+                } else {
+                    self.select_word_at_offset(offset);
+                }
             }
             self.selection_drag_position = None;
             self.is_selecting = false;
@@ -844,6 +870,16 @@ impl EditorView {
         self.sync_selection_drag_scroll_task(cx);
         self.last_mouse_down_target = Some((event.position, offset));
         self.update_wrap_boundary_affinity_for_position(offset, event.position);
+        self.column_selection_anchor = None;
+        if event.modifiers.alt && !event.modifiers.secondary(cx) {
+            let (line, _) = self.buffer.offset_to_line_col(offset);
+            self.column_selection_anchor = Some((line, event.position.x.into(), offset));
+            self.clear_extra_cursors();
+            self.cursor.move_to(offset, &self.buffer);
+            self.update_column_selection(event.position);
+            cx.notify();
+            return;
+        }
         if event.modifiers.secondary(cx) {
             let (line, col) = self.buffer.offset_to_line_col(offset);
             let footnote_label = self.decorations.get(line).and_then(|dec| {
@@ -1260,6 +1296,77 @@ impl EditorView {
         crate::cursor::word_range_at(line_content, col)
     }
 
+    fn column_offsets_for_line(
+        &self,
+        line: usize,
+        x_lo: f32,
+        x_hi: f32,
+        col_lo: usize,
+        col_hi: usize,
+    ) -> (usize, usize) {
+        let line_start = self.buffer.line_start(line);
+        let line_end = self.buffer.line_end(line);
+        let clamp = |offset: usize| offset.clamp(line_start, line_end);
+        if let Some(&(_, top, height)) = self
+            .visible_line_geometry
+            .iter()
+            .find(|(entry_line, _, _)| *entry_line == line)
+        {
+            let center_y = top + height * 0.5;
+            let left = self.offset_for_position(point(px(x_lo), px(center_y)));
+            let right = self.offset_for_position(point(px(x_hi), px(center_y)));
+            if self.buffer.offset_to_line_col(left).0 == line
+                && self.buffer.offset_to_line_col(right).0 == line
+            {
+                return (clamp(left.min(right)), clamp(left.max(right)));
+            }
+        }
+        let left = self.buffer.line_col_to_offset(line, col_lo);
+        let right = self.buffer.line_col_to_offset(line, col_hi);
+        (clamp(left.min(right)), clamp(left.max(right)))
+    }
+
+    fn update_column_selection(&mut self, position: Point<Pixels>) {
+        let Some((anchor_line, anchor_x, anchor_offset)) = self.column_selection_anchor else {
+            return;
+        };
+        let current_offset = self.offset_for_position(position);
+        let current_line = self.buffer.offset_to_line_col(current_offset).0;
+        let current_x: f32 = position.x.into();
+        let x_lo = anchor_x.min(current_x);
+        let x_hi = anchor_x.max(current_x);
+        let anchor_col = anchor_offset - self.buffer.line_start(anchor_line);
+        let current_col = current_offset - self.buffer.line_start(current_line);
+        let col_lo = anchor_col.min(current_col);
+        let col_hi = anchor_col.max(current_col);
+        let first = anchor_line.min(current_line);
+        let last = anchor_line.max(current_line);
+        let mut cursors: Vec<Cursor> = Vec::new();
+        let mut primary_index = 0;
+        for line in first..=last {
+            if self.line_is_fold_hidden(line) {
+                continue;
+            }
+            let (left, right) = self.column_offsets_for_line(line, x_lo, x_hi, col_lo, col_hi);
+            if line == current_line {
+                primary_index = cursors.len();
+            }
+            cursors.push(Cursor {
+                anchor: left,
+                offset: right,
+            });
+        }
+        if cursors.is_empty() {
+            return;
+        }
+        let states: Vec<(Cursor, bool)> = cursors
+            .into_iter()
+            .enumerate()
+            .map(|(index, cursor)| (cursor, index == primary_index))
+            .collect();
+        self.restore_cursor_states(states);
+    }
+
     pub(crate) fn on_mouse_up(
         &mut self,
         event: &MouseUpEvent,
@@ -1306,6 +1413,7 @@ impl EditorView {
 
         let was_selecting = self.is_selecting;
         let had_selection = self.cursor.has_selection();
+        self.column_selection_anchor = None;
         self.is_selecting = false;
         self.selection_drag_position = None;
         self.selection_drag_scroll_task = None;
@@ -1640,6 +1748,11 @@ impl EditorView {
                 self.clamp_scroll();
             }
 
+            if self.column_selection_anchor.is_some() {
+                self.update_column_selection(event.position);
+                cx.notify();
+                return;
+            }
             let offset = self.offset_for_position(event.position);
             self.update_wrap_boundary_affinity_for_position(offset, event.position);
             if offset != self.cursor.offset {
@@ -2901,6 +3014,170 @@ mod tests {
                 }
             }
             crate::platform::drain_background_fs_work(cx);
+        }
+
+        #[gpui::test]
+        fn multi_cursor_vertical_moves_by_visual_row_on_wrapped_lines(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            cx.executor().allow_parking();
+            let source = format!("{}\nshort\ntail", "word ".repeat(80));
+            let editor = cx.update(|cx| {
+                cx.new(|cx| {
+                    let mut editor = EditorView::new_with_mode(cx, true, Some(&source), false);
+                    editor.cursor = Cursor {
+                        offset: 10,
+                        anchor: 10,
+                    };
+                    editor.extra_cursors.push(Cursor {
+                        offset: 70,
+                        anchor: 70,
+                    });
+                    editor
+                })
+            });
+            let (_, cx) = cx.add_window_view(|_, cx| PaintedEditor {
+                editor: editor.clone(),
+                caret: Default::default(),
+                _observer: cx.observe(&editor, |_, _, cx| cx.notify()),
+            });
+            cx.run_until_parked();
+            let wrapped = cx.update(|window, cx| {
+                editor.update(cx, |editor, cx| {
+                    editor.on_down(&crate::Down, window, cx);
+                    let all = editor.all_cursors_snapshot();
+                    assert_eq!(all.len(), 2);
+                    all.iter().all(|c| c.offset > 70)
+                })
+            });
+            assert!(wrapped);
+            cx.update(|_, cx| {
+                let editor = editor.read(cx);
+                assert!(
+                    editor.all_cursors_snapshot().iter().all(|c| editor
+                        .buffer
+                        .offset_to_line_col(c.offset)
+                        .0
+                        == 0),
+                    "first visual steps must stay on the wrapped logical line: {:?}",
+                    editor.all_cursors_snapshot()
+                );
+            });
+        }
+
+        #[gpui::test]
+        fn alt_drag_builds_column_selection_and_ctrl_double_click_adds_word(
+            cx: &mut gpui::TestAppContext,
+        ) {
+            cx.executor().allow_parking();
+            let source = "alpha one\nbeta two\ngamma three\ndelta four";
+            let editor = cx
+                .update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(source), false)));
+            let (_, cx) = cx.add_window_view(|_, cx| PaintedEditor {
+                editor: editor.clone(),
+                caret: Default::default(),
+                _observer: cx.observe(&editor, |_, _, cx| cx.notify()),
+            });
+            cx.run_until_parked();
+            fn point_for(
+                editor: &Entity<EditorView>,
+                cx: &gpui::App,
+                line: usize,
+                col: usize,
+            ) -> gpui::Point<gpui::Pixels> {
+                let editor = editor.read(cx);
+                let offset = editor.buffer.line_col_to_offset(line, col);
+                let info = editor.line_display_info[line]
+                    .as_ref()
+                    .expect("painted line");
+                let x = info.content_x + editor.cursor_visual_x(offset).unwrap_or(0.0);
+                let (_, top, height) = editor
+                    .visible_line_geometry
+                    .iter()
+                    .find(|(entry_line, _, _)| *entry_line == line)
+                    .copied()
+                    .expect("visible line geometry");
+                point(px(x), px(top + height * 0.5))
+            }
+            let (start, end) =
+                cx.update(|_, cx| (point_for(&editor, cx, 0, 1), point_for(&editor, cx, 2, 3)));
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: start,
+                click_count: 1,
+                modifiers: gpui::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            cx.simulate_event(MouseMoveEvent {
+                position: end,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: gpui::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position: end,
+                click_count: 1,
+                modifiers: gpui::Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let editor = editor.read(cx);
+                let mut ranges: Vec<_> = editor
+                    .all_cursors_snapshot()
+                    .iter()
+                    .map(|c| c.selection_range())
+                    .collect();
+                ranges.sort_by_key(|range| range.start);
+                assert_eq!(
+                    ranges.len(),
+                    3,
+                    "one selection per spanned line: {ranges:?}"
+                );
+                for (range, text) in ranges.iter().zip(["lp", "et", "am"]) {
+                    assert_eq!(&source[range.clone()], text, "{range:?}");
+                }
+                assert!(editor.column_selection_anchor.is_none());
+            });
+            // Ctrl+double-click adds the word as an extra cursor, keeping primary.
+            cx.update(|_, cx| {
+                editor.update(cx, |editor, _cx| {
+                    editor.cursor = Cursor {
+                        offset: 0,
+                        anchor: 0,
+                    };
+                    editor.extra_cursors.clear();
+                });
+            });
+            let beta_point = cx.update(|_, cx| point_for(&editor, cx, 1, 2));
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: beta_point,
+                click_count: 2,
+                modifiers: gpui::Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let editor = editor.read(cx);
+                assert_eq!(editor.cursor.offset, 0, "primary stays primary");
+                assert_eq!(editor.extra_cursors.len(), 1);
+                let extra = editor.extra_cursors[0].selection_range();
+                assert_eq!(&source[extra.clone()], "beta", "{extra:?}");
+            });
         }
 
         fn image() -> Arc<gpui::RenderImage> {
