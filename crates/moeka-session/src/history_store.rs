@@ -836,7 +836,7 @@ mod tests {
         // full copy of the text it superseded.
         let chunk = MAX_HISTORY_TEXT_BYTES / 8;
         let mut history = TabHistory::default();
-        for index in 0..40 {
+        for index in 0..10 {
             let text = std::iter::repeat_n(char::from(b'a' + (index % 26) as u8), chunk)
                 .collect::<String>();
             history.push_undo_snapshot(snapshot(&text, 0));

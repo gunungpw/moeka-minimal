@@ -277,8 +277,8 @@ fn lazy_markdown_matches_full_parse_around_500_lines() {
 
         for line in start..end {
             assert_eq!(
-                format!("{:?}", lazy_decorations[line]),
-                format!("{:?}", full[line]),
+                lazy_decorations[line],
+                full[line],
                 "lazy decoration mismatch at line {line}: {:?}",
                 buffer.line_content(line),
             );

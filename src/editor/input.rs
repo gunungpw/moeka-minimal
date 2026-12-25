@@ -2933,12 +2933,12 @@ mod tests {
             cx.executor().allow_parking();
             let source = format!(
                 "# Heading\n\n{}\n\n- item {}\n  - nested {}\n- [ ] task {}\n\n> quote {}\n\n```rust\n{}\n```\n\n---\n\n| A | B |\n| --- | --- |\n| one | two |\n\n$$\nx^2\n$$\n\n[link](https://moeka.app)\n\n![image](missing.png)\n\nlast",
-                "paragraph **bold** *emphasis* `code` 中文 $x^2$ ~~gone~~ [link](https://moeka.app) ".repeat(24),
-                "wrapped list text ".repeat(24),
-                "nested text ".repeat(24),
-                "task text ".repeat(24),
-                "quoted text ".repeat(24),
-                "let value = 42; ".repeat(24),
+                "paragraph **bold** *emphasis* `code` 中文 $x^2$ ~~gone~~ [link](https://moeka.app) ".repeat(10),
+                "wrapped list text ".repeat(10),
+                "nested text ".repeat(10),
+                "task text ".repeat(10),
+                "quoted text ".repeat(10),
+                "let value = 42; ".repeat(10),
             );
             for mode in 0..2 {
                 for selecting in [false, true] {

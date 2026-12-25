@@ -22,14 +22,28 @@ pub(crate) mod window_state;
 #[cfg(any(windows, test))]
 pub(crate) use moeka_platform_win::windows_single_instance;
 
-// Real fs threads wake the GPUI test scheduler off-thread, and upstream treats finished-scheduler wakes as non-determinism.
+// Real fs threads wake the GPUI test scheduler off-thread, and upstream treats
+// finished-scheduler wakes as non-determinism. Poll the test executor so
+// spawned tasks can claim fs results and release their permits, rather than
+// blocking on a global idle check before the task awaiting that result runs.
 #[cfg(all(test, feature = "gpui-test-support"))]
 pub(crate) fn drain_background_fs_work(cx: &mut gpui::TestAppContext) {
-    for _ in 0..20 {
-        fs_task::wait_for_idle();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut idle_checks = 0;
+    loop {
         cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        cx.run_until_parked();
+        if fs_task::is_idle_on_current_thread() {
+            idle_checks += 1;
+            if idle_checks >= 2 {
+                break;
+            }
+        } else {
+            idle_checks = 0;
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 

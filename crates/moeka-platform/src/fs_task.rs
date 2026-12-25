@@ -67,7 +67,7 @@ struct Admission {
     jobs: HashSet<(&'static str, PathBuf)>,
     stalled_jobs: HashSet<(&'static str, PathBuf)>,
     permits: HashMap<u64, ActivePermit>,
-    waiters: HashMap<u64, Waker>,
+    waiters: HashMap<u64, (Waker, std::thread::ThreadId)>,
     roots: Vec<PathBuf>,
 }
 
@@ -76,6 +76,7 @@ struct ActivePermit {
     key: (&'static str, PathBuf),
     stalled: bool,
     priority: Priority,
+    owner: std::thread::ThreadId,
 }
 
 fn admission() -> &'static Mutex<Admission> {
@@ -94,22 +95,16 @@ pub fn register_workspace_root(root: &Path) {
     }
 }
 
-/// Test-only quiescence: wait until no fs permits are outstanding, so
-/// background completions cannot wake a finished test's scheduler.
+/// Test-only quiescence: whether this thread has no fs permits or waiters
+/// outstanding. Scoping to the current test thread keeps parallel in-process
+/// tests from waiting on one another's filesystem work.
 #[cfg(any(test, feature = "gpui-test-support"))]
 #[allow(dead_code)] // only gpui-test-support tests call this
-pub fn wait_for_idle() {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let idle = {
-            let state = admission().lock().unwrap_or_else(|e| e.into_inner());
-            state.permits.is_empty() && state.waiters.is_empty()
-        };
-        if idle || std::time::Instant::now() >= deadline {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+pub fn is_idle_on_current_thread() -> bool {
+    let current = std::thread::current().id();
+    let state = admission().lock().unwrap_or_else(|e| e.into_inner());
+    !state.permits.values().any(|permit| permit.owner == current)
+        && !state.waiters.values().any(|(_, owner)| *owner == current)
 }
 
 pub fn format_error(operation: &str, path: &Path, error: impl std::fmt::Display) -> String {
@@ -187,6 +182,7 @@ impl Admission {
                 key,
                 stalled: false,
                 priority,
+                owner: std::thread::current().id(),
             },
         );
         Permit { id }
@@ -237,7 +233,8 @@ impl Admission {
                 format_error(operation, path, rt!(TaskNotStarted)),
             ));
         }
-        self.waiters.insert(id, waker.clone());
+        self.waiters
+            .insert(id, (waker.clone(), std::thread::current().id()));
         AcquirePoll::Wait
     }
 }
@@ -255,7 +252,11 @@ fn mark_permit_stalled(id: u64) {
         };
         *state.stalled_scopes.entry(scope).or_default() += 1;
         state.stalled_jobs.insert(key);
-        state.waiters.values().cloned().collect::<Vec<_>>()
+        state
+            .waiters
+            .values()
+            .map(|(waker, _)| waker.clone())
+            .collect::<Vec<_>>()
     };
     for waker in wakers {
         waker.wake();
@@ -316,7 +317,11 @@ impl Drop for Permit {
                     state.stalled_jobs.remove(&permit.key);
                 }
             }
-            state.waiters.values().cloned().collect::<Vec<_>>()
+            state
+                .waiters
+                .values()
+                .map(|(waker, _)| waker.clone())
+                .collect::<Vec<_>>()
         };
         for waker in wakers {
             waker.wake();

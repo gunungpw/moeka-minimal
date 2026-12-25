@@ -3253,7 +3253,10 @@ mod tests {
         let text = format!("# Initial\n{}", "body\n".repeat(LARGE_MARKDOWN_MIN_LINES));
         let editor = cx.update(|cx| {
             cx.new(|cx| {
-                let mut editor = EditorView::new_with_mode(cx, true, Some(&text), false);
+                // Start empty so constructor parsing stays small; installing
+                // the large buffer below exercises the lazy-document path.
+                let mut editor = EditorView::new_with_mode(cx, true, Some(""), false);
+                editor.buffer = crate::buffer::Buffer::from_text(&text);
                 editor.tab_state.tabs = vec![EditorView::build_file_tab(
                     "large".into(),
                     Path::new("large.md"),
