@@ -25,7 +25,7 @@ fn picker_context_menu_keeps_the_real_command_palette_and_quick_open_visible(
     // this scheduler off-thread; upstream treats that as
     // non-determinism unless parking is allowed.
     cx.executor().allow_parking();
-    let editor = cx.update(|cx| cx.new(crate::editor::EditorView::new_without_session));
+    let editor = cx.update(|cx| cx.new(crate::editor::EditorView::new_detached));
     let (_, cx) = cx.add_window_view(|_, _| EditorHarness(editor.clone()));
     for palette in [true, false] {
         let input = cx.update(|window, cx| {

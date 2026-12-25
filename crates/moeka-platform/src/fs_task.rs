@@ -853,6 +853,9 @@ mod tests {
     // Capacity fixtures intentionally hold whole scopes; keep their reservations
     // separate while ordinary worker tests still exercise concurrent admission.
     static CAPACITY_TESTS: Mutex<()> = Mutex::new(());
+    // Runtime messages use one process-wide locale outside moeka-i18n's own
+    // tests; serialize tests that mutate or assert localized text.
+    static LANGUAGE_TESTS: Mutex<()> = Mutex::new(());
 
     fn wait_for_permit(operation: &'static str, path: &Path) -> Permit {
         block_on(WaitPermit {
@@ -960,6 +963,9 @@ mod tests {
 
     #[test]
     fn errors_include_operation_path_and_original_cause() {
+        let _language = LANGUAGE_TESTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
         register_workspace_root(dir.path());
         let path = dir.path().join("missing.md");
@@ -974,6 +980,9 @@ mod tests {
 
     #[test]
     fn localized_worker_errors_preserve_io_kind_path_and_admission_identity() {
+        let _language = LANGUAGE_TESTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         use moeka_i18n::{UiLanguage, runtime};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("notes.md");
@@ -1001,6 +1010,9 @@ mod tests {
 
     #[test]
     fn deadline_check_stops_later_destructive_phases_and_panics_become_errors() {
+        let _language = LANGUAGE_TESTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let dir = tempfile::tempdir().unwrap();
         register_workspace_root(dir.path());
         let destructive = Arc::new(AtomicBool::new(false));
@@ -1087,6 +1099,9 @@ mod tests {
 
     #[test]
     fn healthy_workspace_bursts_queue_even_when_another_worker_stalls() {
+        let _language = LANGUAGE_TESTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _capacity = CAPACITY_TESTS.lock().unwrap();
         let dir = tempfile::tempdir().unwrap();
         register_workspace_root(dir.path());

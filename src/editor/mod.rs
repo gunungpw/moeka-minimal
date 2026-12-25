@@ -578,6 +578,9 @@ pub struct EditorView {
     pub(super) last_native_window_title: Option<String>,
     pub(crate) ui_language: UiLanguage,
     pub(crate) app_settings: AppSettings,
+    /// Detached editors are UI-only test harnesses and must never read or
+    /// persist the user's settings, sessions, or recovery files.
+    pub(crate) detached: bool,
     motion_overlays: motion::OverlayViews,
     panel_views: motion::PanelViews,
     presentation_window: Option<gpui::AnyWindowHandle>,
@@ -650,6 +653,9 @@ impl EditorView {
 
 impl Drop for EditorView {
     fn drop(&mut self) {
+        if self.detached {
+            return;
+        }
         self.flush_recovery_files();
         session_store::flush_session_writes();
         let diagnostics = self.runtime_profile_diagnostics();
@@ -676,6 +682,12 @@ impl EditorView {
         Self::new_with_mode(cx, false, None, false)
     }
 
+    /// Test-only side-effect-free editor constructor.
+    #[cfg(test)]
+    pub(crate) fn new_detached(cx: &mut Context<Self>) -> Self {
+        Self::new_with_mode(cx, true, None, false)
+    }
+
     fn new_with_mode(
         cx: &mut Context<Self>,
         detached: bool,
@@ -695,7 +707,13 @@ impl EditorView {
         let sidebar_root = PathBuf::new();
         let expanded_dirs = HashSet::new();
         let sidebar_error = None;
-        let app_settings = settings.unwrap_or_else(AppSettings::load);
+        let app_settings = match settings {
+            Some(settings) => settings,
+            // Detached editors are test harnesses: do not depend on or modify
+            // the real user configuration.
+            None if detached => AppSettings::default(),
+            None => AppSettings::load(),
+        };
         let runtime_profiler = if detached {
             None
         } else {
@@ -1307,6 +1325,7 @@ impl EditorView {
             last_native_window_title: None,
             ui_language,
             app_settings,
+            detached,
             motion_overlays: Default::default(),
             panel_views: Default::default(),
             presentation_window: None,
@@ -1791,7 +1810,7 @@ impl EditorView {
 
         self.app_settings.ui_corners = corners;
         self.set_ui_style_spec(self.app_settings.ui_style_spec(), cx);
-        self.app_settings.save();
+        self.persist_settings();
     }
 
     pub(crate) fn refresh_theme_styles(
@@ -1912,7 +1931,7 @@ impl EditorView {
         self.app_settings
             .set_editor_theme_mode_for_appearance(kind.is_dark(), self.editor_theme_mode);
         self.refresh_theme_styles(true, cx);
-        self.app_settings.save();
+        self.persist_settings();
         cx.notify();
     }
 
@@ -1931,7 +1950,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.app_settings.theme_mode = mode.as_str().to_string();
-        self.app_settings.save();
+        self.persist_settings();
         if mode == app_settings::ThemeMode::Auto {
             self.system_appearance = Some(window.appearance());
             self.apply_system_appearance_theme(cx);

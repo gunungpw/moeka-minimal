@@ -40,6 +40,9 @@ impl EditorView {
     }
 
     pub(crate) fn schedule_auto_save_for_active_tab(&mut self, cx: &mut Context<Self>) {
+        if self.detached {
+            return;
+        }
         if !self.active_tab_uses_auto_save() {
             return;
         }

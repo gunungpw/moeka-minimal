@@ -200,8 +200,19 @@ mod tests {
 }
 
 impl EditorView {
+    /// Write settings only for real editor windows. Detached test editors
+    /// must never overwrite the user's config file.
+    pub(crate) fn persist_settings(&self) {
+        if !self.detached {
+            self.app_settings.save();
+        }
+    }
+
     /// Coalesce scoped settings changes and keep their writes off the UI thread.
     pub(super) fn save_settings_in_background(&self, cx: &mut Context<Self>) {
+        if self.detached {
+            return;
+        }
         let settings = self.app_settings.clone();
         let generation = config_store::register_settings_write(&settings);
         let writes = cx.default_global::<SettingsWrites>();

@@ -547,7 +547,7 @@ impl EditorView {
                         | crate::text_input::TextInputEvent::Submit
                 ) {
                     update(this, editor.read(cx).text().to_string());
-                    this.app_settings.save();
+                    this.persist_settings();
                     cx.notify();
                 }
             },
@@ -1163,20 +1163,25 @@ impl EditorView {
     }
 
     pub(crate) fn finalize_settings_change(&mut self, cx: &mut Context<Self>) {
-        self.app_settings.save();
+        self.persist_settings();
         self.clear_all_tab_layout_caches();
         // The config file sits outside the watched workspace, so push the write
         // through the same reload path the fs watcher would use.
-        self.handle_fs_events(&[crate::editor::config_paths::settings_file_path()], cx);
+        if !self.detached {
+            self.handle_fs_events(&[crate::editor::config_paths::settings_file_path()], cx);
+        }
         cx.notify();
     }
 
     pub(crate) fn open_config_file_tab(&mut self, cx: &mut Context<Self>) {
+        if self.detached {
+            return;
+        }
         let path = crate::editor::config_paths::settings_file_path();
         // The file only exists once something has been persisted, so write the
         // current settings first to give the user a complete document to edit.
         if moeka_fs::local::native::metadata(&path).is_err() {
-            self.app_settings.save();
+            self.persist_settings();
         }
         self.open_path_in_permanent_tab(path, true, cx);
     }
@@ -2727,7 +2732,7 @@ impl EditorView {
                 }
                 _ => {}
             }
-            self.app_settings.save();
+            self.persist_settings();
             self.clear_all_tab_layout_caches();
             cx.notify();
         }

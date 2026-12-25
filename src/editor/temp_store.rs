@@ -8,6 +8,9 @@ const TEMP_SAVE_DEBOUNCE: Duration = Duration::from_secs(1);
 
 impl EditorView {
     pub(crate) fn schedule_temp_save_for_active_tab(&mut self, cx: &mut Context<Self>) {
+        if self.detached {
+            return;
+        }
         let Some(index) = self.active_tab_index() else {
             return;
         };
@@ -182,6 +185,9 @@ impl EditorView {
     }
 
     pub(crate) fn flush_recovery_files(&mut self) {
+        if self.detached {
+            return;
+        }
         self.persist_active_tab_state();
         let dirty_tab_ids = self
             .all_tabs()

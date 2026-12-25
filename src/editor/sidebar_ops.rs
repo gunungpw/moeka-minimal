@@ -73,7 +73,7 @@ impl EditorView {
             self.file_list.dirty = true;
         }
         if self.app_settings.rename_starred_prefix(&from, &to) {
-            self.app_settings.save();
+            self.persist_settings();
         }
     }
 

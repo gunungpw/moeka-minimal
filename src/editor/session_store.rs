@@ -112,6 +112,9 @@ pub(crate) fn flush_session_writes() {
 }
 
 pub(crate) fn persist_session(editor: &EditorView) {
+    if editor.detached {
+        return;
+    }
     let mut cached = session_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

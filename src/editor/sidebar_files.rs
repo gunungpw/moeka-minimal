@@ -256,7 +256,7 @@ impl EditorView {
             starred_changed |= self.app_settings.remove_starred_prefix(path);
         }
         if starred_changed {
-            self.app_settings.save();
+            self.persist_settings();
         }
 
         self.invalidate_sidebar_items_cache();
@@ -600,7 +600,7 @@ impl EditorView {
             .app_settings
             .rename_starred_prefix(&old_path, &new_path);
         if starred_changed {
-            self.app_settings.save();
+            self.persist_settings();
         }
         self.invalidate_sidebar_items_cache();
         self.rewrite_open_tab_paths_after_move(&old_path, &new_path);
@@ -993,7 +993,7 @@ impl EditorView {
             self.apply_workspace_link_rewrites(rewrite_context, &mappings, cx);
         }
         if starred_changed {
-            self.app_settings.save();
+            self.persist_settings();
         }
         self.invalidate_sidebar_items_cache();
         if let Some(reveal_path) = pasted_paths.first().cloned() {

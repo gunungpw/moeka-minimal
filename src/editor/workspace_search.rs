@@ -266,7 +266,7 @@ impl EditorView {
             return;
         }
         self.workspace_search_resizing = false;
-        self.app_settings.save();
+        self.persist_settings();
         cx.notify();
     }
 

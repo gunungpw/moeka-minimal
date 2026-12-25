@@ -3220,7 +3220,7 @@ impl EditorView {
                         changed |= this.app_settings.remove_starred_file(&normalized);
                     }
                     if changed {
-                        this.app_settings.save();
+                        this.persist_settings();
                     }
                     this.context_menu = None;
                     cx.notify();
@@ -4911,7 +4911,7 @@ impl EditorView {
                         move |this, _, cx| {
                             this.sidebar.sort_mode = mode;
                             this.app_settings.set_sidebar_sort_mode(mode);
-                            this.app_settings.save();
+                            this.persist_settings();
                             if this.workspace_search_visible {
                                 this.clear_workspace_search_preview_state();
                                 this.sort_workspace_search_results();
@@ -4938,7 +4938,7 @@ impl EditorView {
                             move |this, _, cx| {
                                 this.file_list.display_mode = mode;
                                 this.app_settings.set_file_list_display_mode(mode);
-                                this.app_settings.save();
+                                this.persist_settings();
                                 this.context_menu = None;
                                 cx.notify();
                             },

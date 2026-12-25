@@ -78,10 +78,19 @@ if (-not $Version) {
     if (-not $Version) { $Version = '0.0.0' }
 }
 
-# Stop a running instance from the install dir so the exe can be replaced.
+# Ask a running instance from the install dir to close so it can flush its
+# session/settings before replacing the executable; force only as a fallback.
 Get-Process -Name 'Moeka' -ErrorAction SilentlyContinue | Where-Object {
     try { $_.Path -eq $InstalledExe } catch { $false }
-} | Stop-Process -Force -ErrorAction SilentlyContinue
+} | ForEach-Object {
+    if ($_.HasExited) { return }
+    $closed = $false
+    try { $closed = $_.CloseMainWindow() } catch {}
+    if (-not ($closed -and $_.WaitForExit(5000))) {
+        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        $null = $_.WaitForExit(2000)
+    }
+}
 
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 Copy-Item -Force $SourceExe $InstalledExe
@@ -111,7 +120,15 @@ $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Moeka
 
 Get-Process -Name 'Moeka' -ErrorAction SilentlyContinue | Where-Object {
     try { $_.Path -eq $ExePath } catch { $false }
-} | Stop-Process -Force -ErrorAction SilentlyContinue
+} | ForEach-Object {
+    if ($_.HasExited) { return }
+    $closed = $false
+    try { $closed = $_.CloseMainWindow() } catch {}
+    if (-not ($closed -and $_.WaitForExit(5000))) {
+        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        $null = $_.WaitForExit(2000)
+    }
+}
 
 if (Test-Path $ShortcutPath) { Remove-Item -Force $ShortcutPath }
 if (Test-Path $UninstallKey) { Remove-Item -Recurse -Force $UninstallKey }
