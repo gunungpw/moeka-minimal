@@ -140,7 +140,7 @@ raw-window-handle = "0.6"
 [target.'cfg(windows)'.dependencies]
 moeka-platform-win = { path = "crates/moeka-platform-win" }
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",
