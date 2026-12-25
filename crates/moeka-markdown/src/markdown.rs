@@ -1514,8 +1514,45 @@ fn parse_decorations_with_options(
 
     // Second pass: detect table lines
     detect_tables(&mut decorations, text, &line_starts, &display_math_ranges);
-    for source_range in display_math_ranges {
-        let line = offset_to_line(source_range.start);
+    apply_table_display_math_and_reference_recovery(
+        &mut decorations,
+        text,
+        &line_starts,
+        &display_math_ranges,
+        &table_reference_definitions,
+    );
+
+    detect_raw_wiki_links(&mut decorations, text, &line_starts);
+    detect_raw_footnote_references(&mut decorations, text, &line_starts);
+    detect_bare_urls(&mut decorations, text, &line_starts);
+    detect_underlines(&mut decorations, text, &line_starts);
+    detect_highlights(&mut decorations, text, &line_starts);
+    detect_superscript_spans(&mut decorations, text, &line_starts);
+    detect_subscript_spans(&mut decorations, text, &line_starts);
+    detect_emoji_shortcodes(&mut decorations, text, &line_starts);
+
+    promote_physical_list_markers(&mut decorations, text, &line_starts);
+
+    repair_blockquote_decorations(&mut decorations, text, &line_starts);
+
+    drop_empty_payloads(&mut decorations);
+
+    decorations
+}
+
+fn apply_table_display_math_and_reference_recovery(
+    decorations: &mut [LineDecoration],
+    text: &str,
+    line_starts: &[usize],
+    display_math_ranges: &[Range<usize>],
+    table_reference_definitions: &Option<Arc<str>>,
+) {
+    let offset_to_line_col = |offset: usize| {
+        let line = offset_to_line(line_starts, offset);
+        (line, offset - line_starts[line])
+    };
+    for source_range in display_math_ranges.iter() {
+        let line = offset_to_line(line_starts, source_range.start);
         let relative = source_range.start - line_starts[line]..source_range.end - line_starts[line];
         if decorations[line].table_info.as_ref().is_some_and(|table| {
             !table.is_front_matter
@@ -1529,8 +1566,8 @@ fn parse_decorations_with_options(
                 .syntax_ranges
                 .retain(|syntax| syntax.range != relative);
             add_inline_math_span(
-                &mut decorations,
-                &line_starts,
+                decorations,
+                line_starts,
                 &offset_to_line_col,
                 source_range.start,
                 source_range.end,
@@ -1538,7 +1575,7 @@ fn parse_decorations_with_options(
             );
         }
     }
-    for decoration in &mut decorations {
+    for decoration in decorations.iter_mut() {
         if decoration
             .table_info
             .as_ref()
@@ -1548,16 +1585,13 @@ fn parse_decorations_with_options(
             recover_table_cell_links(decoration);
         }
     }
+}
 
-    detect_raw_wiki_links(&mut decorations, text, &line_starts);
-    detect_raw_footnote_references(&mut decorations, text, &line_starts);
-    detect_bare_urls(&mut decorations, text, &line_starts);
-    detect_underlines(&mut decorations, text, &line_starts);
-    detect_highlights(&mut decorations, text, &line_starts);
-    detect_superscript_spans(&mut decorations, text, &line_starts);
-    detect_subscript_spans(&mut decorations, text, &line_starts);
-    detect_emoji_shortcodes(&mut decorations, text, &line_starts);
-
+fn promote_physical_list_markers(
+    decorations: &mut [LineDecoration],
+    text: &str,
+    line_starts: &[usize],
+) {
     // CommonMark: an ordered-list marker can only interrupt a paragraph when
     // pulldown-cmark itself recognizes it as a list item. Lines that pulldown
     // left as plain paragraph text (lazy continuations such as
@@ -1576,7 +1610,7 @@ fn parse_decorations_with_options(
             if !current_plain {
                 return false;
             }
-            let previous_content = get_line_content(text, &line_starts, line - 1, line_count);
+            let previous_content = get_line_content(text, line_starts, line - 1, line_count);
             previous.block_type == BlockType::Normal
                 && previous.table_info.is_none()
                 && !previous_content.trim().is_empty()
@@ -1660,18 +1694,18 @@ fn parse_decorations_with_options(
         if (line..=line + 1).any(|candidate| {
             block_recovery_is_protected(
                 &decorations[candidate],
-                get_line_content(text, &line_starts, candidate, decoration_count),
+                get_line_content(text, line_starts, candidate, decoration_count),
             )
         }) {
             continue;
         }
-        let content = get_line_content(text, &line_starts, line, decoration_count);
+        let content = get_line_content(text, line_starts, line, decoration_count);
         let Some((first_marker_start, first_prefix_len)) = physical_unordered_list_prefix(content)
         else {
             continue;
         };
         let next_line = line + 1;
-        let next_content = get_line_content(text, &line_starts, next_line, decorations.len());
+        let next_content = get_line_content(text, line_starts, next_line, decorations.len());
         let Some((next_leading_ws, next_prefix_len)) =
             empty_unordered_list_item_prefix_len(next_content)
         else {
@@ -1706,7 +1740,13 @@ fn parse_decorations_with_options(
             trigger_range: next_leading_ws..next_leading_ws + next_prefix_len,
         });
     }
+}
 
+fn repair_blockquote_decorations(
+    decorations: &mut [LineDecoration],
+    text: &str,
+    line_starts: &[usize],
+) {
     // pulldown-cmark emits no blockquote event for an empty in-progress `> `
     // line. Promote that physical prefix immediately so the editor responds
     // while the user is still typing the quote body.
@@ -1715,7 +1755,7 @@ fn parse_decorations_with_options(
         if decoration.block_type != BlockType::Normal || decoration.table_info.is_some() {
             continue;
         }
-        let content = get_line_content(text, &line_starts, line, decoration_count);
+        let content = get_line_content(text, line_starts, line, decoration_count);
         if block_recovery_is_protected(decoration, content) {
             continue;
         }
@@ -1763,8 +1803,10 @@ fn parse_decorations_with_options(
             );
         }
     }
+}
 
-    for decoration in &mut decorations {
+fn drop_empty_payloads(decorations: &mut [LineDecoration]) {
+    for decoration in decorations.iter_mut() {
         if decoration
             .payload
             .as_deref()
@@ -1773,7 +1815,6 @@ fn parse_decorations_with_options(
             decoration.payload = None;
         }
     }
-    decorations
 }
 
 fn recover_table_cell_links(row: &mut LineDecoration) {

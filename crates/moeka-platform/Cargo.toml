@@ -16,7 +16,22 @@ gpui-test-support = []
 
 [dependencies]
 anyhow = "1"
-image = "0.25"
+image = { version = "0.25", default-features = false, features = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "tga",
+  "tiff",
+  "webp",
+] }
 moeka-fs = { path = "../moeka-fs" }
 moeka-i18n = { path = "../moeka-i18n" }
 percent-encoding = "2"

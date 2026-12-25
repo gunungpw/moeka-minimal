@@ -2092,59 +2092,6 @@ pub fn is_auto_closing_delimiter(input: &str) -> bool {
     )
 }
 
-fn auto_paired_delimiter_matches(open: char, close: char) -> bool {
-    matches!(
-        (open, close),
-        ('[', ']')
-            | ('{', '}')
-            | ('(', ')')
-            | ('<', '>')
-            | ('"', '"')
-            | ('\'', '\'')
-            | ('［', '］')
-            | ('【', '】')
-            | ('｛', '｝')
-            | ('（', '）')
-            | ('＜', '＞')
-            | ('《', '》')
-            | ('〈', '〉')
-            | ('「', '」')
-            | ('『', '』')
-            | ('＂', '＂')
-            | ('＇', '＇')
-            | ('“', '”')
-            | ('‘', '’')
-    )
-}
-
-fn auto_paired_backspace_range(text: &str, cursor: Cursor) -> Option<Range<usize>> {
-    if cursor.has_selection() {
-        return None;
-    }
-    let offset = cursor.offset;
-    if offset >= 2
-        && text.get(offset - 2..offset) == Some("[[")
-        && text.get(offset..offset + 2) == Some("]]")
-    {
-        return Some(offset - 2..offset + 2);
-    }
-    let (start, open) = text.get(..offset)?.char_indices().next_back()?;
-    let close = text.get(offset..)?.chars().next()?;
-    auto_paired_delimiter_matches(open, close).then_some(start..offset + close.len_utf8())
-}
-
-fn clamp_ime_offset(buffer: &Buffer, offset: usize, cumulative_delta: isize) -> usize {
-    buffer.clamp_grapheme_offset(apply_offset_delta(offset, cumulative_delta))
-}
-
-fn source_offset_in_code_context(
-    buffer: &Buffer,
-    offset: usize,
-    context_cache: &mut SourceContextCache,
-) -> bool {
-    source_input_context(buffer, offset, context_cache) != SourceInputContext::Markdown
-}
-
 pub fn code_fence_enter_closer(text: &str, line: usize, pending: bool) -> Option<String> {
     if pending {
         markdown::unclosed_code_fence_marker(text.lines().nth(line)?, 0)

@@ -1,6 +1,6 @@
 # Plan: extract quick-open scoring into moeka-search
 
-- Status: in progress (working tree; not committed)
+- Status: done (landed in `main`; archived)
 - Scope: move the free core of editor/quick_open.rs (file
   collection walk, recent-files ranking, wiki-link collectors,
   fuzzy + pinyin scoring) into crates/moeka-search/src/

@@ -1,6 +1,7 @@
 use moeka_fs::local::native as fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::atomic_write::atomic_write;
 use crate::config_paths;
@@ -16,7 +17,7 @@ pub const MAX_HISTORY_TEXT_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EditorSnapshot {
-    pub text: String,
+    pub text: Arc<str>,
     pub cursor_offset: usize,
     pub cursor_anchor: usize,
     pub scroll_offset: f32,
@@ -56,7 +57,7 @@ pub enum HistoryEntry {
 
 fn snapshot_from_view(text: String, view: &SnapshotViewState) -> EditorSnapshot {
     EditorSnapshot {
-        text,
+        text: text.into(),
         cursor_offset: view.cursor_offset,
         cursor_anchor: view.cursor_anchor,
         scroll_offset: view.scroll_offset,
@@ -152,7 +153,7 @@ fn pop_entry(stack: &mut Vec<HistoryEntry>, live: &EditorSnapshot) -> Option<Edi
                 debug_assert!(false, "history delta out of sync with live buffer");
                 return None;
             }
-            let mut text = live.text.clone();
+            let mut text = live.text.to_string();
             text.replace_range(*start..end, deleted_text);
             let snapshot = snapshot_from_view(text, view);
             stack.pop();
@@ -161,7 +162,7 @@ fn pop_entry(stack: &mut Vec<HistoryEntry>, live: &EditorSnapshot) -> Option<Edi
         HistoryEntry::Transaction {
             edits, before_view, ..
         } => {
-            let mut text = live.text.clone();
+            let mut text = live.text.to_string();
             for edit in edits.iter().rev() {
                 let end = edit.start + edit.inserted_text.len();
                 if end > text.len()
@@ -209,7 +210,7 @@ fn decode_stack(entries: &[HistoryEntry]) -> io::Result<Vec<EditorSnapshot>> {
                         moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                     ));
                 }
-                let mut text = base.text.clone();
+                let mut text = base.text.to_string();
                 text.replace_range(*start..end, deleted_text);
                 snapshot_from_view(text, view)
             }
@@ -222,7 +223,7 @@ fn decode_stack(entries: &[HistoryEntry]) -> io::Result<Vec<EditorSnapshot>> {
                         moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
                     )
                 })?;
-                let mut text = base.text.clone();
+                let mut text = base.text.to_string();
                 for edit in edits.iter().rev() {
                     let end = edit.start + edit.inserted_text.len();
                     if end > text.len()
@@ -316,7 +317,7 @@ impl TabHistory {
             else {
                 unreachable!()
             };
-            let mut text = current.text.clone();
+            let mut text = current.text.to_string();
             for edit in edits.iter().rev() {
                 let end = edit.start + edit.inserted_text.len();
                 if end > text.len()
@@ -389,7 +390,7 @@ impl TabHistory {
             else {
                 unreachable!()
             };
-            let mut text = current.text.clone();
+            let mut text = current.text.to_string();
             for edit in edits {
                 let end = edit.start + edit.deleted_text.len();
                 if end > text.len() || text.get(edit.start..end) != Some(edit.deleted_text.as_str())
@@ -675,10 +676,10 @@ fn apply_edit(
             moeka_i18n::runtime::RuntimeText::InvalidHistory.to_string(),
         ));
     }
-    let mut text = base.text.clone();
+    let mut text = base.text.to_string();
     text.replace_range(start..end, inserted_text);
     Ok(EditorSnapshot {
-        text,
+        text: text.into(),
         cursor_offset: after_view.cursor_offset,
         cursor_anchor: after_view.cursor_anchor,
         scroll_offset: after_view.scroll_offset,
@@ -767,7 +768,7 @@ mod tests {
 
     fn snapshot(text: &str, cursor_offset: usize) -> EditorSnapshot {
         EditorSnapshot {
-            text: text.to_string(),
+            text: text.into(),
             cursor_offset,
             cursor_anchor: cursor_offset,
             scroll_offset: cursor_offset as f32,
@@ -826,7 +827,7 @@ mod tests {
 
         assert_eq!(history.undo_stack.len(), MAX_HISTORY_ENTRIES);
         let decoded = decode_stack(&history.undo_stack).unwrap();
-        assert_eq!(decoded[0].text, "v4");
+        assert_eq!(decoded[0].text.as_ref(), "v4");
     }
 
     #[test]

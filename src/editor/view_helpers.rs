@@ -559,7 +559,7 @@ pub(super) fn builtin_welcome_tab(ui_language: UiLanguage) -> OpenTab {
         source_mode: false,
         source_word_wrap: true,
         snapshot: EditorSnapshot {
-            text: initial_text,
+            text: initial_text.into(),
             cursor_offset: first_line_end,
             cursor_anchor: first_line_end,
             scroll_offset: 0.0,

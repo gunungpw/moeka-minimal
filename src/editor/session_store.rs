@@ -2,7 +2,7 @@ use moeka_fs::local::native as fs;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use crate::platform::fs_task;
@@ -35,7 +35,7 @@ impl WorkspaceAccess {
 
 struct PendingTabRestore {
     record: TabSessionRecord,
-    initial_text: String,
+    initial_text: Arc<str>,
     loading: bool,
 }
 
@@ -183,7 +183,7 @@ fn legacy_multi_root_session_restores_only_the_notes_folder(cx: &mut gpui::TestA
                 path: Some(root.join(format!("draft-{index}.md"))),
                 file_kind: Some("markdown".into()),
                 recovery: TabRecoveryState {
-                    text: Some(format!("draft-{number}-{index}")),
+                    text: Some(format!("draft-{number}-{index}").into()),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -440,7 +440,7 @@ fn restore_session_config(
                 .all_tabs()
                 .find(|tab| tab.id == record.id)
                 .map(|tab| tab.snapshot.text.clone())
-                .unwrap_or_default();
+                .unwrap_or_else(|| Arc::from(""));
             editor.session_restore.pending.insert(
                 record.id.clone(),
                 PendingTabRestore {
@@ -996,9 +996,9 @@ fn restore_tab_metadata(record: &TabSessionRecord, ui_language: UiLanguage) -> O
     };
     let text = record.recovery.text.clone().unwrap_or_else(|| {
         if record.id == WELCOME_TAB_ID {
-            default_document_text(ui_language)
+            Arc::from(default_document_text(ui_language))
         } else {
-            String::new()
+            Arc::from("")
         }
     });
     let snapshot = snapshot_for_record(record, text);
@@ -1049,7 +1049,7 @@ fn restore_tab_from_record(record: &TabSessionRecord, ui_language: UiLanguage) -
     Some(tab)
 }
 
-fn snapshot_for_record(record: &TabSessionRecord, text: String) -> EditorSnapshot {
+fn snapshot_for_record(record: &TabSessionRecord, text: Arc<str>) -> EditorSnapshot {
     EditorSnapshot {
         cursor_offset: record.view.cursor_offset.min(text.len()),
         cursor_anchor: record.view.cursor_anchor.min(text.len()),
@@ -1113,7 +1113,9 @@ fn load_restored_tab(
         .zip(record.path.as_deref())
         .and_then(|(bytes, path)| {
             let (snapshot, source_kind) = load_file_snapshot(path, bytes);
-            source_kind.supports_text_buffer().then_some(snapshot.text)
+            source_kind
+                .supports_text_buffer()
+                .then_some(snapshot.text.to_string())
         });
     history.saved_text = source_text.filter(|source_text| {
         !is_dirty
@@ -1240,7 +1242,8 @@ fn resolve_snapshot(
         None if record.id == super::WELCOME_TAB_ID
             && file_kind.is_some_and(FileKind::supports_text_buffer) =>
         {
-            let text = recovery_text.unwrap_or_else(|| super::default_document_text(ui_language));
+            let text = recovery_text
+                .unwrap_or_else(|| Arc::from(super::default_document_text(ui_language)));
             let snapshot = EditorSnapshot {
                 cursor_offset: record.view.cursor_offset.min(text.len()),
                 cursor_anchor: record.view.cursor_anchor.min(text.len()),
@@ -1256,7 +1259,7 @@ fn resolve_snapshot(
             Some((None, snapshot, has_recovery_text))
         }
         None if file_kind.is_some_and(FileKind::supports_text_buffer) => Some({
-            let text = recovery_text.unwrap_or_default();
+            let text = recovery_text.unwrap_or_else(|| Arc::from(""));
             let snapshot = EditorSnapshot {
                 cursor_offset: record.view.cursor_offset.min(text.len()),
                 cursor_anchor: record.view.cursor_anchor.min(text.len()),
@@ -1285,7 +1288,7 @@ fn load_file_snapshot(path: &Path, bytes: &[u8]) -> (EditorSnapshot, FileKind) {
     let first_line_end = text.find('\n').unwrap_or(text.len());
     (
         EditorSnapshot {
-            text,
+            text: text.into(),
             cursor_offset: first_line_end,
             cursor_anchor: first_line_end,
             scroll_offset: 0.0,
@@ -1352,7 +1355,7 @@ fn settings_tab(id: String, language: UiLanguage) -> OpenTab {
         source_mode: false,
         source_word_wrap: true,
         snapshot: EditorSnapshot {
-            text: String::new(),
+            text: String::new().into(),
             cursor_offset: 0,
             cursor_anchor: 0,
             scroll_offset: 0.0,
@@ -1474,7 +1477,7 @@ mod tests {
         assert!(!tab.file_kind.as_ref().unwrap().supports_text_buffer());
         let pending = PendingTabRestore {
             record: record.clone(),
-            initial_text: String::new(),
+            initial_text: String::new().into(),
             loading: true,
         };
         assert_eq!(pending_tab_to_record(&tab, &pending), record);
@@ -1589,7 +1592,7 @@ mod tests {
         let file_kind = tab.file_kind.clone();
         let pending = PendingTabRestore {
             record: record.clone(),
-            initial_text: String::new(),
+            initial_text: String::new().into(),
             loading: true,
         };
         for source_mode in [true, false] {
@@ -1622,7 +1625,7 @@ mod tests {
         let mut tab = restore_tab_metadata(&record, UiLanguage::English).unwrap();
         let pending = PendingTabRestore {
             record: record.clone(),
-            initial_text: String::new(),
+            initial_text: String::new().into(),
             loading: true,
         };
         tab.source_mode = true;
@@ -1703,7 +1706,7 @@ mod tests {
         let loaded = load_restored_tab(&record, UiLanguage::English).unwrap();
         assert!(loaded.path.is_none());
         assert!(loaded.is_dirty);
-        assert_eq!(loaded.snapshot.text, "unsaved draft");
+        assert_eq!(loaded.snapshot.text.as_ref(), "unsaved draft");
         assert!(loaded.file_kind.supports_text_buffer());
         assert_eq!(loaded.recovery.source_path, Some(path));
     }
@@ -1713,7 +1716,7 @@ mod tests {
         let mut tab = super::super::builtin_welcome_tab(UiLanguage::English);
         assert!(is_placeholder_welcome_tab(&tab));
         tab.is_dirty = true;
-        tab.recovery.text = Some("unsaved welcome edit".to_string());
+        tab.recovery.text = Some("unsaved welcome edit".into());
         assert!(!is_placeholder_welcome_tab(&tab));
     }
 
@@ -1740,7 +1743,7 @@ mod tests {
 
     fn snapshot(text: &str, cursor_offset: usize) -> EditorSnapshot {
         EditorSnapshot {
-            text: text.to_string(),
+            text: text.into(),
             cursor_offset,
             cursor_anchor: cursor_offset,
             scroll_offset: cursor_offset as f32,
@@ -1771,7 +1774,7 @@ mod tests {
                 extra_cursors: vec![(80, 70)],
             },
             recovery: TabRecoveryState {
-                text: recovery_text.map(str::to_string),
+                text: recovery_text.map(|text| text.into()),
                 source_path,
                 source_content_hash: None,
             },
@@ -1812,7 +1815,7 @@ mod tests {
                 source_mode: false,
                 source_word_wrap: true,
                 snapshot: EditorSnapshot {
-                    text: String::new(),
+                    text: String::new().into(),
                     cursor_offset: 0,
                     cursor_anchor: 0,
                     scroll_offset: 0.0,
@@ -1895,7 +1898,7 @@ mod tests {
         let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
 
         assert_eq!(restored.path, Some(source_path));
-        assert_eq!(restored.snapshot.text, "recovered draft");
+        assert_eq!(restored.snapshot.text.as_ref(), "recovered draft");
         assert_eq!(restored.snapshot.cursor_offset, "recovered draft".len());
         assert_eq!(restored.snapshot.cursor_anchor, "recovered draft".len());
         assert_eq!(
@@ -1917,7 +1920,7 @@ mod tests {
         let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
 
         assert_eq!(restored.path, Some(source_path));
-        assert_eq!(restored.snapshot.text, "inline draft");
+        assert_eq!(restored.snapshot.text.as_ref(), "inline draft");
         assert!(restored.is_dirty);
         assert_eq!(restored.recovery.text.as_deref(), Some("inline draft"));
     }
@@ -1931,7 +1934,7 @@ mod tests {
         let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
 
         assert_eq!(restored.path, None);
-        assert_eq!(restored.snapshot.text, "unsaved work");
+        assert_eq!(restored.snapshot.text.as_ref(), "unsaved work");
         assert!(restored.is_dirty);
         assert_eq!(restored.recovery.source_path, Some(source_path));
         assert_eq!(restored.recovery.text.as_deref(), Some("unsaved work"));
@@ -1947,7 +1950,7 @@ mod tests {
             let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
 
             assert!(restored.path.is_none());
-            assert_eq!(restored.snapshot.text, text);
+            assert_eq!(restored.snapshot.text.as_ref(), text.as_str());
             assert!(restored.is_dirty);
             assert_eq!(restored.recovery.text.as_deref(), Some(text.as_str()));
         }
@@ -1963,7 +1966,7 @@ mod tests {
         let restored = restore_tab_from_record(&record, UiLanguage::English).unwrap();
 
         assert_eq!(restored.path, Some(source_path));
-        assert_eq!(restored.snapshot.text, "saved contents");
+        assert_eq!(restored.snapshot.text.as_ref(), "saved contents");
         assert!(!restored.is_dirty);
         assert_eq!(restored.recovery, TabRecoveryState::default());
     }
@@ -1993,7 +1996,7 @@ mod tests {
         assert!(loaded.path.is_none());
         assert!(loaded.is_dirty);
         assert!(loaded.history.saved_text.is_none());
-        assert_eq!(loaded.snapshot.text, "unsaved draft");
+        assert_eq!(loaded.snapshot.text.as_ref(), "unsaved draft");
         assert_eq!(loaded.recovery.source_path.as_ref(), Some(&source_path));
         assert_eq!(
             fs::read_to_string(source_path).unwrap(),
@@ -2013,7 +2016,7 @@ mod tests {
 
         assert_eq!(restored.path, None);
         assert_eq!(restored.recovery.source_path, Some(source_path.clone()));
-        assert_eq!(restored.snapshot.text, "unsaved draft");
+        assert_eq!(restored.snapshot.text.as_ref(), "unsaved draft");
         assert_eq!(fs::read_to_string(source_path).unwrap(), "external edit");
     }
 
@@ -2048,7 +2051,10 @@ mod tests {
 
         assert_eq!(restored.len(), 8);
         for (index, tab) in restored.iter().enumerate() {
-            assert_eq!(tab.snapshot.text, format!("draft {index}"));
+            assert_eq!(
+                tab.snapshot.text.as_ref(),
+                format!("draft {index}").as_str()
+            );
             assert!(tab.is_dirty);
         }
     }

@@ -428,7 +428,7 @@ impl EditorView {
         };
 
         self.format_table_source_before_ime_commit();
-        let changed = snapshot.text != self.buffer.text()
+        let changed = snapshot.text.as_ref() != self.buffer.text()
             || snapshot.cursor_offset != self.cursor.offset
             || snapshot.cursor_anchor != self.cursor.anchor
             || snapshot.extra_cursors

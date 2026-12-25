@@ -24,7 +24,7 @@ pub fn refresh_clean_snapshot(
     is_dirty: bool,
     new_text: String,
 ) -> bool {
-    if is_dirty || snapshot.text == new_text {
+    if is_dirty || snapshot.text.as_ref() == new_text {
         return false;
     }
     let clamp = |offset: usize| new_text.floor_char_boundary(offset.min(new_text.len()));
@@ -34,7 +34,7 @@ pub fn refresh_clean_snapshot(
         *offset = clamp(*offset);
         *anchor = clamp(*anchor);
     }
-    snapshot.text = new_text;
+    snapshot.text = new_text.into();
     true
 }
 
@@ -1320,7 +1320,7 @@ mod tests {
         ));
         assert_eq!(snapshot, before);
         assert!(refresh_clean_snapshot(&mut snapshot, false, "disk".into()));
-        assert_eq!(snapshot.text, "disk");
+        assert_eq!(snapshot.text.as_ref(), "disk");
         assert_eq!(snapshot.cursor_offset, 4);
         assert_eq!(snapshot.cursor_anchor, 4);
         assert_eq!(snapshot.scroll_offset, 80.0);
@@ -1377,7 +1377,7 @@ mod tests {
                 moeka_fs::local::native::read_to_string(path).unwrap()
             ));
         }
-        assert_eq!(snapshot.text, "new before registration");
+        assert_eq!(snapshot.text.as_ref(), "new before registration");
     }
 
     #[cfg(unix)]

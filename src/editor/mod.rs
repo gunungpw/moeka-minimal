@@ -666,6 +666,12 @@ impl EditorView {
         Self::new_with_mode(cx, false, None, true)
     }
 
+    /// Cold-start constructor that reuses settings already read in `main`,
+    /// avoiding repeated synchronous YAML reads before the first frame.
+    pub(crate) fn new_with_startup_settings(cx: &mut Context<Self>, settings: AppSettings) -> Self {
+        Self::new_with_mode_and_settings(cx, false, None, true, Some(settings))
+    }
+
     pub(crate) fn new_without_session(cx: &mut Context<Self>) -> Self {
         Self::new_with_mode(cx, false, None, false)
     }
@@ -676,10 +682,20 @@ impl EditorView {
         initial_text: Option<&str>,
         restore_session: bool,
     ) -> Self {
+        Self::new_with_mode_and_settings(cx, detached, initial_text, restore_session, None)
+    }
+
+    fn new_with_mode_and_settings(
+        cx: &mut Context<Self>,
+        detached: bool,
+        initial_text: Option<&str>,
+        restore_session: bool,
+        settings: Option<AppSettings>,
+    ) -> Self {
         let sidebar_root = PathBuf::new();
         let expanded_dirs = HashSet::new();
         let sidebar_error = None;
-        let app_settings = AppSettings::load();
+        let app_settings = settings.unwrap_or_else(AppSettings::load);
         let runtime_profiler = if detached {
             None
         } else {
@@ -2256,7 +2272,9 @@ impl EditorView {
                     && contents
                         .get(*candidate)
                         .and_then(file_watch::FileObservation::bytes)
-                        .is_some_and(|bytes| String::from_utf8_lossy(bytes) == expected)
+                        .is_some_and(|bytes| {
+                            String::from_utf8_lossy(bytes).as_ref() == expected.as_ref()
+                        })
             }) else {
                 continue;
             };
@@ -2468,7 +2486,7 @@ impl EditorView {
                                         ) {
                                             tab.heading_title_cache.get_mut().take();
                                             tab.history.saved_text =
-                                                Some(tab.snapshot.text.clone());
+                                                Some(tab.snapshot.text.to_string());
                                             needs_notify = true;
                                             active_tab_needs_reload |=
                                                 active_tab_id.as_deref() == Some(tab.id.as_str());
@@ -2924,9 +2942,10 @@ impl EditorView {
                             }
                             let unchanged =
                                 if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
-                                    editor.buffer.text() == saved_text
+                                    editor.buffer.text() == saved_text.as_ref()
                                 } else {
-                                    editor.tab_state.tabs[index].snapshot.text == saved_text
+                                    editor.tab_state.tabs[index].snapshot.text.as_ref()
+                                        == saved_text.as_ref()
                                 };
                             if original_path.is_none() {
                                 editor.tab_state.tabs[index].path = Some(path.clone());
@@ -2936,7 +2955,7 @@ impl EditorView {
                                 }
                             }
                             editor.tab_state.tabs[index].history.saved_text =
-                                Some(saved_text.clone());
+                                Some(saved_text.to_string());
                             editor.refresh_line_diff();
                             if !unchanged {
                                 editor.tab_state.tabs[index].is_dirty = true;
@@ -5627,7 +5646,7 @@ impl EditorView {
 
     pub(crate) fn current_snapshot(&self) -> EditorSnapshot {
         EditorSnapshot {
-            text: self.buffer.text().to_string(),
+            text: Arc::from(self.buffer.text()),
             cursor_offset: self.cursor.offset,
             cursor_anchor: self.cursor.anchor,
             scroll_offset: self.scroll_offset,
@@ -6872,3 +6891,5 @@ pub(crate) use moeka_fs::search::should_skip_path;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) static RUNTIME_LANGUAGE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

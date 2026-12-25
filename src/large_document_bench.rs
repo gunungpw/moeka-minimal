@@ -69,7 +69,8 @@ fn complex_document() -> String {
 fn rss_bytes(system: &mut System) -> u64 {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[Pid::from_u32(std::process::id())]),
-        ProcessRefreshKind::new().with_memory(),
+        true,
+        ProcessRefreshKind::nothing().with_memory(),
     );
     system
         .process(Pid::from_u32(std::process::id()))
@@ -84,7 +85,7 @@ fn elapsed_ms(start: Instant) -> f64 {
 #[test]
 #[ignore = "2M-line release benchmark; run explicitly with --ignored --nocapture"]
 fn two_million_line_markdown_core_benchmark() {
-    let mut system = System::new();
+    let mut system = System::new().expect("sysinfo");
     let rss_start = rss_bytes(&mut system);
 
     let generate_started = Instant::now();
@@ -147,7 +148,7 @@ fn two_million_line_markdown_core_benchmark() {
 #[test]
 #[ignore = "2M-line lazy viewport benchmark; run explicitly with --ignored --nocapture"]
 fn two_million_line_lazy_markdown_benchmark() {
-    let mut system = System::new();
+    let mut system = System::new().expect("sysinfo");
     let document = complex_document();
     let buffer = Buffer::from_text(&document);
     let rss_buffer = rss_bytes(&mut system);

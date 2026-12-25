@@ -136,7 +136,7 @@ impl OpenTab {
 
     pub(super) fn set_snapshot_text(&mut self, text: String) {
         self.heading_title_cache.get_mut().take();
-        self.snapshot.text = text;
+        self.snapshot.text = text.into();
     }
 }
 

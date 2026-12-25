@@ -15,7 +15,22 @@ tempfile = "3"
 libc = "0.2"
 moeka-fs = { path = "../moeka-fs" }
 opener = { version = "0.8", features = ["reveal"] }
-image = "0.25"
+image = { version = "0.25", default-features = false, features = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "tga",
+  "tiff",
+  "webp",
+] }
 libloading = "0.8"
 moeka-i18n = { path = "../moeka-i18n" }
 moeka-platform = { path = "../moeka-platform" }

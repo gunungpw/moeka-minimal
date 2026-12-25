@@ -4008,21 +4008,21 @@ impl EditorView {
             if editor.tab_state.tabs[index].path.as_deref() != Some(path) {
                 return;
             }
-            editor.tab_state.tabs[index].history.saved_text = Some(saved_snapshot.text.clone());
+            editor.tab_state.tabs[index].history.saved_text = Some(saved_snapshot.text.to_string());
             editor.refresh_line_diff();
             let current_text = if editor.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 editor.buffer.text()
             } else {
                 &editor.tab_state.tabs[index].snapshot.text
             };
-            if current_text != saved_snapshot.text {
+            if current_text != saved_snapshot.text.as_ref() {
                 editor.tab_state.tabs[index].recovery.source_content_hash =
                     Some(file_ops::content_hash(saved_snapshot.text.as_bytes()));
                 return;
             }
             editor.tab_state.tabs[index].is_dirty = false;
             // A save acknowledges bytes, not an older cursor or scroll position.
-            editor.tab_state.tabs[index].set_snapshot_text(saved_snapshot.text.clone());
+            editor.tab_state.tabs[index].set_snapshot_text(saved_snapshot.text.to_string());
             editor.clear_temp_file_for_tab(tab_id);
             editor.persist_saved_tab_history(tab_id, path, &saved_snapshot, cx);
         });
@@ -4231,7 +4231,7 @@ impl EditorView {
                     let unchanged = if editor.tab_state.active_tab_id.as_deref() == Some(&tab_id) {
                         editor.buffer.text() == contents_for_kind
                     } else {
-                        editor.tab_state.tabs[index].snapshot.text == contents_for_kind
+                        editor.tab_state.tabs[index].snapshot.text.as_ref() == contents_for_kind
                     };
                     editor.tab_state.tabs[index].path = Some(path.clone());
                     editor.tab_state.tabs[index].title = EditorView::title_for_path(&path);

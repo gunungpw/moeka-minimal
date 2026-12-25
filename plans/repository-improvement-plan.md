@@ -2,9 +2,18 @@
 
 - Status: Phases 0–1 done 2026-12-10; Phase 2 structure work landed
   2026-12-11 (domain splits + crate extractions, 17 workspace crates;
-  see §5 addendum). Remainder: `element.rs` internal paint split,
-  `helpers.rs` audit, `source_edit` severing, vendored-GPUI re-audit at
-  the next upstream release.
+  see §5 addendum). Phase 1 error visibility/unwrap hardening/fold-search
+  coverage landed 2026-12-16 (`87ffd1d`); trailing extraction plans
+  (`source_edit`, `code_commands`, `quick_open`, `embedded_editor`) are
+  archived. Remainder: `element.rs` internal paint split,
+  `helpers.rs` audit, vendored-GPUI re-audit at the next upstream release.
+  2026-12-25 optimization pass (working tree): AVIF/rav1e feature removed
+  from `image` (AVIF stays native), `sysinfo` narrowed to `system` and moved
+  to dev-dependencies for benchmarks, root `pinyin` and unused `windows`
+  deps removed, Windows deps aligned on `windows 0.62`, session/recovery
+  document text shared via `Arc<str>`, startup settings loaded once, padded
+  Dock icon pre-baked, `dist` profile (thin LTO, 1 CGU) wired into packaging,
+  parser post-processing split into focused helpers.
 - Baseline: `main` @ `009dc4c`, clean worktree, v0.1.41 (`Cargo.toml`);
   current head `924e15d` plus the attachments extraction (v0.1.42)
 - Companion: `plans/simple-markdown-notetaking.md` (the simplification program

@@ -1,6 +1,6 @@
 # Plan: extract code_commands core into moeka-markdown
 
-- Status: in progress (working tree; not committed)
+- Status: done (landed in `main`; archived)
 - Scope: move the pure free-function core of
   editor/code_commands.rs (unindent width, comment-style
   detection, line comment edits, join-lines planning, selected

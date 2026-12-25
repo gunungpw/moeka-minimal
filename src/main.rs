@@ -315,12 +315,23 @@ fn disable_gpui_content_view_window_drag(ns_view: *mut objc::runtime::Object) {
     }
 }
 
-fn editor_window_options(cx: &App) -> WindowOptions {
+fn editor_window_options(
+    cx: &App,
+    startup_settings: Option<&editor::AppSettings>,
+) -> WindowOptions {
     #[cfg(target_os = "macos")]
-    let traffic_light_position =
-        EditorView::traffic_light_position_for_ui_scale(editor::AppSettings::load().ui_scale);
+    let traffic_light_position = {
+        let ui_scale = startup_settings.map_or_else(
+            || editor::AppSettings::load().ui_scale,
+            |settings| settings.ui_scale,
+        );
+        EditorView::traffic_light_position_for_ui_scale(ui_scale)
+    };
     #[cfg(not(target_os = "macos"))]
-    let traffic_light_position = point(px(10.0), px(10.0));
+    let traffic_light_position = {
+        let _ = startup_settings;
+        point(px(10.0), px(10.0))
+    };
     #[cfg(target_os = "linux")]
     let app_id = Some("app.moeka.moeka".into());
     #[cfg(not(target_os = "linux"))]
@@ -389,13 +400,17 @@ async fn open_editor_window(
     cx: &mut AsyncApp,
     options: WindowOptions,
     restore_session: bool,
+    startup_settings: Option<editor::AppSettings>,
 ) -> anyhow::Result<WindowHandle<EditorView>> {
     let task = cx.update(|cx| {
         cx.open_window(options, move |window, cx| {
             configure_editor_window(window, true);
             let view = cx.new(move |cx| {
                 if restore_session {
-                    EditorView::new(cx)
+                    match startup_settings {
+                        Some(settings) => EditorView::new_with_startup_settings(cx, settings),
+                        None => EditorView::new(cx),
+                    }
                 } else {
                     EditorView::new_without_session(cx)
                 }
@@ -458,9 +473,9 @@ fn open_external_paths(
         cx.activate(true);
         return Ok(());
     }
-    let options = editor_window_options(cx);
+    let options = editor_window_options(cx, None);
     cx.spawn(
-        async move |cx| match open_editor_window(cx, options, false).await {
+        async move |cx| match open_editor_window(cx, options, false, None).await {
             Ok(handle) => {
                 if let Err(error) = handle.update(cx, |editor, _window, cx| {
                     let entity = cx.entity();
@@ -513,9 +528,9 @@ fn dispatch_menu_without_window(action: &dyn Action, cx: &mut App) {
         return;
     }
     let action = action.boxed_clone();
-    let options = editor_window_options(cx);
+    let options = editor_window_options(cx, None);
     cx.spawn(
-        async move |cx| match open_editor_window(cx, options, false).await {
+        async move |cx| match open_editor_window(cx, options, false, None).await {
             Ok(handle) => {
                 if let Err(error) = handle.update(cx, |_, window, _| {
                     window.on_next_frame(move |window, cx| window.dispatch_action(action, cx));
@@ -548,7 +563,8 @@ fn binding(
 
 fn main() {
     install_panic_logger();
-    i18n::runtime::set_language(editor::AppSettings::load().ui_language());
+    let startup_settings = editor::AppSettings::load();
+    i18n::runtime::set_language(startup_settings.ui_language());
 
     let launch_paths = launch_paths_from_args();
     #[cfg(windows)]
@@ -606,9 +622,9 @@ fn main() {
             if let Some(window) = existing_editor_window(cx) {
                 restore_window(window.into(), cx);
             } else {
-                let options = editor_window_options(cx);
+                let options = editor_window_options(cx, None);
                 cx.spawn(async move |cx| {
-                    if let Err(error) = open_editor_window(cx, options, false).await {
+                    if let Err(error) = open_editor_window(cx, options, false, None).await {
                         log_error!("failed to reopen main window: {error:#}");
                     }
                 })
@@ -1275,9 +1291,10 @@ fn main() {
         #[cfg(target_os = "macos")]
         let pending_paths_for_window = pending_open_paths.clone();
         // Preserve crash recovery on cold start; forwarded requests never restore a second session.
-        let options = editor_window_options(cx);
+        let options = editor_window_options(cx, Some(&startup_settings));
+        let startup_settings_for_window = startup_settings.clone();
         cx.spawn(async move |cx| {
-            let window = open_editor_window(cx, options, true)
+            let window = open_editor_window(cx, options, true, Some(startup_settings_for_window))
                 .await
                 .expect("failed to open main window");
             let view = window.entity(cx).expect("main editor window must be alive");
@@ -1393,5 +1410,17 @@ mod macos_file_open_tests {
         // missing icon on Windows.
         assert!(embedded_asset(crate::editor::LOGO_SVG_PATH).is_some());
         assert!(embedded_asset("assets/icons/filetree/star.svg").is_some());
+    }
+
+    #[test]
+    fn embedded_dock_icon_is_padded_transparent_png() {
+        let png =
+            embedded_asset("assets/icons/app/dock-padded.png").expect("embedded padded Dock icon");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let icon = image::load_from_memory(png).expect("valid PNG").to_rgba8();
+        assert_eq!(icon.dimensions(), (1024, 1024));
+        assert_eq!(icon.get_pixel(0, 0)[3], 0);
+        assert_eq!(icon.get_pixel(1023, 1023)[3], 0);
+        assert!(icon.get_pixel(512, 512)[3] > 0);
     }
 }

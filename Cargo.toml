@@ -76,17 +76,30 @@ pulldown-cmark = { version = "0.13.0", default-features = false, features = [
   "html",
 ] }
 unicode-segmentation = "1.10"
-image = "0.25"
+image = { version = "0.25", default-features = false, features = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "tga",
+  "tiff",
+  "webp",
+] }
 notify = "8"
 rfd = "0.18"
 regex = "1"
 percent-encoding = "2"
 directories = "6"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
-sysinfo = "0.31.4"
-pinyin = "0.11"
 trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 resvg = { version = "0.49", default-features = false, features = [
@@ -100,6 +113,10 @@ usvg = { version = "0.49", default-features = false, features = [
   "memmap-fonts",
 ] }
 tempfile = "3"
+
+[dev-dependencies]
+# Used by the ignored large-document benchmarks in src/large_document_bench.rs.
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -123,14 +140,6 @@ raw-window-handle = "0.6"
 [target.'cfg(windows)'.dependencies]
 moeka-platform-win = { path = "crates/moeka-platform-win" }
 raw-window-handle = "0.6"
-windows = { version = "0.61", features = [
-  "Win32_Graphics_Imaging",
-  "Win32_System_Com",
-  "Win32_System_Com_StructuredStorage",
-  "Win32_System_LibraryLoader",
-  "Win32_UI_WindowsAndMessaging",
-  "Win32_UI_Shell",
-] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
@@ -156,14 +165,27 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+# Dependencies do not need DWARF/PDB debug info locally; dropping it cuts
+# compile/link time and target/ size for the optimized dependency graph.
+debug = false
 
-# Release builds are used for both daily runs and macOS packages. Dependencies
-# remain fully optimized; only the application crate favors compile speed.
+# Fast local release builds for daily runs; packaging uses [profile.dist].
+# Dependencies remain fully optimized; only the application crate favors
+# compile speed.
 [profile.release]
 lto = false
 codegen-units = 16
 incremental = true
 strip = true
+
+# Shippable builds: thin LTO and a single codegen unit trade build time for
+# runtime performance and a smaller binary. Packaging targets build this
+# profile; local `cargo build --release` stays fast to iterate on.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+incremental = false
 
 [profile.profiling]
 inherits = "release"

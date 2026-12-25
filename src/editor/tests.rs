@@ -629,14 +629,14 @@ fn local_history_transaction_records_multiple_buffer_edits() {
     let edits = buffer.finish_edit_recording();
 
     let before = super::EditorSnapshot {
-        text: "alpha\nbeta\n".to_string(),
+        text: "alpha\nbeta\n".into(),
         cursor_offset: 0,
         cursor_anchor: 0,
         scroll_offset: 0.0,
         extra_cursors: Vec::new(),
     };
     let after = super::EditorSnapshot {
-        text: buffer.text().to_string(),
+        text: buffer.text().to_string().into(),
         cursor_offset: buffer.len(),
         cursor_anchor: buffer.len(),
         scroll_offset: 10.0,

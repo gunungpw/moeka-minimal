@@ -1,6 +1,6 @@
 # Plan: remove embedded_editor
 
-- Status: in progress (working tree; not committed)
+- Status: done (landed in `main`; archived)
 - Scope: delete the `embedded_editor` / `embedded_read_only` runtime
   flags. No production code constructs embedded editors any more (the
   only main editor is `EditorView::new`, embedded=false); every

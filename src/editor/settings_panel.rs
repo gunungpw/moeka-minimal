@@ -2758,52 +2758,12 @@ pub(crate) fn apply_app_icon_to_dock() {
     }
 }
 
-/// Renders the embedded tile onto a padded, transparent canvas so the Dock
-/// shows it at the standard macOS app-icon size, returning PNG bytes in memory.
-/// A soft drop shadow is baked in so the Dock icon gains the same depth as the
-/// bundled app icon.
+/// Pre-rendered from the embedded app tile: padded 1024px Dock artwork with
+/// the baked drop shadow. Building this at launch meant a Lanczos resize, a
+/// Gaussian blur, and a PNG encode before the window could appear.
 #[cfg(target_os = "macos")]
-fn build_padded_dock_icon() -> Option<Vec<u8>> {
-    use image::{Rgba, RgbaImage, imageops};
-
-    // Match the .icns margin: artwork fills ~80.5% of the canvas, centered.
-    const CANVAS: u32 = 1024;
-    const CONTENT: u32 = 824;
-    // Soft drop shadow tuned to sit within the transparent margin.
-    const SHADOW_OFFSET_Y: i64 = 10;
-    const SHADOW_BLUR: f32 = 16.0;
-    const SHADOW_STRENGTH: f32 = 0.28;
-
-    let tile_bytes = crate::embedded_asset(crate::editor::helpers::APP_ICON_PATH)?;
-    let tile = image::load_from_memory(tile_bytes).ok()?.to_rgba8();
-    let content = imageops::resize(&tile, CONTENT, CONTENT, imageops::FilterType::Lanczos3);
-    let offset = ((CANVAS - CONTENT) / 2) as i64;
-
-    // Build a black silhouette of the artwork, offset downward, then blur it
-    // into a soft shadow.
-    let mut shadow = RgbaImage::new(CANVAS, CANVAS);
-    for (x, y, pixel) in content.enumerate_pixels() {
-        let alpha = pixel[3];
-        if alpha == 0 {
-            continue;
-        }
-        let sx = offset + x as i64;
-        let sy = offset + SHADOW_OFFSET_Y + y as i64;
-        if sx < 0 || sy < 0 || sx >= CANVAS as i64 || sy >= CANVAS as i64 {
-            continue;
-        }
-        let shadow_alpha = (alpha as f32 * SHADOW_STRENGTH).round() as u8;
-        shadow.put_pixel(sx as u32, sy as u32, Rgba([0, 0, 0, shadow_alpha]));
-    }
-    let shadow = imageops::blur(&shadow, SHADOW_BLUR);
-
-    let mut canvas = RgbaImage::new(CANVAS, CANVAS);
-    imageops::overlay(&mut canvas, &shadow, 0, 0);
-    imageops::overlay(&mut canvas, &content, offset, offset);
-
-    let mut output = std::io::Cursor::new(Vec::new());
-    canvas.write_to(&mut output, image::ImageFormat::Png).ok()?;
-    Some(output.into_inner())
+fn build_padded_dock_icon() -> Option<&'static [u8]> {
+    crate::embedded_asset("assets/icons/app/dock-padded.png")
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -3119,7 +3079,7 @@ mod tests {
     fn dock_icon_is_built_from_embedded_pixels_as_padded_png_bytes() {
         let png = build_padded_dock_icon().expect("embedded Dock artwork");
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
-        let icon = image::load_from_memory(&png).unwrap().to_rgba8();
+        let icon = image::load_from_memory(png).unwrap().to_rgba8();
         assert_eq!(icon.dimensions(), (1024, 1024));
         assert_eq!(icon.get_pixel(0, 0)[3], 0);
         assert_eq!(icon.get_pixel(1023, 1023)[3], 0);

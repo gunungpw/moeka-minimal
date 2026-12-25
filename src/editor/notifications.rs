@@ -14,6 +14,10 @@ pub(crate) struct Notification {
 #[gpui::test]
 fn localized_diagnostics_preserve_original_error_details(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext;
+    let _language_lock = super::RUNTIME_LANGUAGE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let previous_language = crate::i18n::runtime::language();
     let editor = cx.update(|cx| cx.new(|cx| EditorView::new_with_mode(cx, true, Some(""), false)));
     editor.update(cx, |editor, cx| {
         let input = cx.new(|cx| {
@@ -46,6 +50,7 @@ fn localized_diagnostics_preserve_original_error_details(cx: &mut gpui::TestAppC
             "操作失败: 另一个导出任务仍在进行中，请等待完成"
         );
     });
+    crate::i18n::runtime::set_language(previous_language);
 }
 
 /// Error-reporting policy (keep channels separate; do not consolidate):

@@ -27,7 +27,11 @@ for the implemented state. Living plans stay in `plans/`
 | `extract-fold-outline.md` | `924e15d` (same commit) |
 | `extract-search.md` | `924e15d` (same commit) |
 | `extract-file-watch.md` | `924e15d` (same commit) |
-| `extract-attachments.md` | working tree on top of `924e15d` (commit pending at archive time) |
+| `extract-attachments.md` | `d3d6cee` Extract attachments into moeka-attachments |
+| `extract-source-edit.md` | `c75d612` Extract source_edit and code_commands cores into moeka-markdown |
+| `extract-code-commands.md` | `c75d612` (same commit) |
+| `extract-quick-open.md` | `f2e0861` Extract quick-open scoring into moeka-search |
+| `remove-embedded-editor.md` | `e26e5db` Remove embedded_editor |
 
 Related removals covered by other commits: PDF viewer and HTML export in
 `4c7c959`; SSH workspaces and self-update in `7dcb4a1`.

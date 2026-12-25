@@ -220,14 +220,14 @@ impl EditorView {
             {
                 return false;
             }
-            editor.tab_state.tabs[index].history.saved_text = Some(snapshot.text.clone());
+            editor.tab_state.tabs[index].history.saved_text = Some(snapshot.text.to_string());
             editor.refresh_line_diff();
             let current_text = if editor.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 editor.buffer.text()
             } else {
                 &editor.tab_state.tabs[index].snapshot.text
             };
-            if current_text != snapshot.text {
+            if current_text != snapshot.text.as_ref() {
                 editor.tab_state.tabs[index].recovery.source_content_hash =
                     Some(file_ops::content_hash(snapshot.text.as_bytes()));
                 return false;

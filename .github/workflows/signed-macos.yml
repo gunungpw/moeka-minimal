@@ -69,7 +69,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          make app TARGET="$TARGET" BINARY_PATH="target/$TARGET/release/moeka" CARGO_TARGET_ARG="--target $TARGET"
+          make app TARGET="$TARGET" BINARY_PATH="target/$TARGET/dist/moeka" CARGO_TARGET_ARG="--target $TARGET"
           mkdir -p candidate
           ditto -c -k --sequesterRsrc --keepParent "target/macos/$TARGET/Moeka.app" candidate/unsigned-app.zip
           shasum -a 256 candidate/unsigned-app.zip > candidate/SHA256SUMS

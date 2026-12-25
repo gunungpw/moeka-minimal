@@ -2,7 +2,7 @@ use moeka_fs::local::native as fs;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::app_settings::AppSettings;
 use crate::atomic_write::atomic_write;
@@ -225,7 +225,7 @@ pub fn default_source_word_wrap() -> bool {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct TabRecoveryState {
     #[serde(default)]
-    pub text: Option<String>,
+    pub text: Option<Arc<str>>,
     #[serde(default)]
     pub source_path: Option<PathBuf>,
     #[serde(default)]
@@ -808,7 +808,7 @@ mod tests {
                     extra_cursors: vec![(9, 3)],
                 },
                 recovery: TabRecoveryState {
-                    text: Some("unsaved draft".to_string()),
+                    text: Some("unsaved draft".into()),
                     source_path: Some(source_path),
                     source_content_hash: Some("abc123".to_string()),
                 },

@@ -536,15 +536,15 @@ fn sample_process_loop(
     _sampler_errors: Arc<Mutex<Vec<String>>>,
     stop_sampler: Arc<AtomicBool>,
 ) -> Result<()> {
-    let pid = sysinfo::get_current_pid().map_err(|message| anyhow!(message))?;
-    let refresh_kind = ProcessRefreshKind::new()
+    let pid = sysinfo::get_current_pid().map_err(|error| anyhow!("{error}"))?;
+    let refresh_kind = ProcessRefreshKind::nothing()
         .with_cpu()
         .with_memory()
         .with_disk_usage();
-    let mut system = System::new();
+    let mut system = System::new().map_err(|error| anyhow!("{error}"))?;
 
     loop {
-        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), refresh_kind);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh_kind);
         if let Some(process) = system.process(pid) {
             let disk = process.disk_usage();
             let sample = ResourceSample {

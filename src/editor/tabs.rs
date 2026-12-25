@@ -569,7 +569,7 @@ impl EditorView {
             text.find('\n').unwrap_or(text.len())
         };
         EditorSnapshot {
-            text,
+            text: text.into(),
             cursor_offset,
             cursor_anchor: cursor_offset,
             scroll_offset: 0.0,
@@ -586,7 +586,7 @@ impl EditorView {
     ) -> OpenTab {
         let (snapshot, file_kind) = Self::load_editor_tab_state_for_bytes(path, bytes);
         let mut history = history_store::load_tab_history(&id, Some(path), &snapshot);
-        history.saved_text = Some(snapshot.text.clone());
+        history.saved_text = Some(snapshot.text.to_string());
         let initial_left_aligned = matches!(file_kind, FileKind::Markdown) && default_left_align;
         OpenTab {
             id,
@@ -805,7 +805,7 @@ impl EditorView {
             && !tab.is_deleted
             && tab.snapshot.text.len() > RECENTLY_CLOSED_RESIDENT_TEXT_LIMIT
             && tab.path.is_some()
-            && tab.history.saved_text.as_deref() == Some(tab.snapshot.text.as_str())
+            && tab.history.saved_text.as_deref() == Some(tab.snapshot.text.as_ref())
     }
 
     pub(crate) fn persist_active_tab_state(&mut self) {
@@ -844,7 +844,7 @@ impl EditorView {
         }
         self.persist_active_tab_state();
         if let Some(tab_id) = self.tab_state.active_tab_id.clone() {
-            self.persist_recovery_for_tab(&tab_id);
+            self.persist_recovery_for_active_tab_after_snapshot(&tab_id);
         }
         self.stash_active_tab_layout_cache();
         self.activate_tab_by_index_without_persist(index, cx);
@@ -1328,7 +1328,7 @@ impl EditorView {
             source_mode: false,
             source_word_wrap: true,
             snapshot: EditorSnapshot {
-                text: String::new(),
+                text: String::new().into(),
                 cursor_offset: 0,
                 cursor_anchor: 0,
                 scroll_offset: 0.0,
@@ -1432,7 +1432,7 @@ impl EditorView {
             source_mode: false,
             source_word_wrap: true,
             snapshot: EditorSnapshot {
-                text: String::new(),
+                text: String::new().into(),
                 cursor_offset: 0,
                 cursor_anchor: 0,
                 scroll_offset: 0.0,
@@ -2768,7 +2768,7 @@ mod tests {
             source_mode: false,
             source_word_wrap: true,
             snapshot: EditorSnapshot {
-                text: text.to_string(),
+                text: text.into(),
                 ..Default::default()
             },
             image_view: ImageViewState::default(),
@@ -2794,7 +2794,7 @@ mod tests {
         assert!(tab.snapshot.text.contains("loaded bytes"));
         assert_eq!(
             tab.history.saved_text.as_deref(),
-            Some(tab.snapshot.text.as_str())
+            Some(tab.snapshot.text.as_ref())
         );
     }
 
@@ -2813,7 +2813,7 @@ mod tests {
                 false,
             );
             assert_eq!(tab.file_kind, Some(FileKind::Text));
-            assert_eq!(tab.snapshot.text, text);
+            assert_eq!(tab.snapshot.text.as_ref(), text);
             assert_eq!(tab.history.saved_text.as_deref(), Some(text));
             assert!(!tab.is_dirty);
             assert!(tab.recovery.text.is_none());
@@ -2831,7 +2831,7 @@ mod tests {
             let reopened = EditorView::tab_for_reopen("tab-reopened".into(), closed);
 
             assert_eq!(reopened.id, "tab-reopened");
-            assert_eq!(reopened.snapshot.text, "source text");
+            assert_eq!(reopened.snapshot.text.as_ref(), "source text");
             assert!(reopened.editor_left_aligned);
             assert!(reopened.source_mode);
             assert!(!reopened.reading_mode);
@@ -2860,7 +2860,7 @@ mod tests {
 
             EditorView::apply_reopened_tab_view(&mut tab, &view);
 
-            assert_eq!(tab.snapshot.text, "# Reloaded from disk\n");
+            assert_eq!(tab.snapshot.text.as_ref(), "# Reloaded from disk\n");
             assert!(tab.editor_left_aligned);
             assert!(tab.source_mode);
             assert!(!tab.reading_mode);

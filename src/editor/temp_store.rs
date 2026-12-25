@@ -73,6 +73,21 @@ impl EditorView {
         update_tab_recovery(&mut self.tab_state.tabs[index], snapshot);
         session_store::persist_session(self);
     }
+
+    /// Persist recovery for the active tab when its snapshot was already
+    /// refreshed from the live buffer by `persist_active_tab_state`. Avoids
+    /// cloning the full document a second time on tab switches.
+    pub(crate) fn persist_recovery_for_active_tab_after_snapshot(&mut self, tab_id: &str) {
+        let Some(index) = self.tab_state.tabs.iter().position(|tab| tab.id == tab_id) else {
+            return;
+        };
+        if !self.tab_state.tabs[index].is_dirty {
+            return;
+        }
+        let snapshot = self.tab_state.tabs[index].snapshot.clone();
+        update_tab_recovery(&mut self.tab_state.tabs[index], snapshot);
+        session_store::persist_session(self);
+    }
 }
 
 fn update_tab_recovery(tab: &mut OpenTab, snapshot: EditorSnapshot) {

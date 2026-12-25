@@ -6,7 +6,7 @@ LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/Launc
 RUSTC ?= $(shell command -v rustc 2>/dev/null || printf '%s/.cargo/bin/rustc' "$$HOME")
 HOST_TARGET := $(shell "$(RUSTC)" -vV | awk '/^host:/ { print $$2 }')
 TARGET ?= $(HOST_TARGET)
-PROFILE := release
+PROFILE := dist
 VERSION := $(shell awk -F '"' '/^version = / { print $$2; exit }' Cargo.toml)
 BUNDLE_ID ?= app.moeka.moeka
 BUILD_VERSION ?= $(VERSION)
@@ -127,11 +127,11 @@ windows-one:
 	@mkdir -p "$(DIST_DIR)"
 	@chmod +x $(XWIN_SHIMS)/*
 	PATH="$(CURDIR)/$(XWIN_SHIMS):$$PATH" \
-		CARGO_INCREMENTAL=0 cargo xwin build --release --locked --target "$(WINDOWS_TARGET)"
+		CARGO_INCREMENTAL=0 cargo xwin build --profile "$(PROFILE)" --locked --target "$(WINDOWS_TARGET)"
 	@set -euo pipefail; \
 	zip_path="$(CURDIR)/$(DIST_DIR)/$(APP_DISPLAY_NAME)-windows-$(WINDOWS_SUFFIX).zip"; \
 	stage="$$(mktemp -d)"; \
-	cp "target/$(WINDOWS_TARGET)/release/$(APP_NAME).exe" "$$stage/$(APP_DISPLAY_NAME).exe"; \
+	cp "target/$(WINDOWS_TARGET)/$(PROFILE)/$(APP_NAME).exe" "$$stage/$(APP_DISPLAY_NAME).exe"; \
 	rm -f "$$zip_path"; \
 	(cd "$$stage" && zip -q "$$zip_path" "$(APP_DISPLAY_NAME).exe"); \
 	rm -rf "$$stage"
@@ -173,7 +173,7 @@ linux-one:
 	@set -euo pipefail; \
 	case "$(HOST_TARGET)" in \
 		"$(LINUX_TARGET)") \
-			CARGO_INCREMENTAL=0 cargo build --release --locked --target "$(LINUX_TARGET)"; \
+			CARGO_INCREMENTAL=0 cargo build --profile "$(PROFILE)" --locked --target "$(LINUX_TARGET)"; \
 			library_dir="$$(dirname "$$(ldconfig -p | awk '/libxkbcommon-x11\.so\.0 / { print $$NF; exit }')")"; \
 			;; \
 		*-apple-darwin) \
@@ -184,7 +184,7 @@ linux-one:
 			python3 "$(LINUX_SYSROOT_SCRIPT)" "$(LINUX_SUFFIX)" "$$sysroot"; \
 			library_dir="$$sysroot/usr/lib/$(LINUX_TRIPLET)"; \
 			RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }-L native=$$library_dir" \
-				CARGO_INCREMENTAL=0 cargo zigbuild --release --locked \
+				CARGO_INCREMENTAL=0 cargo zigbuild --profile "$(PROFILE)" --locked \
 				--target "$(LINUX_TARGET).$(LINUX_GLIBC_VERSION)"; \
 			;; \
 		*) \
@@ -192,7 +192,7 @@ linux-one:
 			exit 1; \
 			;; \
 	esac; \
-	binary="target/$(LINUX_TARGET)/release/$(APP_NAME)"; \
+	binary="target/$(LINUX_TARGET)/$(PROFILE)/$(APP_NAME)"; \
 	if [[ "$(HOST_TARGET)" == "$(LINUX_TARGET)" ]]; then \
 		if ldd "$$binary" | tee /dev/stderr | grep -q 'not found'; then \
 			echo "Linux package has unresolved runtime libraries"; \
@@ -416,14 +416,14 @@ $(APP_DIR): build-release $(INFO_PLIST_TEMPLATE) $(ICON_FILE)
 
 build-release:
 	@if [[ "$(TARGET)" != "$(HOST_TARGET)" ]]; then source scripts/release-network.sh; release_retry_read rustup target add "$(TARGET)"; fi
-	@CARGO_INCREMENTAL=0 cargo build --release --locked $(CARGO_TARGET_ARG)
+	@CARGO_INCREMENTAL=0 cargo build --profile "$(PROFILE)" --locked $(CARGO_TARGET_ARG)
 
 # Unsigned universal App Store bundle. Signing is a separate step so the guard
 # below fails the build before any certificate is involved.
 mas-app: $(ICON_FILE) $(INFO_PLIST_TEMPLATE) $(MAS_ENTITLEMENTS)
 	@rustup target add $(MAS_TARGETS)
 	@for target in $(MAS_TARGETS); do \
-		CARGO_INCREMENTAL=0 cargo build --release --locked --features mas --target "$$target" || exit 1; \
+		CARGO_INCREMENTAL=0 cargo build --profile "$(PROFILE)" --locked --features mas --target "$$target" || exit 1; \
 	done
 	@set -euo pipefail; \
 	for target in $(MAS_TARGETS); do \

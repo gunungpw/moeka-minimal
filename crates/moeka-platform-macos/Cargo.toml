@@ -15,7 +15,22 @@ base64 = "0.23"
 block = "0.1"
 libc = "0.2"
 moeka-fs = { path = "../moeka-fs" }
-image = "0.25"
+image = { version = "0.25", default-features = false, features = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "tga",
+  "tiff",
+  "webp",
+] }
 moeka-i18n = { path = "../moeka-i18n" }
 moeka-platform = { path = "../moeka-platform" }
 objc = "0.2"

@@ -1,6 +1,8 @@
 # Moeka plan
 
-## 2026-12-16 — Codebase improvement plan (plan-first, pending approval)
+## 2026-12-16 — Codebase improvement plan (landed; historical)
+
+**Status:** Superseded by landed work: the P0/P1 items landed across `5fa12b0`, `fa1732a`, and `87ffd1d`. Keep as historical context; remaining follow-ups are tracked in `plans/repository-improvement-plan.md` (notably the `prepaint_document` split). `src/` is now ~101 files / 106k lines after later extractions.
 
 # Moeka codebase plan — plan-first proposal (no code changes made)
 

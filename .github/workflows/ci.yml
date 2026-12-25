@@ -230,7 +230,7 @@ jobs:
           environment: macos-15
           read-only: ${{ inputs.pr_profile || false }}
       - name: Build default-feature application
-        run: cargo build --release --locked
+        run: cargo build --profile dist --locked
       - name: Check Mac App Store capability gates
         run: cargo check --release --locked --features mas
 
@@ -264,14 +264,14 @@ jobs:
           read-only: ${{ inputs.pr_profile || false }}
 
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --profile dist --locked
 
       # CI artifacts are candidates, not approved public distributions.
       - name: Stage package
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/windows | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/moeka.exe dist/windows/Moeka.exe
+          Copy-Item target/${{ matrix.target }}/dist/moeka.exe dist/windows/Moeka.exe
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md dist/windows/
           if (Test-Path licenses) { Copy-Item -Recurse licenses dist/windows/ }
 

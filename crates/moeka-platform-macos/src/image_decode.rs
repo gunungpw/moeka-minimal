@@ -85,15 +85,12 @@ fn imageio_decodes_real_heic_pixels() {
 #[cfg(test)]
 #[test]
 fn imageio_decodes_actual_avif_pixels() {
-    let original = image::RgbImage::from_pixel(16, 12, image::Rgb([40, 100, 180]));
-    let mut encoded = std::io::Cursor::new(Vec::new());
-    original
-        .write_to(&mut encoded, image::ImageFormat::Avif)
-        .unwrap();
-    let decoded = decode(encoded.get_ref()).unwrap().to_rgb8();
-    assert_eq!(decoded.dimensions(), original.dimensions());
+    let decoded = decode(include_bytes!("testdata/tiny-avif.avif"))
+        .unwrap()
+        .to_rgb8();
+    assert_eq!(decoded.dimensions(), (16, 12));
     for channel in 0..3 {
-        assert!(decoded.get_pixel(8, 6)[channel].abs_diff(original.get_pixel(8, 6)[channel]) < 12);
+        assert!(decoded.get_pixel(8, 6)[channel].abs_diff([40, 100, 180][channel]) < 12);
     }
 }
 

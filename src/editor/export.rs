@@ -81,7 +81,7 @@ impl EditorView {
             let text = if self.tab_state.active_tab_id.as_deref() == Some(tab_id) {
                 self.buffer.text().to_string()
             } else {
-                tab.snapshot.text.clone()
+                tab.snapshot.text.to_string()
             };
             self.export_document_source(None, text, target, Some(tab_id.to_string()), cx);
         }
@@ -110,7 +110,7 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(FileKind::supports_text_buffer)
             {
-                return Some(Ok(tab.snapshot.text.clone()));
+                return Some(Ok(tab.snapshot.text.to_string()));
             }
             return Some(Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -384,6 +384,10 @@ mod tests {
     #[test]
     fn busy_export_error_uses_the_interface_language_and_releases_the_permit() {
         use crate::i18n::{UiLanguage, runtime};
+        let _language_lock = crate::editor::RUNTIME_LANGUAGE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous_language = runtime::language();
         runtime::set_language(UiLanguage::ChineseSimplified);
         {
             let _permit = ExportPermit::acquire().unwrap();
@@ -391,7 +395,7 @@ mod tests {
             assert_eq!(error.to_string(), "另一个导出任务仍在进行中，请等待完成");
         }
         assert!(ExportPermit::acquire().is_ok());
-        runtime::set_language(UiLanguage::English);
+        runtime::set_language(previous_language);
     }
 
     #[cfg(feature = "gpui-test-support")]

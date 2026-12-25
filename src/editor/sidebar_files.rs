@@ -1280,6 +1280,9 @@ mod tests {
 
     #[test]
     fn expired_copy_keeps_source_and_destination_without_deletion() {
+        let _language_lock = crate::editor::RUNTIME_LANGUAGE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source.md");
         let destination = temp.path().join("destination.md");
@@ -1510,6 +1513,9 @@ mod tests {
 
     #[test]
     fn move_fallback_keeps_source_and_recovery_copy_when_trash_fails() {
+        let _language_lock = crate::editor::RUNTIME_LANGUAGE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source.md");
         let destination = temp.path().join("destination.md");
@@ -1664,6 +1670,9 @@ mod tests {
 
     #[test]
     fn move_fallback_retains_complete_copy_after_partial_source_removal() {
+        let _language_lock = crate::editor::RUNTIME_LANGUAGE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source");
         let destination = temp.path().join("destination");

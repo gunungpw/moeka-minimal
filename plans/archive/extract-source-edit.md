@@ -1,6 +1,6 @@
 # Plan: sever source_edit (+ source context) into moeka-markdown
 
-- Status: in progress (working tree; not committed)
+- Status: done (landed in `main`; archived)
 - Scope: move the contiguous source-context subsystem of
   editor/input_ime.rs (SourceEditPlan, SourceInputContext,
   SourceContextCache + scan state, context queries,
