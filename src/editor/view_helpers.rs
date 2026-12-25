@@ -533,13 +533,7 @@ fn bundled_help_document(ui_language: UiLanguage) -> &'static str {
         UiLanguage::ChineseTraditional => include_str!("../../docs/help-zh-tw.md"),
         UiLanguage::Japanese => include_str!("../../docs/help-ja.md"),
         UiLanguage::Korean => include_str!("../../docs/help-ko.md"),
-        UiLanguage::French => include_str!("../../docs/help-fr.md"),
-        UiLanguage::German => include_str!("../../docs/help-de.md"),
-        UiLanguage::Spanish => include_str!("../../docs/help-es.md"),
-        UiLanguage::Portuguese => include_str!("../../docs/help-pt.md"),
-        UiLanguage::Russian => include_str!("../../docs/help-ru.md"),
         UiLanguage::Arabic => include_str!("../../docs/help-ar.md"),
-        UiLanguage::Hindi => include_str!("../../docs/help-hi.md"),
     }
 }
 
